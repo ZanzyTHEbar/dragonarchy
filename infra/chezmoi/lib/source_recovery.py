@@ -8,11 +8,11 @@ import json
 import os
 from pathlib import Path
 import stat
-import struct
 import sys
 
 from cutover_plan import inventory_tuple
-from sync_engine import Transaction
+from sync_engine import (Transaction, require_no_lock_intent, supported_inode_flags,
+                         target_absence_barrier)
 from sync_manifest import require
 
 
@@ -83,9 +83,7 @@ def supported(fd, link_path=None):
     attrs = os.listxattr(link_path, follow_symlinks=False) if link_path else os.listxattr(fd)
     require(not attrs, 'Extended metadata/ACL unsupported; preserve externally')
     if fd is not None:
-        # Linux FS_IOC_GETFLAGS. Extent layout alone is not restore metadata.
-        flags = struct.unpack('I', fcntl.ioctl(fd, 0x80086601, bytes(4)))[0]
-        require(flags & ~0x80000 == 0, 'Inode flags unsupported; preserve externally')
+        supported_inode_flags(fd)
 
 
 def regular(fd, output=None):
@@ -102,7 +100,7 @@ def regular(fd, output=None):
     return checksum.hexdigest()
 
 
-def scan(parent, roots, objects=None):
+def scan(parent, roots, objects=None, recurse=True):
     """Pinned no-follow enumeration; all unowned entries are included."""
     records = []
     boundary = mount_id(parent)
@@ -118,6 +116,7 @@ def scan(parent, roots, objects=None):
         kind = ('directory' if stat.S_ISDIR(mode) else 'regular' if stat.S_ISREG(mode)
                 else 'symlink' if stat.S_ISLNK(mode) else 'unsupported')
         require(kind != 'unsupported', 'Special file refused')
+        require(recurse or kind != 'directory', 'Directory refused by leaf-only scan')
         require(kind == 'directory' or before.st_nlink == 1, 'Hardlinked file/link refused')
         require(before.st_uid == os.geteuid(), 'Foreign-owned entry refused')
         require(not mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX), 'Special mode bits refused')
@@ -166,7 +165,7 @@ def scan(parent, roots, objects=None):
         require(evidence(os.stat(name, dir_fd=pfd, follow_symlinks=False)) == evidence(before),
                 'Entry replaced during read')
 
-    for slot in SLOTS:
+    for slot in roots:
         walk(parent, roots[slot], slot, [])
     return records
 
@@ -320,23 +319,16 @@ def verify(fd, identity, complete=True):
     return data
 
 
-def snapshot(args, identity):
+def snapshot_locked(args, identity, parent, info, check_lock):
+    """Copy source companions while the caller holds and validates the source lock."""
     require(args.writers_quiescent, 'Explicit --writers-quiescent assertion required')
     output = outside(args.destination, identity)
     root = Path(identity['source'])
     tx = Transaction(root)
     roots = {'source': root.name} | {slot: getattr(tx, slot).name for slot in SLOTS[1:]}
-    parent = open_dir(root.parent)
-    lock = None
     target = None
     try:
-        # Never create or replace a lifecycle lock. Missing lock is an unsupported
-        # topology for this bounded operation, not permission to initialize one.
-        lock = os.open(roots['lock'], READ, dir_fd=parent)
-        info = os.fstat(lock)
-        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid(),
-                'Existing cooperative lock must be an owned single-link regular file')
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        check_lock()
         before = scan(parent, roots)
         for item in before:
             if not item['parts']:
@@ -366,6 +358,8 @@ def snapshot(args, identity):
         write_file(target, 'manifest.json', raw)
         verify(target, identity, complete=False)
         require(stable(before) == stable(scan(parent, roots)), 'Source changed before completion')
+        check_lock()
+        require_no_lock_intent(root, parent)
         bound(parent, root.parent)
         bound(target, output)
         os.fsync(target)
@@ -376,9 +370,38 @@ def snapshot(args, identity):
                 follow_symlinks=False)
         os.unlink('COMPLETE.pending', dir_fd=target)
         os.fsync(target)
+        return before
     finally:
         if target is not None:
             os.close(target)
+
+
+def snapshot(args, identity):
+    require(args.writers_quiescent, 'Explicit --writers-quiescent assertion required')
+    root = Path(identity['source'])
+    tx = Transaction(root)
+    parent = open_dir(root.parent)
+    lock = None
+    try:
+        # Never create or replace a lifecycle lock.
+        lock = os.open(tx.lock.name, READ, dir_fd=parent)
+        info = os.fstat(lock)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid(),
+                'Existing cooperative lock must be an owned single-link regular file')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        tx.check_cutover()
+        tx.check_target_cutover()
+        require_no_lock_intent(root, parent)
+        target_absence_barrier(root, lock)
+
+        def check_lock():
+            require(evidence(os.fstat(lock)) == evidence(info)
+                    and evidence(os.stat(tx.lock.name, dir_fd=parent, follow_symlinks=False)) == evidence(info),
+                    'Cooperative lock replaced')
+            bound(parent, root.parent)
+
+        snapshot_locked(args, identity, parent, info, check_lock)
+    finally:
         if lock is not None:
             os.close(lock)
         os.close(parent)

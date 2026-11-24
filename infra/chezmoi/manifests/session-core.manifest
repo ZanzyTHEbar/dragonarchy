@@ -1,6 +1,14 @@
 # mode|source|dest
 required|scripts/theme-manager/screenshot|dot_local/bin/screenshot
 required|scripts/theme-manager/screenrecord|dot_local/bin/screenrecord
+required|scripts/theme-manager/font-menu|dot_local/bin/font-menu
+required|scripts/theme-manager/cursors/cursor-menu|dot_local/bin/cursor-menu
+required|scripts/hardware/thermal-profile-cycle|dot_local/bin/thermal-profile-cycle
+# Shared journal implementation; the battery policy itself remains capability-gated.
+required|scripts/hardware/power-saving-mode|dot_local/bin/power-saving-mode
+exclude||dot_config/kitty/font.conf
+exclude||dot_config/alacritty/font.toml
+required|scripts/utilities/web-apps|dot_local/bin/web-apps
 # Desktop-only static preferences and launchers; never copy the applications root
 # (it also contains mutable Zoom state and unrelated hidden launchers).
 required|packages/fonts/.config/fontconfig/fonts.conf|dot_config/fontconfig/fonts.conf
@@ -12,7 +20,6 @@ required|packages/applications/.local/share/applications/dragon-control.desktop|
 required|packages/applications/.local/share/applications/dragon.desktop|dot_local/share/applications/dragon.desktop
 required|packages/applications/.local/share/applications/About.desktop|dot_local/share/applications/About.desktop
 required|packages/theme-runtime/.local/bin/dragon-cli|dot_local/bin/dragon-cli
-required|packages/theme-runtime/.local/bin/dragon-cli-shell|dot_local/bin/dragon-cli-shell
 required|packages/theme-runtime/.config/dragon/about.json|dot_config/dragon/about.json
 # Only retained named icons, not ownership of the user's hicolor theme/index/cache.
 required|assets/dragon/icons/hicolor/16x16/apps/dragon-control.png|dot_local/share/icons/hicolor/16x16/apps/dragon-control.png
@@ -32,23 +39,22 @@ required|packages/theme-runtime/.config/dragon/mime-defaults.json|dot_config/dra
 exclude||dot_config/mimeapps.list
 exclude||dot_local/share/applications/mimeapps.list
 # Native compositor only; hypridle/hyprlock retain their own grammars.
-# Old compositor configs/checkout helper scripts are not managed payloads.
 required|packages/hyprland/.config/hypr/hyprland.lua|dot_config/hypr/hyprland.lua
 required|packages/hyprland/.config/hypr/lua|dot_config/hypr/lua
 required|packages/hyprland/.config/hypr/defaults|dot_config/hypr/defaults
 required|packages/hyprland/.config/hypr/hypridle.conf|dot_config/hypr/hypridle.conf
-required|packages/hyprland/.config/hypr/config/hyprlock.conf|dot_config/hypr/config/hyprlock.conf
+# One inventory-selected Hyprlock manifest owns dot_config/hypr/hyprlock.conf.
 # Runtime/user-owned state must not become chezmoi-managed source entries.
 exclude||dot_config/hypr/colors-theme.conf
 exclude||dot_config/hypr/colors-theme.lua
 exclude||dot_config/hypr/local
+# Incumbent user/runtime files remain unmanaged, not automatically removed.
 exclude||dot_config/hypr/hyprland.conf
 exclude||dot_config/hypr/config/keyboard.local.conf
 exclude||dot_config/hypr/config/monitor.local.conf
 exclude||dot_config/hypr/config/workspace-indicator.local.conf
 exclude||dot_config/hypr/config/wallpaper.conf
-required|packages/hyprland/.config/waybar|dot_config/waybar
-exclude||dot_config/waybar/colors-theme.css
+exclude||dot_config/waybar
 required|packages/wayle/.config/wayle|dot_config/wayle
 exclude||dot_config/wayle/palette.toml
 exclude||dot_config/wayle/runtime.toml
@@ -67,7 +73,18 @@ required|packages/hyprland/.config/elephant/websearch.toml|dot_config/dragon/ele
 required|packages/hyprland/.config/elephant/clipboard.toml|dot_config/dragon/elephant-clipboard.defaults.toml
 required|packages/hardware/.config/systemd/user/elephant.service|dot_config/systemd/user/elephant.service
 required|packages/hyprland/.config/systemd/user/walker.service|dot_config/systemd/user/walker.service
-required|packages/hyprland/.local/bin/dragon-launcher-session|dot_local/bin/dragon-launcher-session
+required|packages/hyprland/.local/bin/dragon-desktop-session|dot_local/bin/dragon-desktop-session
+required|packages/hyprland/.config/systemd/user/dragon-desktop-restart.service|dot_config/systemd/user/dragon-desktop-restart.service
+required|packages/hyprland/.config/systemd/user/dragon-fcitx5.service|dot_config/systemd/user/dragon-fcitx5.service
+required|packages/hyprland/.config/systemd/user/dragon-swayosd.service|dot_config/systemd/user/dragon-swayosd.service
+required|packages/hyprland/.config/systemd/user/dragon-network-applet.service|dot_config/systemd/user/dragon-network-applet.service
+required|packages/hyprland/.config/systemd/user/dragon-udiskie.service|dot_config/systemd/user/dragon-udiskie.service
+required|packages/hyprland/.local/bin/dragon-wob|dot_local/bin/dragon-wob
+required|packages/hyprland/.config/systemd/user/dragon-wob.service|dot_config/systemd/user/dragon-wob.service
+required|packages/hyprland/.config/systemd/user/workspace-indicator.service|dot_config/systemd/user/workspace-indicator.service
+required|scripts/utilities/moonlight-media|dot_local/bin/moonlight-media
+# Native WOB preferences remain personal; its FIFO lives only in XDG_RUNTIME_DIR.
+exclude||dot_config/wob/wob.ini
 required|scripts/theme-manager/dynamic-monitors|dot_local/bin/dynamic-monitors
 required|packages/hardware/.config/systemd/user/dynamic-monitors.service|dot_config/systemd/user/dynamic-monitors.service
 optional|hosts/__HOST__/dotfiles/.config/systemd/user/dynamic-monitors.service.d/power.conf|dot_config/systemd/user/dynamic-monitors.service.d/power.conf
@@ -82,7 +99,7 @@ required|scripts/utilities/launch-clipse.sh|dot_local/bin/launch-clipse.sh
 required|scripts/walker/restart-walker.sh|dot_local/bin/walker-restart
 required|scripts/theme-manager/restart-walker-elephant|dot_local/bin/restart-walker-elephant
 required|scripts/utilities/clipboard-menu|dot_local/bin/clipboard-menu
-optional|hosts/__HOST__/dotfiles/.config/waybar-hosts/__HOST__|dot_config/waybar-hosts/__HOST__
+exclude||dot_config/waybar-hosts
 # Static inputs only; generated snapshots and user preferences live elsewhere.
 required|packages/themes/.config/themes|dot_config/dragon/theme-inputs
 required|packages/hyprland/.config/theme-manager/wallpaper.conf|dot_config/dragon/wallpaper.defaults.conf
@@ -105,7 +122,6 @@ required|scripts/theme-manager/lib/live.py|dot_local/libexec/dragon/theme-manage
 required|scripts/theme-manager/lib/wallpaper-utils.sh|dot_local/libexec/dragon/theme-manager/lib/wallpaper-utils.sh
 required|scripts/theme-manager/wallpaper-run|dot_local/libexec/dragon/theme-manager/wallpaper-run
 required|scripts/theme-manager/wallpaper-apply|dot_local/libexec/dragon/theme-manager/wallpaper-apply
-required|scripts/theme-manager/wayle-theme-apply|dot_local/libexec/dragon/theme-manager/wayle-theme-apply
 required|packages/hyprland/.config/systemd/user/dragon-wallpaper.service|dot_config/systemd/user/dragon-wallpaper.service
 required|scripts/theme-manager/theme-apply|dot_local/bin/theme-apply
 required|scripts/theme-manager/theme-preview|dot_local/bin/theme-preview
@@ -132,9 +148,17 @@ required|scripts/hardware/thermals|dot_local/bin/thermals
 required|scripts/theme-manager/generate-kitty-themes|dot_local/libexec/dragon/theme-manager/generate-kitty-themes
 required|scripts/theme-manager/generate-gtk-themes|dot_local/libexec/dragon/theme-manager/generate-gtk-themes
 required|scripts/theme-manager/generate-btop-themes|dot_local/libexec/dragon/theme-manager/generate-btop-themes
-required|scripts/theme-manager/generate-swaync-themes|dot_local/libexec/dragon/theme-manager/generate-swaync-themes
 required|scripts/theme-manager/generate-clipse-themes|dot_local/libexec/dragon/theme-manager/generate-clipse-themes
 required|scripts/theme-manager/generate-walker-themes|dot_local/libexec/dragon/theme-manager/generate-walker-themes
+required|scripts/theme-manager/generate-pleamar-themes|dot_local/libexec/dragon/theme-manager/generate-pleamar-themes
+required|packages/quiet-orbit/.config/quiet-orbit/orbit.plm|dot_config/quiet-orbit/orbit.plm
+required|packages/quiet-orbit/.config/quiet-orbit/orbit.luau|dot_config/quiet-orbit/orbit.luau
+exclude||dot_config/quiet-orbit/palette.plm
+required|packages/quiet-orbit/.config/systemd/user/dragon-quiet-orbit.service|dot_config/systemd/user/dragon-quiet-orbit.service
+required|packages/quiet-orbit/.local/bin/dragon-orbit-session|dot_local/bin/dragon-orbit-session
+required|packages/quiet-orbit/.local/bin/dragon-orbit-action|dot_local/bin/dragon-orbit-action
+required|packages/quiet-orbit/.local/bin/dragon-orbit-status|dot_local/bin/dragon-orbit-status
+required|packages/quiet-orbit/.local/bin/dragon-orbit|dot_local/bin/dragon-orbit
 required|scripts/theme-manager/lib/theme-utils.sh|dot_local/libexec/dragon/theme-manager/lib/theme-utils.sh
 # Retained power/idle commands: installed payloads, not checkout links.
 required|scripts/theme-manager/toggle-idle|dot_local/bin/toggle-idle
@@ -142,7 +166,6 @@ required|scripts/theme-manager/idle-status|dot_local/bin/idle-status
 required|scripts/theme-manager/power-menu|dot_local/bin/power-menu
 required|packages/hyprland/.config/systemd/user/hypridle.service|dot_config/systemd/user/hypridle.service
 required|packages/hyprland/.config/systemd/user/polkit-agent.service|dot_config/systemd/user/polkit-agent.service
-required|packages/hyprland/.local/bin/start-polkit-agent|dot_local/bin/start-polkit-agent
 required|packages/wlogout/.config/wlogout/layout|dot_config/wlogout/layout
 required|packages/wlogout/.config/wlogout/style.css|dot_config/wlogout/style.css
 required|packages/wlogout/.config/wlogout/icons|dot_config/wlogout/icons

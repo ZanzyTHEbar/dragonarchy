@@ -1,0 +1,161 @@
+---
+- name: Load the single maintained Hokum source recipe
+  ansible.builtin.include_vars: "{{ role_path }}/vars/hokum.yml"
+
+- name: Inspect the native Rust build floor
+  ansible.builtin.command:
+    argv: [/usr/bin/rustc, --version]
+  register: packages_hokum_rust
+  changed_when: false
+  check_mode: false
+
+- name: Refuse an insufficient native compiler rather than bootstrap a user manager
+  ansible.builtin.assert:
+    that:
+      - packages_hokum_rust.stdout is match('^rustc [0-9]+[.][0-9]+[.][0-9]+ ')
+      - packages_hokum_rust.stdout.split()[1] is version('1.88.0', '>=')
+    fail_msg: "Pinned Hokum/Rune requires native Rust >= 1.88. No rustup/default reset or older release fallback is provided."
+
+- name: Create the isolated Hokum source build group
+  ansible.builtin.group:
+    name: dragonarchy-hokum-build
+    system: true
+
+- name: Create the unprivileged Hokum source build identity
+  ansible.builtin.user:
+    name: dragonarchy-hokum-build
+    group: dragonarchy-hokum-build
+    system: true
+    create_home: false
+    home: /var/cache/dragonarchy/hokum/build
+    shell: /usr/sbin/nologin
+    password_lock: true
+
+- name: Create root-owned Hokum source and publication directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /var/cache/dragonarchy
+    - /var/cache/dragonarchy/hokum
+    - "{{ packages_hokum_source_root }}"
+    - /usr/local/lib/dragon-hokum
+    - /usr/local/share/doc/dragon-hokum
+
+- name: Declare the dedicated system provider owner
+  ansible.builtin.copy:
+    content: "dragonarchy-hokum-source-v1\n"
+    dest: /usr/local/lib/dragon-hokum/.dragonarchy-owner
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Create private unprivileged build and dependency cache directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: dragonarchy-hokum-build
+    group: dragonarchy-hokum-build
+    mode: '0700'
+  loop:
+    - /var/cache/dragonarchy/hokum/build
+    - /var/cache/dragonarchy/hokum/build/cargo
+    - "{{ packages_hokum_build_root }}"
+
+- name: Fetch the exact official stable Hokum source archive
+  ansible.builtin.get_url:
+    url: "https://codeload.github.com/anomalyco/hokum/tar.gz/{{ packages_hokum_revision }}"
+    checksum: "sha256:{{ packages_hokum_source_sha256 }}"
+    dest: "/var/cache/dragonarchy/hokum/{{ packages_hokum_revision }}.tar.gz"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Extract the immutable Hokum source and Cargo lockfile
+  ansible.builtin.unarchive:
+    src: "/var/cache/dragonarchy/hokum/{{ packages_hokum_revision }}.tar.gz"
+    dest: "{{ packages_hokum_source_root }}"
+    creates: "{{ packages_hokum_source }}/Cargo.toml"
+    remote_src: true
+    owner: root
+    group: root
+
+- name: Install the one required notification-center patch
+  ansible.builtin.copy:
+    src: hokum/notification-center.patch
+    dest: "{{ packages_hokum_source_root }}/notification-center.patch"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Install the managed palette reader into the pinned Hokum source
+  ansible.builtin.copy:
+    src: hokum/managed-theme.rs
+    dest: "{{ packages_hokum_source }}/src/managed_theme.rs"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Apply the maintained notification-center source changes once
+  ansible.builtin.shell:
+    cmd: >-
+      /usr/bin/patch --batch --fuzz=0 --strip=1
+      --input={{ packages_hokum_source_root }}/notification-center.patch
+      && /usr/bin/touch {{ packages_hokum_source_root }}/.patched
+    chdir: "{{ packages_hokum_source }}"
+    creates: "{{ packages_hokum_source_root }}/.patched"
+    executable: /bin/sh
+
+- name: Inspect the patched Hokum dependency graph
+  ansible.builtin.slurp:
+    src: "{{ packages_hokum_source }}/Cargo.lock"
+  register: packages_hokum_lock
+
+- name: Refuse dependency re-resolution or changes beyond the direct ring reference
+  ansible.builtin.assert:
+    that:
+      - "(packages_hokum_lock.content | b64decode).count(packages_hokum_ring_lock_entry) == 1"
+      - "(packages_hokum_lock.content | b64decode | replace(packages_hokum_ring_lock_entry, packages_hokum_original_lock_entry) | hash('sha256')) == packages_hokum_lock_sha256"
+    fail_msg: "Hokum's locked dependency graph changed; do not build or select a different Rune revision."
+  vars:
+    packages_hokum_ring_lock_entry: "name = \"hokum\"\nversion = \"0.1.3\"\ndependencies = [\n \"kdl\",\n \"libc\",\n \"rhai\",\n \"ring\",\n"
+    packages_hokum_original_lock_entry: "name = \"hokum\"\nversion = \"0.1.3\"\ndependencies = [\n \"kdl\",\n \"libc\",\n \"rhai\",\n"
+
+- name: Build the patched Hokum executable unprivileged with locked dependencies
+  become: true
+  become_user: dragonarchy-hokum-build
+  ansible.builtin.command:
+    argv: [/usr/bin/cargo, build, --locked, --release, --target, "{{ ansible_architecture }}-unknown-linux-gnu"]
+    chdir: "{{ packages_hokum_source }}"
+    creates: "{{ packages_hokum_build_root }}/{{ ansible_architecture }}-unknown-linux-gnu/release/hokum"
+  environment:
+    HOME: /var/cache/dragonarchy/hokum/build
+    CARGO_HOME: /var/cache/dragonarchy/hokum/build/cargo
+    CARGO_TARGET_DIR: "{{ packages_hokum_build_root }}"
+    CARGO_BUILD_JOBS: '2'
+    RUSTC: /usr/bin/rustc
+    PATH: /usr/bin:/bin
+
+- name: Publish the patched Hokum executable without upstream activation writers
+  ansible.builtin.copy:
+    src: "{{ packages_hokum_build_root }}/{{ ansible_architecture }}-unknown-linux-gnu/release/hokum"
+    dest: /usr/local/lib/dragon-hokum/hokum
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Retain the upstream Hokum license
+  ansible.builtin.copy:
+    src: "{{ packages_hokum_source }}/LICENSE"
+    dest: /usr/local/share/doc/dragon-hokum/LICENSE
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0644'
+
+# No service enable/start/restart, upstream package installer, desktop launcher,
+# D-Bus activation file, notification-owner replacement or home mutation here.

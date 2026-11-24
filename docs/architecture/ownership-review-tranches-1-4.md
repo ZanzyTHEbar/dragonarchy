@@ -1,5 +1,8 @@
 # Ownership Review: Batches 1-4
 
+Historical review: the fingerprint PAM ownership claim below is superseded by
+the current opt-in contract in `hosts/README.md`.
+
 ## Scope
 
 This review checks the first four hot-path batches for ownership overlap before broader user-state migration expands.
@@ -22,14 +25,15 @@ The current split is consistent:
 - `users` remains limited to local account and default group ownership.
 - `sddm` owns display-manager theme and service state only.
 - `hyprland` owns only system session-substrate packages and validation.
-- `fingerprint` owns auth-adjacent system state and host-specific fingerprint PAM state.
+- `fingerprint` owns selected device state; it no longer edits PAM files.
 - `nvidia` and `amd_gpu` own driver, module, and GPU resume behavior only.
 
 ## Residual risks
 
 The current architecture is clean, but these seams still need attention:
 
-- `fingerprint` intentionally manages PAM entries in `/etc/pam.d/sddm` while `sddm` owns the display manager. This is acceptable only because the ownership split is by concern: auth policy versus greeter/theme state.
+- A safe managed fingerprint PAM implementation remains unresolved; sudo,
+  polkit and local-login fingerprint outcomes are unsupported and fail closed.
 - `amd_gpu` owns GPU-tool polkit rules when present. Future non-GPU polkit policy must not drift into the GPU roles.
 - `hyprland` still references user-session files and scripts that are not yet chezmoi-owned. This is not a role overlap, but it is still a migration gap.
 

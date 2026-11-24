@@ -4,21 +4,24 @@
     that:
       - fingerprint_enabled | bool
       - host_platform_family is defined
-      - host_platform_family in fingerprint_packages_by_platform
+      - host_platform_family == 'arch'
+      - (hyprlock_fingerprint | default(false)) is boolean
+      - not (hyprlock_fingerprint | default(false)) or host_desktop_stack == 'hyprland'
       - fingerprint_usb_id is defined
+      - fingerprint_usb_id is string
       - fingerprint_usb_id is match('^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$')
       - host_capabilities is defined
       - "'fingerprint' in host_capabilities"
+      - fingerprint_sleep_hook_source is string
+      - fingerprint_sleep_hook_source is match('^/')
     fail_msg: >-
       Host '{{ inventory_hostname }}' does not satisfy the fingerprint tranche-4 contract.
 
-- name: Set fingerprint host payload root
-  ansible.builtin.set_fact:
-    fingerprint_role_files_root: "{{ fingerprint_host_source_dir }}/{{ inventory_hostname }}"
-
 - name: Check fingerprint sleep hook source
   ansible.builtin.stat:
-    path: "{{ fingerprint_role_files_root }}/etc/systemd/system-sleep/99-fprintd-reset.sh"
+    path: "{{ fingerprint_sleep_hook_source }}"
+    follow: true
+    checksum_algorithm: sha256
   delegate_to: localhost
   become: false
   changed_when: false
@@ -27,21 +30,67 @@
 - name: Assert fingerprint sleep hook source exists
   ansible.builtin.assert:
     that:
-      - fingerprint_sleep_hook_src.stat.exists
+      - fingerprint_sleep_hook_src.stat.isreg | default(false)
     fail_msg: >-
-      Host '{{ inventory_hostname }}' is missing the fingerprint sleep hook source payload.
+      Host '{{ inventory_hostname }}' is missing the declared fingerprint sleep hook file.
 
-- name: Check fingerprint hyprlock PAM source
-  ansible.builtin.stat:
-    path: "{{ fingerprint_role_files_root }}/etc/pam.d/hyprlock"
-  delegate_to: localhost
-  become: false
-  changed_when: false
-  register: fingerprint_hyprlock_pam_src
-
-- name: Assert fingerprint hyprlock PAM source exists
+- name: Refuse unsupported PAM service selection and legacy overrides
   ansible.builtin.assert:
     that:
-      - fingerprint_hyprlock_pam_src.stat.exists
-    fail_msg: >-
-      Host '{{ inventory_hostname }}' is missing the hyprlock PAM source payload.
+      - (fingerprint_pam_services | default([])) | type_debug == 'list'
+      - (fingerprint_pam_services | default([])) | length == 0
+      - fingerprint_hyprlock_pam_source is not defined
+      - fingerprint_pam_line is not defined
+      - fingerprint_pam_targets_base is not defined
+      - fingerprint_pam_targets_by_display_manager is not defined
+      - fingerprint_pam_excluded_targets_by_display_manager is not defined
+    fail_msg: "Fingerprint PAM service selection and legacy PAM overrides are unsupported; existing policy must be preserved."
+
+- name: Prepare the exact device rule
+  ansible.builtin.set_fact:
+    fingerprint_udev_content: |
+      # Managed by Ansible fingerprint role.
+      ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="{{ fingerprint_usb_id.split(':')[0] | lower }}", ATTR{idProduct}=="{{ fingerprint_usb_id.split(':')[1] | lower }}", TEST=="power/control", ATTR{power/control}="on"
+      ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="{{ fingerprint_usb_id.split(':')[0] | lower }}", ATTR{idProduct}=="{{ fingerprint_usb_id.split(':')[1] | lower }}", TEST=="power/autosuspend", ATTR{power/autosuspend}="-1"
+
+- name: Inspect device policy destination directories
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - /etc/udev/rules.d
+    - /usr/lib/systemd/system-sleep
+  register: fingerprint_destination_directories
+
+- name: Require existing real device policy directories
+  ansible.builtin.assert:
+    that:
+      - item.stat.isdir | default(false)
+      - not (item.stat.islnk | default(false))
+    fail_msg: "Fingerprint policy directory {{ item.item }} is missing or not a real directory."
+  loop: "{{ fingerprint_destination_directories.results }}"
+
+- name: Inspect existing fingerprint device policy
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    checksum_algorithm: sha256
+  loop:
+    - /etc/udev/rules.d/99-fingerprint-no-autosuspend.rules
+    - /usr/lib/systemd/system-sleep/99-fprintd-reset.sh
+  register: fingerprint_device_destinations
+
+- name: Preserve foreign fingerprint device policy
+  ansible.builtin.assert:
+    that:
+      - not (item.stat.islnk | default(false))
+      - not (item.stat.exists | default(false)) or
+        ((item.stat.isreg | default(false)) and
+         (item.stat.checksum | default('')) == item.expected and
+         (item.stat.uid | default(-1)) == 0 and
+         (item.stat.gid | default(-1)) == 0 and
+         (item.stat.mode | default('')) == item.expected_mode)
+    fail_msg: "Fingerprint destination {{ item.item }} already exists with different or unsafe contents; preserve it and resolve ownership."
+  loop:
+    - "{{ fingerprint_device_destinations.results[0] | combine({'expected': fingerprint_udev_content | hash('sha256'), 'expected_mode': '0644'}) }}"
+    - "{{ fingerprint_device_destinations.results[1] | combine({'expected': fingerprint_sleep_hook_src.stat.checksum, 'expected_mode': '0755'}) }}"

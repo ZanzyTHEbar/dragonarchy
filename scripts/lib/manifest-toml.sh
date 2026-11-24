@@ -5,24 +5,8 @@
 # Expected:
 #   yq -p=toml -r '.path.to.value' file.toml
 
-__manifest_yq_bin=""
-
-__manifest_log_info() {
-    if command -v log_info >/dev/null 2>&1; then
-        log_info "$@"
-    fi
-}
-
-__manifest_log_warning() {
-    if command -v log_warning >/dev/null 2>&1; then
-        log_warning "$@"
-    fi
-}
-
 __manifest_log_error() {
-    if command -v log_error >/dev/null 2>&1; then
-        log_error "$@"
-    fi
+    printf '%s\n' "$*" >&2
 }
 
 manifest_yq_query() {
@@ -30,12 +14,9 @@ manifest_yq_query() {
     local query="$2"
 
     local yq_bin
-    yq_bin=$(manifest_yq_resolve_bin) || {
-        __manifest_log_warning "yq v4 not available; cannot query manifest"
-        return 1
-    }
+    yq_bin=$(manifest_yq_resolve_bin) || return 1
 
-    "$yq_bin" -p=toml -r "$query" "$manifest_file" 2>/dev/null || true
+    "$yq_bin" -p=toml -r "$query" "$manifest_file"
 }
 
 __manifest_yq_is_v4() {
@@ -44,107 +25,23 @@ __manifest_yq_is_v4() {
     [[ ! -x "$yq_bin" ]] && return 1
 
     local version
-    version=$($yq_bin --version 2>/dev/null || true)
-    [[ "$version" == *"mikefarah"* ]] && return 0
-    [[ "$version" == *"version v4"* ]] && return 0
-    return 1
+    version=$("$yq_bin" --version 2>/dev/null) || return 1
+    [[ "$version" == *"mikefarah"* && "$version" =~ version[[:space:]]v4\. ]]
 }
 
-# Resolve a yq v4 binary to use.
-# Prefers a bootstrapped user-local copy to avoid conflicts with kislyuk yq.
+# Use only the caller-supplied PATH; parser provisioning belongs to the controller.
 manifest_yq_resolve_bin() {
-    if [[ -n "${__manifest_yq_bin}" ]] && __manifest_yq_is_v4 "${__manifest_yq_bin}"; then
-        echo "${__manifest_yq_bin}"
-        return 0
-    fi
-
-    local local_bin="$HOME/.local/bin/yq"
-    if __manifest_yq_is_v4 "$local_bin"; then
-        __manifest_yq_bin="$local_bin"
-        echo "$local_bin"
-        return 0
-    fi
-
-    if command -v yq >/dev/null 2>&1; then
-        local found
-        found=$(command -v yq)
-        if __manifest_yq_is_v4 "$found"; then
-            __manifest_yq_bin="$found"
-            echo "$found"
-            return 0
-        fi
-    fi
-
-    return 1
-}
-
-# Bootstrap yq so we can parse the manifest.
-# Args: canonical_platform_key
-manifest_ensure_yq() {
-    local _platform_key="$1"
-
-    if manifest_yq_resolve_bin >/dev/null 2>&1; then
-        return 0
-    fi
-
-    __manifest_log_warning "Required parser 'yq' v4 not found; bootstrapping mikefarah/yq..."
-
-    local os arch url tmp
-    case "$(uname -s)" in
-        Linux*) os="linux" ;;
-        Darwin*) os="darwin" ;;
-        *)
-            __manifest_log_error "Unsupported OS for yq bootstrap: $(uname -s)"
-            return 1
-            ;;
-    esac
-
-    case "$(uname -m)" in
-        x86_64) arch="amd64" ;;
-        aarch64|arm64) arch="arm64" ;;
-        *)
-            __manifest_log_error "Unsupported architecture for yq bootstrap: $(uname -m)"
-            return 1
-            ;;
-    esac
-
-    url="https://github.com/mikefarah/yq/releases/latest/download/yq_${os}_${arch}"
-    tmp=$(mktemp)
-
-    if command -v curl >/dev/null 2>&1; then
-        if ! curl -fsSL "$url" -o "$tmp"; then
-            __manifest_log_error "Failed to download yq from $url"
-            rm -f "$tmp" 2>/dev/null || true
-            return 1
-        fi
-    elif command -v wget >/dev/null 2>&1; then
-        if ! wget -qO "$tmp" "$url"; then
-            __manifest_log_error "Failed to download yq from $url"
-            rm -f "$tmp" 2>/dev/null || true
-            return 1
-        fi
-    else
-        __manifest_log_error "Neither curl nor wget available to download yq"
-        rm -f "$tmp" 2>/dev/null || true
+    local found
+    if ! found=$(command -v yq) || ! __manifest_yq_is_v4 "$found"; then
+        __manifest_log_error "mikefarah yq v4 is required on PATH; install it on the controller before continuing"
         return 1
     fi
-
-    chmod +x "$tmp"
-    mkdir -p "$HOME/.local/bin"
-    mv "$tmp" "$HOME/.local/bin/yq"
-
-    if ! __manifest_yq_is_v4 "$HOME/.local/bin/yq"; then
-        __manifest_log_error "Downloaded yq, but it does not appear to be v4"
-        return 1
-    fi
-
-    __manifest_yq_bin="$HOME/.local/bin/yq"
-    __manifest_log_info "Bootstrapped yq v4 to $HOME/.local/bin/yq"
-    return 0
+    printf '%s\n' "$found"
 }
 
 # Check if a group is enabled for a given host + feature set.
 # Args: manifest_file platform manager group host feature_csv
+# Returns 1 for disabled/missing groups, 2 for parser errors.
 manifest_group_enabled() {
     local manifest_file="$1"
     local platform="$2"
@@ -157,8 +54,13 @@ manifest_group_enabled() {
 
     # If group missing entirely, treat as disabled.
     local exists
-    exists=$(manifest_yq_query "$manifest_file" "${base_path} | type")
-    [[ -z "$exists" || "$exists" == "null" ]] && return 1
+    exists=$(manifest_yq_query "$manifest_file" "${base_path} | type") || return 2
+    [[ -z "$exists" || "$exists" == "null" || "$exists" == "!!null" ]] && return 1
+
+    local required_features required_hosts excluded_hosts
+    required_features=$(manifest_yq_query "$manifest_file" "${base_path}.requires_features[]") || return 2
+    required_hosts=$(manifest_yq_query "$manifest_file" "${base_path}.requires_hosts[]") || return 2
+    excluded_hosts=$(manifest_yq_query "$manifest_file" "${base_path}.exclude_hosts[]") || return 2
 
     # requires_features
     local required_feature
@@ -167,7 +69,7 @@ manifest_group_enabled() {
         if [[ ",${feature_csv}," != *",${required_feature},"* ]]; then
             return 1
         fi
-    done < <(manifest_yq_query "$manifest_file" "${base_path}.requires_features[]")
+    done <<< "$required_features"
 
     # requires_hosts
     local has_requires_hosts="false"
@@ -179,7 +81,7 @@ manifest_group_enabled() {
             has_requires_hosts="matched"
             break
         }
-    done < <(manifest_yq_query "$manifest_file" "${base_path}.requires_hosts[]")
+    done <<< "$required_hosts"
 
     if [[ "$has_requires_hosts" == "true" ]]; then
         return 1
@@ -190,7 +92,7 @@ manifest_group_enabled() {
     while IFS= read -r excluded_host; do
         [[ -z "$excluded_host" || "$excluded_host" == "null" ]] && continue
         [[ -n "$host" && "$host" == "$excluded_host" ]] && return 1
-    done < <(manifest_yq_query "$manifest_file" "${base_path}.exclude_hosts[]")
+    done <<< "$excluded_hosts"
 
     return 0
 }
@@ -205,20 +107,15 @@ manifest_group_packages() {
     local host="${5:-}"
     local feature_csv="${6:-}"
 
-    if ! manifest_group_enabled "$manifest_file" "$platform" "$manager" "$group" "$host" "$feature_csv"; then
+    local status=0
+    manifest_group_enabled "$manifest_file" "$platform" "$manager" "$group" "$host" "$feature_csv" || status=$?
+    if [[ "$status" == 1 ]]; then
         return 0
+    elif [[ "$status" != 0 ]]; then
+        return "$status"
     fi
 
     manifest_yq_query "$manifest_file" ".platforms.${platform}.${manager}.${group}.packages[]"
-}
-
-# Emit a tool list (e.g. tools.pipx.packages), one per line.
-# Args: manifest_file toml_path
-manifest_tool_list() {
-    local manifest_file="$1"
-    local path="$2"
-
-    manifest_yq_query "$manifest_file" ".${path}[]"
 }
 
 # ─── Bundle helpers ─────────────────────────────────────────────
@@ -243,32 +140,62 @@ manifest_bundle_groups() {
     __manifest_bundle_groups_resolve() {
         local node="$1"
         [[ -z "$node" ]] && return 0
+        if [[ ! "$node" =~ ^[A-Za-z0-9_]+$ ]]; then
+            __manifest_log_error "Invalid bundle name: $node"
+            return 1
+        fi
         if [[ -n "${bundle_seen[$node]:-}" ]]; then
             return 0
         fi
         bundle_seen["$node"]=1
 
         local exists
-        exists=$(manifest_yq_query "$manifest_file" ".bundles.${node} | type")
-        if [[ -z "$exists" || "$exists" == "null" ]]; then
-            __manifest_log_error "Bundle not found: $node"
+        exists=$(manifest_yq_query "$manifest_file" ".bundles.${node} | type") || return 1
+        if [[ "$exists" != "!!map" ]]; then
+            __manifest_log_error "Bundle not found or not a map: $node"
             return 1
         fi
 
-        local extended=()
-        mapfile -t extended < <(manifest_yq_query "$manifest_file" ".bundles.${node}.extends[]")
+        local field field_type element_type
+        for field in extends groups; do
+            field_type=$(manifest_yq_query "$manifest_file" ".bundles.${node}.${field} | type") || return 1
+            if [[ "$field_type" != "!!seq" && "$field_type" != "!!null" ]]; then
+                __manifest_log_error "Bundle ${node}.${field} must be a list"
+                return 1
+            fi
+            if [[ "$field_type" == "!!seq" ]]; then
+                local types
+                types=$(manifest_yq_query "$manifest_file" ".bundles.${node}.${field}[] | type") || return 1
+                while IFS= read -r element_type; do
+                    [[ -z "$element_type" || "$element_type" == "!!str" ]] || {
+                        __manifest_log_error "Bundle ${node}.${field} contains a non-string"
+                        return 1
+                    }
+                done <<< "$types"
+            fi
+        done
+
+        local extended=() values
+        values=$(manifest_yq_query "$manifest_file" ".bundles.${node}.extends[]") || return 1
+        mapfile -t extended <<< "$values"
 
         local ext
         for ext in "${extended[@]}"; do
+            [[ -z "$ext" || "$ext" == "null" ]] && continue
             __manifest_bundle_groups_resolve "$ext" || return 1
         done
 
         local groups=()
-        mapfile -t groups < <(manifest_yq_query "$manifest_file" ".bundles.${node}.groups[]")
+        values=$(manifest_yq_query "$manifest_file" ".bundles.${node}.groups[]") || return 1
+        mapfile -t groups <<< "$values"
 
         local g
         for g in "${groups[@]}"; do
-            [[ -z "$g" ]] && continue
+            [[ -z "$g" || "$g" == "null" ]] && continue
+            if [[ ! "$g" =~ ^[A-Za-z0-9_]+$ ]]; then
+                __manifest_log_error "Invalid bundle group: $g"
+                return 1
+            fi
             if [[ -z "${group_seen[$g]:-}" ]]; then
                 group_seen["$g"]=1
                 group_output+=("$g")

@@ -67,6 +67,25 @@
   loop_control:
     label: "{{ item.item }}"
 
+- name: Inspect Debian browser receipt directory without following links
+  ansible.builtin.stat:
+    path: /var/lib/dragonarchy
+    follow: false
+  register: packages_vivaldi_receipt_directory
+  when: host_platform_family == 'debian'
+
+- name: Preserve an unknown or writable browser receipt directory
+  ansible.builtin.assert:
+    that: >-
+      (not packages_vivaldi_receipt_directory.stat.exists and not (packages_vivaldi_receipt_directory.stat.islnk | default(false)))
+      or (packages_vivaldi_receipt_directory.stat.isdir | default(false)
+          and not (packages_vivaldi_receipt_directory.stat.islnk | default(false))
+          and packages_vivaldi_receipt_directory.stat.uid == 0
+          and not packages_vivaldi_receipt_directory.stat.wgrp
+          and not packages_vivaldi_receipt_directory.stat.woth)
+    fail_msg: "Unknown or writable browser receipt directory; preserve it for review."
+  when: host_platform_family == 'debian'
+
 - name: Inspect Debian browser enrollment receipt
   ansible.builtin.stat:
     path: /var/lib/dragonarchy/vivaldi-package-owner
@@ -81,10 +100,13 @@
       - >-
         (not packages_vivaldi_receipt.stat.exists and not (packages_vivaldi_receipt.stat.islnk | default(false))
          and 'vivaldi-stable' not in ansible_facts.packages)
-        or (packages_vivaldi_receipt.stat.isreg | default(false)
+        or ('vivaldi-stable' in ansible_facts.packages
+            and packages_vivaldi_receipt.stat.isreg | default(false)
             and not (packages_vivaldi_receipt.stat.islnk | default(false))
             and packages_vivaldi_receipt.stat.uid == 0
             and packages_vivaldi_receipt.stat.nlink == 1
+            and not packages_vivaldi_receipt.stat.wgrp
+            and not packages_vivaldi_receipt.stat.woth
             and packages_vivaldi_receipt.stat.checksum == ('dragonarchy: vivaldi-stable official deb -> vendor apt\n' | hash('sha256')))
     fail_msg: >-
       Existing Debian Vivaldi lacks the managed standard-package enrollment receipt,
@@ -171,6 +193,29 @@
 # No apt-key, global trust change, custom extraction or duplicate repo writer.
 # Release signer KEY11: 8D1FA52AEF58A09D889DD4221256C34716BD9233.
 # The README records the independently checked Release -> Packages -> deb chain.
+- name: Inspect the package artifact cache without following links
+  ansible.builtin.stat:
+    path: /var/cache/dragonarchy
+    follow: false
+  register: packages_vivaldi_cache_directory
+  when:
+    - host_platform_family == 'debian'
+    - "'vivaldi-stable' not in ansible_facts.packages"
+
+- name: Preserve an unknown or writable package artifact cache
+  ansible.builtin.assert:
+    that: >-
+      (not packages_vivaldi_cache_directory.stat.exists and not (packages_vivaldi_cache_directory.stat.islnk | default(false)))
+      or (packages_vivaldi_cache_directory.stat.isdir | default(false)
+          and not (packages_vivaldi_cache_directory.stat.islnk | default(false))
+          and packages_vivaldi_cache_directory.stat.uid == 0
+          and not packages_vivaldi_cache_directory.stat.wgrp
+          and not packages_vivaldi_cache_directory.stat.woth)
+    fail_msg: "Unknown or writable package artifact cache; preserve it for review."
+  when:
+    - host_platform_family == 'debian'
+    - "'vivaldi-stable' not in ansible_facts.packages"
+
 - name: Create package artifact cache for the official Debian bootstrap
   ansible.builtin.file:
     path: /var/cache/dragonarchy
@@ -178,6 +223,33 @@
     owner: root
     group: root
     mode: '0755'
+  when:
+    - host_platform_family == 'debian'
+    - "'vivaldi-stable' not in ansible_facts.packages"
+    - not packages_vivaldi_cache_directory.stat.exists
+
+- name: Inspect an existing Vivaldi bootstrap without following links
+  ansible.builtin.stat:
+    path: /var/cache/dragonarchy/vivaldi-stable_8.3.4191.30-1_amd64.deb
+    follow: false
+    checksum_algorithm: sha256
+  register: packages_vivaldi_bootstrap
+  when:
+    - host_platform_family == 'debian'
+    - "'vivaldi-stable' not in ansible_facts.packages"
+
+- name: Preserve an unknown or redirected Vivaldi bootstrap
+  ansible.builtin.assert:
+    that: >-
+      (not packages_vivaldi_bootstrap.stat.exists and not (packages_vivaldi_bootstrap.stat.islnk | default(false)))
+      or (packages_vivaldi_bootstrap.stat.isreg | default(false)
+          and not (packages_vivaldi_bootstrap.stat.islnk | default(false))
+          and packages_vivaldi_bootstrap.stat.uid == 0
+          and packages_vivaldi_bootstrap.stat.nlink == 1
+          and not packages_vivaldi_bootstrap.stat.wgrp
+          and not packages_vivaldi_bootstrap.stat.woth
+          and packages_vivaldi_bootstrap.stat.checksum | default('') == 'f657f0838447d115784ff4065f9151f010f082d624c1e2e126c4853559657f8b')
+    fail_msg: "Unknown or redirected Vivaldi bootstrap; preserve it for review."
   when:
     - host_platform_family == 'debian'
     - "'vivaldi-stable' not in ansible_facts.packages"
@@ -193,3 +265,4 @@
   when:
     - host_platform_family == 'debian'
     - "'vivaldi-stable' not in ansible_facts.packages"
+    - not packages_vivaldi_bootstrap.stat.exists

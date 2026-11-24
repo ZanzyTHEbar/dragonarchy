@@ -1,5 +1,10 @@
 # FireDragon Touchpad Gestures - Quick Start Guide
 
+> Historical legacy guide: its plugin installation and bindings are not the
+> selected managed configuration. Quiet Orbit's bell requests Hokum's
+> notification center when available; Super+O shows or hides Orbit. Native
+> behavior remains to be qualified.
+
 ## Current Status: Basic Gestures Working ✅
 
 Your configuration is now set up to work **immediately** with native Hyprland gestures, and has **advanced gestures ready** to be enabled after plugin installation.
@@ -59,7 +64,7 @@ hyprctl plugin list
 **Edge Swipes** (if hyprgrass loaded):
 - Swipe from bottom edge → App launcher
 - Swipe from right edge → Notifications  
-- Swipe from top edge → Toggle waybar
+- The former Waybar edge action is retired.
 - Long press + drag → Move window
 
 **Pinch Gestures** (if hyprexpo available):
@@ -155,4 +160,3 @@ This approach prevents errors while keeping advanced features ready to enable!
 3. **After setup**: Load the plugin (and confirm with `hyprctl plugin list`) to unlock edge swipes/pinch gestures
 
 **No errors, smooth experience! 🎉**
-

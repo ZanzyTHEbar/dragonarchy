@@ -1,0 +1,19 @@
+[Unit]
+Description=Dragon WOB session overlay (single FIFO owner)
+After=graphical-session.target
+PartOf=graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/dragon-wob --serve
+RuntimeDirectory=dragon-wob
+RuntimeDirectoryMode=0700
+UMask=0077
+KillMode=control-group
+TimeoutStopSec=5
+Restart=on-failure
+RestartSec=2
+
+# Requested only after dragon-desktop-session imports the compositor identity.

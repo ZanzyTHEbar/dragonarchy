@@ -1,12 +1,60 @@
 ---
+- name: Validate the controller selection policy
+  ansible.builtin.assert:
+    that:
+      - sddm_controller_selection_required is boolean
+    fail_msg: "sddm_controller_selection_required must be an explicit boolean."
+
+- name: Initialize the controller selection as disabled
+  ansible.builtin.set_fact:
+    sddm_controller_selection: ""
+
+- name: Read the explicit host's persistent controller SDDM selection
+  ansible.builtin.set_fact:
+    sddm_controller_selection: >-
+      {{ (lookup('ansible.builtin.pipe',
+          'python3 -I -S -B ' ~ ((role_path ~ '/../../../../scripts/sddm-selection') | quote) ~
+          ' read --inventory ' ~ (inventory_file | quote) ~
+          ' --host ' ~ (inventory_hostname | quote)) | from_json).theme }}
+  when: sddm_controller_selection_required
+
+- name: Preserve an independently declared inventory SDDM theme
+  ansible.builtin.assert:
+    that:
+      - >-
+        sddm_controller_selection | length == 0 or
+        hostvars[inventory_hostname].sddm_theme is not defined or
+        hostvars[inventory_hostname].sddm_theme == sddm_controller_selection
+    fail_msg: >-
+      The persistent controller SDDM choice conflicts with sddm_theme in inventory.
+      Preserve both declarations and resolve the conflict explicitly.
+
+- name: Use the persistent controller SDDM declaration
+  ansible.builtin.set_fact:
+    sddm_theme: "{{ sddm_controller_selection }}"
+  when: sddm_controller_selection | length > 0
+
+- name: Refuse higher-precedence overrides of the persistent SDDM declaration
+  ansible.builtin.assert:
+    that:
+      - sddm_controller_selection | length == 0 or sddm_theme == sddm_controller_selection
+    fail_msg: "A higher-precedence sddm_theme conflicts with the persistent controller declaration."
+
 - name: Validate SDDM role inputs
   ansible.builtin.import_tasks: validate.yml
 
 - name: Install SDDM packages
   ansible.builtin.import_tasks: install.yml
+  when: not ansible_check_mode
 
 - name: Configure SDDM
   ansible.builtin.import_tasks: configure.yml
+  when: not ansible_check_mode
 
 - name: Validate SDDM state
   ansible.builtin.import_tasks: verify.yml
+  when: not ansible_check_mode
+
+- name: Retry pending SDDM activation
+  ansible.builtin.import_tasks: restart.yml
+  when: not ansible_check_mode

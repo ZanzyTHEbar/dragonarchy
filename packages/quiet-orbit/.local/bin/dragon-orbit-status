@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""Telemetry samples plus event-driven keyboard/session/power invalidation."""
+import calendar
+import ctypes
+import datetime
+import json
+import os
+from pathlib import Path
+import selectors
+import shutil
+import signal
+import socket
+import subprocess
+import struct
+import sys
+import time
+
+BIN = Path.home() / ".local/bin"
+children = []
+selector = selectors.DefaultSelector()
+streams = {}
+state = {name: f"{name.capitalize()} unavailable" for name in
+         ("keyboard", "idle", "power", "thermals", "cpu", "disk")}
+previous_cpu = None
+last_output = None
+power_waiting_for_unlock = False
+
+
+def output(command, *, json_output=False):
+    result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=25)
+    return json.loads(result.stdout) if json_output else result.stdout.strip()
+
+
+def update(name, command, *, json_field=None, availability_field=None):
+    try:
+        value = output(command, json_output=json_field is not None)
+        if json_field and not isinstance(value, dict):
+            raise ValueError("invalid status object")
+        if availability_field:
+            available = value[availability_field]
+            if type(available) is not bool:
+                raise ValueError("invalid backend availability")
+        elif json_field and value.get("class") in ("unavailable", "error"):
+            raise ValueError("backend unavailable")
+        else:
+            available = True
+        value = value[json_field] if json_field else value
+        if not isinstance(value, str) or not value:
+            raise ValueError("empty status")
+        state[name] = value
+        state[name + "_available"] = available
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        state[name] = f"{name.capitalize()} unavailable"
+        state[name + "_available"] = False
+
+
+def keyboard():
+    update("keyboard", [str(BIN / "keyboard-layout"), "status"], json_field="tooltip")
+    state["keyboard"] = state["keyboard"].split("\n")[0]
+
+
+def idle():
+    update("idle", [str(BIN / "idle-status")], json_field="tooltip")
+
+
+def power():
+    global power_waiting_for_unlock
+    try:
+        result = subprocess.run([str(BIN / "power-saving-mode"), "status"],
+                                check=True, capture_output=True, text=True, timeout=25)
+        value = json.loads(result.stdout)
+        if not isinstance(value, dict) or "brightness" not in value or "owned_effects" not in value:
+            raise ValueError("invalid power snapshot")
+        battery = value["battery"]
+        if battery is not None and not isinstance(battery, dict):
+            raise ValueError("invalid battery snapshot")
+        if type(value["battery_policy"]) is not bool or not isinstance(value["summary"], str) or not value["summary"]:
+            raise ValueError("invalid power summary or capability")
+        state["power"] = value["summary"]
+        # The existing power actions operate battery savings, not PPD alone.
+        state["power_available"] = value["battery_policy"]
+        power_waiting_for_unlock = False
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        state["power"] = "Power unavailable"
+        state["power_available"] = False
+        power_waiting_for_unlock = isinstance(error, subprocess.CalledProcessError) and error.returncode == 73
+
+
+def sample():
+    global previous_cpu
+    state["bluetooth_manager_available"] = shutil.which("blueman-manager") is not None
+    # These are actual telemetry, not polling another shell's projected state.
+    # Sensor visibility and profile control are independent: a machine can
+    # offer a real power profile even when no supported temperature is exposed.
+    update("thermals", [str(BIN / "thermals")], json_field="tooltip",
+           availability_field="profile_available")
+    update("disk", [str(BIN / "disk-usage")], json_field="tooltip")
+    try:
+        fields = [int(v) for v in Path("/proc/stat").read_text().splitlines()[0].split()[1:9]]
+        total, quiet = sum(fields), fields[3] + fields[4]
+        state["cpu"] = "CPU --"
+        if previous_cpu is not None and total > previous_cpu[0]:
+            state["cpu"] = f"CPU {100 * (1 - (quiet - previous_cpu[1]) / (total - previous_cpu[0])):.0f}%"
+        previous_cpu = (total, quiet)
+    except (OSError, ValueError, IndexError):
+        previous_cpu = None
+        state["cpu"] = "CPU unavailable"
+    now = datetime.date.today()
+    state["timezone"] = "Timezone · " + datetime.datetime.now().astimezone().strftime("%Z %z")
+    state["calendar"] = calendar.TextCalendar(firstweekday=0).formatmonth(now.year, now.month)
+
+
+def publish():
+    global last_output
+    data = json.dumps(state, ensure_ascii=True, sort_keys=True)
+    if data != last_output:
+        print(data, flush=True)
+        last_output = data
+
+
+def monitor(kind, command):
+    child = None
+    try:
+        parent = os.getpid()
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong,
+                               ctypes.c_ulong, ctypes.c_ulong]
+        libc.prctl.restype = ctypes.c_int
+
+        def bind_parent():
+            # The single-threaded watcher may be killed on scene reload before
+            # its finally block can reap this long-lived monitor.
+            if libc.prctl(1, signal.SIGTERM, 0, 0, 0) != 0:  # PR_SET_PDEATHSIG
+                raise OSError(ctypes.get_errno(), "prctl PR_SET_PDEATHSIG")
+            if os.getppid() != parent:
+                os._exit(1)
+
+        child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 preexec_fn=bind_parent)
+        os.set_blocking(child.stdout.fileno(), False)
+        selector.register(child.stdout, selectors.EVENT_READ, (kind, bytearray()))
+        children.append(child)
+        streams[kind] = child.stdout
+        return True
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        if child is not None:
+            child.stdout.close()
+            if child.poll() is None:
+                try:
+                    child.terminate()
+                except ProcessLookupError:
+                    pass
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        return False
+
+
+def connect_hypr(path):
+    sock = socket.socket(socket.AF_UNIX)
+    try:
+        sock.connect(str(path))
+        sock.setblocking(False)
+        selector.register(sock, selectors.EVENT_READ, ("hypr", bytearray()))
+    except OSError:
+        sock.close()
+        return False
+    streams["hypr"] = sock
+    keyboard()
+    return True
+
+
+def retire_stream(kind):
+    stream = streams.pop(kind, None)
+    if stream is not None:
+        selector.unregister(stream)
+        stream.close()
+    if kind == "system":
+        # This is our direct dbus-monitor child, never an unrelated process.
+        for child in children[:]:
+            if child.stdout is stream:
+                if child.poll() is None:
+                    try:
+                        child.terminate()
+                    except ProcessLookupError:
+                        pass
+                try:
+                    child.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+                children.remove(child)
+    name = "keyboard" if kind == "hypr" else "power"
+    state[name] = f"{name.capitalize()} unavailable"
+    state[name + "_available"] = False
+    publish()
+
+
+def filesystem_events(runtime, signature):
+    """Watch native socket paths and the existing power policy journal."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.inotify_init1.argtypes = [ctypes.c_int]
+    libc.inotify_init1.restype = ctypes.c_int
+    libc.inotify_add_watch.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+    libc.inotify_add_watch.restype = ctypes.c_int
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    if fd < 0:
+        raise OSError(ctypes.get_errno(), "inotify_init1")
+    # Watch ancestors too, so a missing/replaced directory can be watched when
+    # it reappears. No timer polls for a compositor or a system bus.
+    paths = {
+        runtime: (("hypr", "hypr"), ("power", "dragonarchy-power"),
+                  ("refresh", ".dragon-orbit-power-refresh-")),
+        runtime / "hypr": (("hypr", signature),),
+        runtime / "hypr" / signature: (("hypr", ".socket2.sock"),),
+        runtime / "dragonarchy-power": (("power", "effects.json"), ("power_lock", "lock")),
+        Path("/run"): (("system", "dbus"),),
+        Path("/run/dbus"): (("system", "system_bus_socket"),),
+    }
+    watches = {}
+    mask = 0x00000FCC  # CLOSE_WRITE, ATTRIB, MOVED_FROM/TO, CREATE, DELETE, DELETE_SELF, MOVE_SELF
+
+    def arm():
+        for path, target in paths.items():
+            wd = libc.inotify_add_watch(fd, os.fsencode(path), mask)
+            if wd >= 0:
+                watches[wd] = target
+            elif path == runtime or (path == runtime / "dragonarchy-power" and path.exists()):
+                raise OSError(ctypes.get_errno(), f"cannot watch {path}")
+
+    try:
+        arm()
+        selector.register(fd, selectors.EVENT_READ, ("filesystem", bytearray()))
+    except Exception:
+        os.close(fd)
+        raise
+    return fd, watches, arm
+
+
+def main():
+    if sys.argv[1:] == ["idle"]:
+        idle()
+        print(json.dumps({"idle": state["idle"], "idle_available": state.get("idle_available", False)}))
+        return
+    if sys.argv[1:] != ["watch"]:
+        raise ValueError("usage: dragon-orbit-status watch|idle")
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    signature = os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
+    if not runtime.is_absolute() or "/" in signature or signature in ("", ".", ".."):
+        raise ValueError("invalid native session identity")
+    hypr_path = runtime / "hypr" / signature / ".socket2.sock"
+    # One immediate retry after an established stream fails; subsequent attempts
+    # require a native socket-path event, so a dead backend cannot spin.
+    retry = {"hypr": True, "system": True}
+    try:
+        fs_fd, watches, arm = filesystem_events(runtime, signature)
+    except OSError as error:
+        fs_fd, watches, arm = None, {}, lambda: None
+        print(f"Quiet Orbit status: socket event watch unavailable: {error}", file=sys.stderr)
+    # A custom system-bus address has no known filesystem event source.
+    system_path_watch = not os.environ.get("DBUS_SYSTEM_BUS_ADDRESS")
+    system_command = ["dbus-monitor", "--system",
+        "type='signal',sender='org.asuslinux.Daemon'",
+        "type='signal',sender='org.freedesktop.UPower'",
+        "type='signal',sender='org.freedesktop.UPower.PowerProfiles'",
+        "type='signal',sender='net.hadess.PowerProfiles'",
+        "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.asuslinux.Daemon'",
+        "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.UPower'",
+        "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.UPower.PowerProfiles'",
+        "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='net.hadess.PowerProfiles'"]
+
+    def connect(kind):
+        if kind == "hypr":
+            return connect_hypr(hypr_path)
+        if monitor("system", system_command):
+            # Readback, not monitor startup, determines backend availability.
+            # Stream failure later invalidates it until reconnect.
+            if fs_fd is not None:
+                power()
+            return True
+        return False
+
+    connect("hypr")
+    connect("system")
+    deadline = 0
+    while True:
+        now = time.monotonic()
+        if now >= deadline:
+            sample()
+            deadline = now + 5
+            publish()
+        for key, _ in selector.select(max(0, deadline - time.monotonic())):
+            kind, buffer = key.data
+            if kind != "filesystem" and streams.get(kind) is not key.fileobj:
+                continue  # Another event in this batch retired the old stream.
+            try:
+                data = os.read(key.fd, 65536)
+            except BlockingIOError:
+                continue
+            if kind == "filesystem":
+                changed = set()
+                overflow = False
+                offset = 0
+                while offset + 16 <= len(data):
+                    wd, mask, _, length = struct.unpack_from("iIII", data, offset)
+                    name = data[offset + 16:offset + 16 + length].split(b"\0", 1)[0]
+                    offset += 16 + length
+                    if mask & 0x00004000:  # IN_Q_OVERFLOW: force fresh snapshots.
+                        changed.update(("hypr", "system", "power"))
+                        overflow = True
+                    elif wd in watches:
+                        for source, expected in watches[wd]:
+                            filename = os.fsdecode(name)
+                            if source == "refresh":
+                                if filename.startswith(expected) and mask & 0x00000100:  # IN_CREATE
+                                    changed.add("power")
+                            elif source == "power_lock":
+                                # Only retry a busy snapshot after a writer closes;
+                                # read-only status closes do not create this event.
+                                if power_waiting_for_unlock and filename == expected and mask & 0x00000008:
+                                    changed.add("power")
+                            elif source == "power":
+                                # Only named content/structural changes or loss
+                                # of the watched directory invalidate power.
+                                if ((filename == expected and mask & 0x000003C8) or
+                                        (not name and mask & 0x00008C00)):
+                                    changed.add(source)
+                            elif not name or filename == expected:
+                                changed.add(source)
+                    if mask & 0x00008000:  # IN_IGNORED
+                        watches.pop(wd, None)
+                try:
+                    arm()
+                except OSError as error:
+                    print(f"Quiet Orbit status: power event watch unavailable: {error}", file=sys.stderr)
+                    retire_stream("system")
+                    continue
+                for source in changed:
+                    if source == "power":
+                        if "system" not in streams:
+                            retry["system"] = True
+                            connect("system")
+                            publish()
+                        else:
+                            power()
+                            publish()
+                        continue
+                    if source == "system" and not system_path_watch:
+                        continue
+                    retry[source] = True
+                    if overflow and source in streams:
+                        retire_stream(source)
+                    if source not in streams:
+                        connect(source)
+                continue
+            if not data:
+                retire_stream(kind)
+                if retry[kind]:
+                    retry[kind] = False
+                    connect(kind)
+                continue
+            buffer.extend(data)
+            if len(buffer) > 1024 * 1024:
+                retire_stream(kind)
+                retry[kind] = False
+                continue
+            while b"\n" in buffer:
+                line, _, rest = buffer.partition(b"\n")
+                buffer[:] = rest
+                if kind == "hypr" and line.startswith(b"activelayout>>"):
+                    keyboard()
+                elif kind == "system" and line.startswith(b"signal "):
+                    if b"interface=org.freedesktop.DBus.Local; member=Disconnected" in line:
+                        retire_stream(kind)
+                        if retry[kind]:
+                            retry[kind] = False
+                            connect(kind)
+                        break
+                    if fs_fd is not None:
+                        power()
+                publish()
+
+
+def stop(*_):
+    raise SystemExit(0)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    try:
+        main()
+    except (OSError, ValueError, KeyError, BrokenPipeError) as error:
+        print(f"Quiet Orbit status: {error}", file=sys.stderr)
+        sys.exit(1)
+    finally:
+        for stream in streams.values():
+            stream.close()
+        for child in children:
+            if child.poll() is None:
+                child.terminate()
+        for child in children:
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()

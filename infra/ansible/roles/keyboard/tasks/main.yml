@@ -1,0 +1,205 @@
+---
+- name: Require explicit native desktop keyboard groups
+  ansible.builtin.assert:
+    that:
+      - host_desktop_stack == 'hyprland'
+      - host_platform_family in ['arch', 'debian']
+      - keyboard_layouts is sequence and keyboard_layouts is not string
+      - keyboard_layouts is not mapping
+      - keyboard_layouts | length > 0
+      - keyboard_layouts | length <= 4
+      - keyboard_console_keymap is none or host_platform_family == 'arch'
+    fail_msg: Declare retained XKB groups explicitly; console keymaps are separate platform inputs.
+
+- name: Validate safe XKB group names before using them as paths or native configuration
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.keys() | sort == ['layout', 'variant']
+      - item.layout is string
+      - item.variant is string
+      - item.layout is match('^[A-Za-z0-9_+-]+$')
+      - item.variant is match('^[A-Za-z0-9_+-]*$')
+  loop: "{{ keyboard_layouts }}"
+
+- name: Read the selected platform's actual XKB symbol definitions
+  ansible.builtin.slurp:
+    src: "/usr/share/X11/xkb/symbols/{{ item.layout }}"
+  loop: "{{ keyboard_layouts }}"
+  register: keyboard_symbols
+
+- name: Require declared variants to exist in their actual XKB layout
+  ansible.builtin.assert:
+    that:
+      - >-
+        item.item.variant == '' or
+        (item.content | b64decode | regex_search('xkb_symbols\s+"' ~ (item.item.variant | regex_escape) ~ '"')) is not none
+    fail_msg: A declared XKB variant is absent from the installed layout; correct the declaration or selected package provider.
+  loop: "{{ keyboard_symbols.results }}"
+  loop_control:
+    label: "{{ item.item.layout }}({{ item.item.variant }})"
+
+- name: Resolve declared XKB groups without guessing a Linux console keymap
+  ansible.builtin.set_fact:
+    keyboard_xkb_layout: "{{ keyboard_layouts | map(attribute='layout') | join(',') }}"
+    keyboard_xkb_variant: "{{ keyboard_layouts | map(attribute='variant') | join(',') }}"
+
+# Read target sources only during future convergence. A differing incumbent
+# declaration is a source gap, not permission to silently discard a custom layout.
+- name: Inspect incumbent platform keyboard declarations
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/vconsole.conf
+    - /etc/default/keyboard
+    - /etc/X11/xorg.conf.d/00-keyboard.conf
+  register: keyboard_sources
+
+- name: Read existing native keyboard declarations without sourcing shell code
+  ansible.builtin.slurp:
+    src: "{{ item.item }}"
+  loop: "{{ keyboard_sources.results }}"
+  when: item.stat.exists
+  register: keyboard_source_contents
+
+- name: Refuse to discard incumbent XKB groups not represented by inventory
+  vars:
+    keyboard_source_text: "{{ item.content | b64decode }}"
+    keyboard_source_layouts: >-
+      {{ ((keyboard_source_text | regex_findall('(?m)^\s*XKBLAYOUT\s*=\s*["\x27]?([^"\x27\r\n#]*)'))
+          + (keyboard_source_text | regex_findall('(?im)^\s*Option\s+"XkbLayout"\s+"([^"]*)"')))
+         | map('trim') | list }}
+    keyboard_source_variants: >-
+      {{ ((keyboard_source_text | regex_findall('(?m)^\s*XKBVARIANT\s*=\s*["\x27]?([^"\x27\r\n#]*)'))
+          + (keyboard_source_text | regex_findall('(?im)^\s*Option\s+"XkbVariant"\s+"([^"]*)"')))
+         | map('trim') | list }}
+  ansible.builtin.assert:
+    that:
+      - keyboard_source_layouts | difference(['', keyboard_xkb_layout]) | length == 0
+      - keyboard_source_variants | difference(['', keyboard_xkb_variant]) | length == 0
+    fail_msg: >-
+      Existing XKB groups in {{ item.item.item }} differ from the declared desktop
+      groups. Reconcile retained target layouts/variants in inventory before cutover;
+      no incumbent keyboard source or personal Lua override has been replaced.
+  loop: "{{ keyboard_source_contents.results }}"
+  when: item.content is defined
+  loop_control:
+    label: "{{ item.item.item }}"
+
+- name: Validate an explicitly supplied Arch Linux console keymap
+  ansible.builtin.assert:
+    that:
+      - keyboard_console_keymap is string
+      - keyboard_console_keymap is match('^[A-Za-z0-9_+-]+$')
+  when: keyboard_console_keymap is not none
+
+- name: Read native offered console keymaps only when a console map was declared
+  ansible.builtin.command:
+    argv: [localectl, list-keymaps]
+  changed_when: false
+  register: keyboard_available_console_maps
+  when: keyboard_console_keymap is not none
+
+- name: Require the exact declared native console keymap
+  ansible.builtin.assert:
+    that:
+      - keyboard_console_keymap in keyboard_available_console_maps.stdout_lines
+  when: keyboard_console_keymap is not none
+
+- name: Inspect the actual bound Apple HID driver at future convergence
+  ansible.builtin.stat:
+    path: /sys/bus/hid/drivers/apple
+  register: keyboard_apple_driver
+
+- name: Discover bound Apple HID device facts without USB product-name guesses
+  ansible.builtin.find:
+    paths: /sys/bus/hid/drivers/apple
+    file_type: link
+    patterns: '[0-9]*:*'
+    recurse: false
+  when: keyboard_apple_driver.stat.isdir | default(false)
+  register: keyboard_apple_devices
+
+- name: Create only system keyboard configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /etc/dragonarchy
+    - /etc/X11/xorg.conf.d
+
+- name: Write the system-owned native Lua input before personal overrides
+  ansible.builtin.copy:
+    dest: /etc/dragonarchy/keyboard.lua
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      -- Ansible-owned system input. Personal hypr/local/keyboard.lua runs later.
+      hl.config({ input = {
+          kb_layout = "{{ keyboard_xkb_layout }}",
+          kb_variant = "{{ keyboard_xkb_variant }}",
+      } })
+
+- name: Declare native system XKB groups without changing model or options
+  ansible.builtin.copy:
+    dest: /etc/X11/xorg.conf.d/90-dragonarchy-keyboard.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Ansible-owned XKB groups; incumbent model/options remain untouched.
+      Section "InputClass"
+          Identifier "dragonarchy-keyboard"
+          MatchIsKeyboard "on"
+          Option "XkbLayout" "{{ keyboard_xkb_layout }}"
+          Option "XkbVariant" "{{ keyboard_xkb_variant }}"
+      EndSection
+
+- name: Preserve Debian keyboard setup's native XKB group inputs
+  ansible.builtin.lineinfile:
+    path: /etc/default/keyboard
+    regexp: "^\\s*{{ item.key }}\\s*="
+    line: '{{ item.key }}="{{ item.value }}"'
+    create: true
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - { key: XKBLAYOUT, value: "{{ keyboard_xkb_layout }}" }
+    - { key: XKBVARIANT, value: "{{ keyboard_xkb_variant }}" }
+  when: host_platform_family == 'debian'
+
+- name: Configure the console only from an explicit offered platform keymap
+  ansible.builtin.lineinfile:
+    path: /etc/vconsole.conf
+    regexp: '^\s*KEYMAP\s*='
+    line: "KEYMAP={{ keyboard_console_keymap }}"
+    create: true
+    owner: root
+    group: root
+    mode: '0644'
+  when: keyboard_console_keymap is not none
+
+- name: Retain Apple function-key policy only for declared or discovered Apple HID
+  when: "'apple_keyboard' in host_capabilities or keyboard_apple_devices.matched | default(0) | int > 0"
+  block:
+    - name: Ensure the native module policy directory exists
+      ansible.builtin.file:
+        path: /etc/modprobe.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+    - name: Declare Apple function keys as function keys for future module loads
+      ansible.builtin.lineinfile:
+        path: /etc/modprobe.d/hid_apple.conf
+        regexp: '^\s*options\s+hid_apple\s+fnmode=\S+\s*$'
+        line: "options hid_apple fnmode=2"
+        create: true
+        owner: root
+        group: root
+        mode: '0644'

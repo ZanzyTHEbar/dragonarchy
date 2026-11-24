@@ -1,10 +1,15 @@
 ---
+- name: Admit optional hardware before any Intel GPU role action
+  ansible.builtin.import_role:
+    name: packages
+    tasks_from: optional-hardware-preflight
+
 - name: Assert Intel GPU tranche-4 metadata exists
   ansible.builtin.assert:
     that:
       - intel_gpu_enabled | bool
       - host_platform_family is defined
-      - host_platform_family in intel_gpu_packages_by_platform
+      - host_platform_family == 'arch'
       - host_gpu_stack is defined
       - "'intel' in host_gpu_stack"
     fail_msg: >-

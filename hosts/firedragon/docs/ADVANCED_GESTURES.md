@@ -1,5 +1,12 @@
 # Advanced Touchpad Gestures Setup - FireDragon
 
+> **Historical guide:** The managed desktop uses the native configuration in
+> `packages/hyprland/.config/hypr/lua/settings.lua`; this guide's legacy plugin
+> setup and gesture bindings are not the selected configuration. On the managed
+> desktop, Quiet Orbit's bell requests the notification center when Hokum is
+> available, and Super+O shows or hides Orbit. Do not use legacy Waybar or
+> SwayNC controls as managed desktop actions.
+
 Complete guide for enabling all advanced touchpad and touch gestures in Hyprland.
 
 ## Overview
@@ -151,8 +158,7 @@ plugin {
         
         # Edge gestures
         gesture = edge:swipe:u:1, exec, walker
-        gesture = edge:swipe:l:1, exec, swaync-client -t
-        gesture = edge:swipe:d:1, exec, killall -SIGUSR1 waybar
+        # Legacy notification and Waybar actions removed; see the note above.
         gesture = longpress:2, movewindow
     }
 }
@@ -424,4 +430,3 @@ hyprctl binds | grep gesture
 **Status**: ✅ Ready to use
 **Last Updated**: October 31, 2024
 **Hyprland Version**: 0.40+
-

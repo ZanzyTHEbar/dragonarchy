@@ -1,0 +1,72 @@
+---
+# bibata-preflight.yml must run before any package mutation.
+- name: Ensure root-owned official cursor artifact and publication directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /var/cache/dragonarchy
+    - /usr/local/share/dragon-bibata
+    - "{{ packages_bibata_root }}"
+    - /usr/share/icons
+
+- name: Declare the dedicated managed Bibata release owner
+  ansible.builtin.copy:
+    content: "{{ packages_bibata_sha256 }}\n"
+    dest: "{{ packages_bibata_root }}/.dragon-bibata"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Download the checksum-pinned official Bibata Xcursor archive
+  ansible.builtin.get_url:
+    url: "{{ packages_bibata_url }}"
+    checksum: "sha256:{{ packages_bibata_sha256 }}"
+    dest: "/var/cache/dragonarchy/Bibata-{{ packages_bibata_version }}.tar.xz"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Install only declared official Xcursor variants without upstream installers
+  ansible.builtin.unarchive:
+    src: "/var/cache/dragonarchy/Bibata-{{ packages_bibata_version }}.tar.xz"
+    dest: "{{ packages_bibata_root }}"
+    remote_src: true
+    owner: root
+    group: root
+    include: "{{ packages_bibata_themes }}"
+
+- name: Inspect the installed variant indexes
+  ansible.builtin.stat:
+    path: "{{ packages_bibata_root }}/{{ item }}/index.theme"
+    follow: false
+  loop: "{{ packages_bibata_themes }}"
+  register: packages_bibata_indexes
+
+- name: Inspect the installed default Xcursor shapes
+  ansible.builtin.stat:
+    path: "{{ packages_bibata_root }}/{{ item }}/cursors/left_ptr"
+    follow: true
+  loop: "{{ packages_bibata_themes }}"
+  register: packages_bibata_shapes
+
+- name: Require real index and Xcursor inputs before publication
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+      - item.stat.size | default(0) > 0
+    fail_msg: "Official Bibata archive does not contain the declared cursor inputs; publication refused."
+  loop: "{{ packages_bibata_indexes.results + packages_bibata_shapes.results }}"
+
+- name: Publish system-owned names in the native Xcursor search directory
+  ansible.builtin.file:
+    src: "{{ packages_bibata_root }}/{{ item }}"
+    dest: "/usr/share/icons/{{ item }}"
+    state: link
+    owner: root
+    group: root
+    force: false
+  loop: "{{ packages_bibata_themes }}"

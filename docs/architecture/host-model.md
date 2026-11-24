@@ -7,21 +7,18 @@ The new architecture uses Ansible inventory plus host variables as the only runt
 The rule is:
 
 - host variables define host identity and declared capabilities
-- inventory groups are the execution selectors
-- where a capability has a matching execution group, both must stay aligned
+- inventory groups identify platform family and host role
+- playbooks select optional roles from declared capabilities, GPU stack, desktop stack, or display manager
+- manually assigned role-selector groups must not contradict those declarations
 
 ## Inventory groups
 
-The current inventory models these group axes:
+The active inventory models these group axes:
 
 - distro family: `arch`, `debian`
 - form factor / role: `desktop`, `laptop`, `server`
-- desktop stack: `hyprland`
-- display manager: `sddm`
-- GPU / hardware: `amd_gpu`, `intel_gpu`, `nvidia`, `aio_cooler`, `v4l2loopback`
-- capability or rollout groups: `tlp`, `fingerprint`, `netbird`, `fortinet_vpn`, `asus`, `hibernation`, `power_sleep`, `iwd`, `networkmanager`, `acpi_wakeup`, `resolved`
-
-These groups are explicit declarations, not inferred tags.
+Optional role-selector groups are checked against metadata if manually assigned;
+the active inventory does not need them to select roles.
 
 ## Metadata-to-group contract
 
@@ -31,16 +28,16 @@ The current contract is:
 
 - `host_role` must match one of `desktop`, `laptop`, or `server`
 - `host_platform_family` must match one of `arch` or `debian`
-- `host_desktop_stack: hyprland` must match the `hyprland` inventory group
-- `host_gpu_stack` entries map to execution groups:
+- a manually assigned `hyprland` or `sddm` group must agree with
+  `host_desktop_stack` or `display_manager`, respectively
+- `host_gpu_stack` entries correspond to optional selector groups:
   - `amd-gpu` -> `amd_gpu`
   - `intel` -> `intel_gpu`
   - `nvidia` -> `nvidia`
-- `host_capabilities` entries currently map to execution groups when they are role-owned:
+- these `host_capabilities` entries correspond to optional selector groups:
   - `tlp` -> `tlp`
   - `fingerprint` -> `fingerprint`
-  - `netbird` -> `netbird`
-  - `fortinet_vpn` -> `fortinet_vpn`
+  - `resolved` -> `resolved`
   - `asus` -> `asus`
   - `hibernation` -> `hibernation`
   - `aio-cooler` -> `aio_cooler`
@@ -49,10 +46,10 @@ The current contract is:
   - `iwd` -> `iwd`
   - `networkmanager` -> `networkmanager`
   - `acpi_wakeup` -> `acpi_wakeup`
+  - `nfs_client` -> `nfs_client`
 
-Not every inventory group has to come from `host_capabilities`.
-
-`resolved` and `sddm` are currently inventory-owned rollout selectors rather than host capability tokens, because they represent where a role is active rather than permanent host traits.
+Other capability tokens may select behavior without a corresponding group.
+NetBird and OpenFortiVPN are retired, not managed capabilities.
 
 ## Required host variables
 
@@ -67,29 +64,15 @@ Every managed host must define:
 
 ## Current host mapping
 
-### `dragon`
-
-- role: `desktop`
-- platform family: `arch`
-- desktop stack: `hyprland`
-- gpu stack: `amd-gpu`
-- capabilities: `aio-cooler`, `netbird`, `v4l2loopback`, `power_sleep`
-
 ### `firedragon`
 
 - role: `laptop`
 - platform family: `arch`
 - desktop stack: `hyprland`
 - gpu stack: `amd-gpu`
-- capabilities: `tlp`, `asus`, `hibernation`, `netbird`
-
-### `goldendragon`
-
-- role: `laptop`
-- platform family: `arch`
-- desktop stack: `hyprland`
-- gpu stack: `intel`, `nvidia`
-- capabilities: `tlp`, `fingerprint`, `fortinet_vpn`, `v4l2loopback`, `power_sleep`, `iwd`, `networkmanager`, `acpi_wakeup`
+- capabilities: `battery`, `bluetooth`, `bluetooth_ui`, `brightness_control`,
+  `resolved`, `tlp`, `asus`, `laptop_hardware_tools`, `acpi_call`,
+  `amd_microcode`, `amd_gpu_tools`
 
 ### `microdragon`
 
@@ -97,7 +80,7 @@ Every managed host must define:
 - platform family: `debian`
 - desktop stack: `none`
 - gpu stack: none
-- capabilities: `netbird`
+- capabilities: none
 
 ### `opencode-runtime`
 
@@ -107,6 +90,18 @@ Every managed host must define:
 - gpu stack: none
 - capabilities: none
 - connection: local container/runtime profile
+
+### `ubuntu-mobile-dev`
+
+- role: `desktop`
+- platform family: `debian`
+- desktop stack: `hyprland`
+- gpu stack: none
+- capabilities: `power_profiles`, `bluetooth_ui`, `brightness_control`
+
+`dragon` and `goldendragon` are archived under `hosts/legacy/`, not active
+inventory hosts. See [hosts/README.md](../../hosts/README.md) for opt-in
+contracts and the inventory host variables for the authoritative declarations.
 
 ## Legacy data sources
 

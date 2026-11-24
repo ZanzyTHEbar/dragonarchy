@@ -2,24 +2,22 @@
 
 ## Scope
 
-The fifth hot-path batch finishes the remaining system-service ownership before user-state migration expands.
+The fifth hot-path playbook selects the following system roles from host
+capabilities. NetBird and OpenFortiVPN have been retired; neither has an
+active role or capability.
 
 Included roles:
 
 - `tlp`
 - `resolved`
-- `netbird`
-- `openfortivpn`
 - `aio-cooler`
 
 This batch intentionally keeps the boundary narrow:
 
 - `tlp` owns laptop power-policy system state.
 - `resolved` owns systemd-resolved configuration and service state.
-- `netbird` owns NetBird installation, service state, and routing-peer integration.
-- `openfortivpn` owns the Fortinet VPN system package, service units, helper installation, and system config path.
-- `aio-cooler` owns Dragon liquidctl service state and cooler resume hooks.
-- user-facing Waybar host markers remain chezmoi-owned user state.
+- `aio-cooler` retains cooler service and resume-hook sources, but selection is
+  blocked until a device-specific owner and cooling policy are admitted.
 
 ## Ownership
 
@@ -27,9 +25,9 @@ This batch intentionally keeps the boundary narrow:
 
 Owns:
 
-- TLP package installation
+- TLP package selection through the manifest-backed packages role
 - host-specific `/etc/tlp.d/*.conf`
-- `tlp.service` and `tlp-sleep.service`
+- `tlp.service`; verification also checks the vendor sleep/udev hooks
 - masking conflicting `systemd-rfkill` units
 - disabling conflicting `power-profiles-daemon`
 
@@ -46,56 +44,14 @@ Owns:
 - host-specific `/etc/systemd/resolved.conf.d/*.conf`
 - `systemd-resolved.service`
 
-Payload source:
-
-- `infra/ansible/roles/resolved/files/hosts/<host>/etc/systemd/resolved.conf.d/dns.conf`
+Payload sources are explicitly declared by inventory in
+`resolved_managed_paths`; no host name selects a file. Firedragon declares its
+existing role-local DNS source.
 
 Does not own:
 
 - VPN credential files
-- NetBird DNS integration logic
 - user-facing network menus
-
-### `netbird`
-
-Owns:
-
-- NetBird installation
-- NetBird service enablement and running state
-- the `systemd-resolved` stub `resolv.conf` linkage needed for NetBird on hosts that use the `resolved` role
-- host-specific routing-peer sysctl state such as `net.ipv4.ip_forward=1`
-
-Does not own:
-
-- full systemd-resolved DNS policy
-- NetworkManager dispatcher logic
-- user-facing VPN UI or login state
-- OpenFortiVPN configuration
-
-### `openfortivpn`
-
-Owns:
-
-- `openfortivpn` package installation
-- `/etc/openfortivpn/config`
-- `/etc/openfortivpn/waybar.conf`
-- `/usr/local/bin/avular-vpn-dns`
-- `openfortivpn` system group and host operator group membership
-- `openfortivpn.service` and `openfortivpn-cleanup.service`
-
-Does not own:
-
-- user-session Waybar marker files under `$HOME`
-- Waybar module configuration
-- generic DNS owner state outside the VPN helper flow
-
-## Explicitly deferred
-
-Deferred to the next phase:
-
-- first chezmoi migration slices
-- ownership-overlap review across completed batches
-- edge-case cleanup for distro- and hardware-specific drift
 
 ## No-overlap rule
 

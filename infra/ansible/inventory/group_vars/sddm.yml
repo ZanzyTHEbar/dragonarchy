@@ -1,4 +1,0 @@
----
-display_manager: sddm
-sddm_enabled: true
-sddm_theme: catppuccin-mocha-sky-sddm

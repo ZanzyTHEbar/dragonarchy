@@ -33,7 +33,7 @@ A smart integration of **clipse** (fast TUI) and **Walker/Elephant** (advanced f
 | **Super + Shift + V** | Advanced clipboard (images, multi-line) | Walker |
 | **Super + Ctrl + V** | Clipboard with preview focus | Walker |
 | **Super + Alt + V** | Clipboard menu (choose tool) | Menu |
-| Super + C | Universal copy | System |
+| Super + Ctrl + C | Universal copy | System |
 | Super + P | Universal paste | System |
 | Super + Alt + C | Clear history | Utility |
 

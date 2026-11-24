@@ -5,5 +5,12 @@
   gather_facts: true
   any_errors_fatal: true
   roles:
+    - role: keyboard
+      when: host_desktop_stack == 'hyprland'
     - role: desktop_services
+    - role: thermal_control
+    - role: samba_usershare
+      when: "'nemo_share' in packages_manifest_resolved_groups"
+    - role: nfs_client
+      when: "'nfs_client' in host_capabilities"
 - import_playbook: edge-cases.yml

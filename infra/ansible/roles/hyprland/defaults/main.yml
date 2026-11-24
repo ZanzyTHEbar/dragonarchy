@@ -13,13 +13,17 @@ hyprland_required_commands:
 
 hyprland_required_paths_by_platform:
   arch:
+    - path: /etc/pam.d/hyprlock
+      description: Hyprlock PAM service path
     - path: /usr/share/wayland-sessions/hyprland.desktop
       description: Hyprland desktop entry
     - path: /usr/lib/systemd/user/xdg-desktop-portal-hyprland.service
       description: Hyprland portal user unit
-    - path: /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1
+    - path: /usr/lib/mate-polkit/polkit-mate-authentication-agent-1
       description: Polkit authentication agent
   debian:
+    - path: /etc/pam.d/hyprlock
+      description: Hyprlock PAM service path
     - path: /usr/share/wayland-sessions/hyprland.desktop
       description: Hyprland desktop entry
     - path: /usr/lib/systemd/user/xdg-desktop-portal-hyprland.service

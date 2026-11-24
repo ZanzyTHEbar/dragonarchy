@@ -74,4 +74,5 @@
 	required = true
 
 [credential]
+	# Binary provisioning does not provide an unlocked user Secret Service.
 	helper = /usr/lib/git-core/git-credential-libsecret

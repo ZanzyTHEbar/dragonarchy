@@ -1,0 +1,145 @@
+---
+- name: Inspect Clipse provider directories without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - /usr/local
+    - /usr/local/bin
+    - /usr/local/lib
+    - /usr/local/lib/dragon-clipse
+    - /var/cache
+    - /var/cache/dragonarchy
+    - /var/cache/dragonarchy/clipse-source-v1
+  register: packages_clipse_directories
+
+- name: Refuse redirected or writable Clipse provider directories
+  ansible.builtin.assert:
+    that: >-
+      not item.stat.exists or
+      (item.stat.isdir | default(false) and not (item.stat.islnk | default(false))
+       and item.stat.uid == 0 and not (item.stat.wgrp | default(false))
+       and not (item.stat.woth | default(false)))
+    fail_msg: "Clipse provider directory {{ item.item }} is not a protected root-owned directory."
+  loop: "{{ packages_clipse_directories.results }}"
+
+- name: Inspect Clipse executables and owner records
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    checksum_algorithm: sha256
+  loop:
+    - /usr/local/bin/clipse
+    - /usr/bin/clipse
+    - /usr/local/lib/dragon-clipse/owner
+    - /var/cache/dragonarchy/clipse-source-v1/owner
+  register: packages_clipse_paths
+
+- name: Refuse foreign Clipse executables and owner records
+  ansible.builtin.assert:
+    that:
+      - not packages_clipse_paths.results[1].stat.exists
+      - >-
+        not packages_clipse_paths.results[0].stat.exists or
+        (packages_clipse_paths.results[0].stat.isreg | default(false)
+         and not (packages_clipse_paths.results[0].stat.islnk | default(false))
+         and packages_clipse_paths.results[0].stat.uid == 0
+         and not (packages_clipse_paths.results[0].stat.wgrp | default(false))
+         and not (packages_clipse_paths.results[0].stat.woth | default(false)))
+      - >-
+        packages_clipse_directories.results[3].stat.exists ==
+        packages_clipse_paths.results[0].stat.exists
+      - >-
+        not packages_clipse_directories.results[3].stat.exists or
+        (packages_clipse_paths.results[2].stat.isreg | default(false)
+         and not (packages_clipse_paths.results[2].stat.islnk | default(false))
+         and packages_clipse_paths.results[2].stat.uid == 0
+         and not (packages_clipse_paths.results[2].stat.wgrp | default(false))
+         and not (packages_clipse_paths.results[2].stat.woth | default(false)))
+      - >-
+        not packages_clipse_directories.results[6].stat.exists or
+        (packages_clipse_paths.results[3].stat.isreg | default(false)
+         and not (packages_clipse_paths.results[3].stat.islnk | default(false))
+         and packages_clipse_paths.results[3].stat.uid == 0
+         and not (packages_clipse_paths.results[3].stat.wgrp | default(false))
+         and not (packages_clipse_paths.results[3].stat.woth | default(false)))
+    fail_msg: >-
+      Clipse has an unknown executable or incomplete provider state. Preserve it;
+      separately authorize a quiescent cutover or recovery rather than adopting it.
+
+- name: Read the published Clipse owner record
+  ansible.builtin.slurp:
+    src: /usr/local/lib/dragon-clipse/owner
+  register: packages_clipse_owner
+  when: packages_clipse_directories.results[3].stat.exists
+
+- name: Recognize only a matching owned Clipse executable
+  ansible.builtin.assert:
+    that:
+      - >-
+        (packages_clipse_owner.content | b64decode) ==
+        ('dragonarchy-clipse-source-v3\nsha256:' ~ packages_clipse_paths.results[0].stat.checksum ~ '\n')
+    fail_msg: "The published Clipse executable does not match its root-owned provider record."
+  when: packages_clipse_directories.results[3].stat.exists
+
+- name: Read the Clipse build owner record
+  ansible.builtin.slurp:
+    src: /var/cache/dragonarchy/clipse-source-v1/owner
+  register: packages_clipse_build_owner
+  when: packages_clipse_directories.results[6].stat.exists
+
+- name: Recognize only the dedicated Clipse build owner
+  ansible.builtin.assert:
+    that: (packages_clipse_build_owner.content | b64decode) == 'dragonarchy-clipse-build-v1\n'
+    fail_msg: "The Clipse build location has another owner; preserve it."
+  when: packages_clipse_directories.results[6].stat.exists
+
+- name: Inspect the dedicated Clipse build account
+  ansible.builtin.getent:
+    database: passwd
+    key: dragonarchy-clipse-build
+    fail_key: false
+
+- name: Inspect the dedicated Clipse build group
+  ansible.builtin.getent:
+    database: group
+    key: dragonarchy-clipse-build
+    fail_key: false
+
+- name: Refuse adoption of an unrelated build identity
+  ansible.builtin.assert:
+    that:
+      - >-
+        packages_clipse_directories.results[6].stat.exists or
+        (ansible_facts.getent_passwd['dragonarchy-clipse-build'] == none
+         and ansible_facts.getent_group['dragonarchy-clipse-build'] == none)
+      - >-
+        not packages_clipse_directories.results[6].stat.exists or
+        (ansible_facts.getent_passwd['dragonarchy-clipse-build'] != none
+         and ansible_facts.getent_group['dragonarchy-clipse-build'] != none
+         and (ansible_facts.getent_passwd['dragonarchy-clipse-build'][1] | int) > 0
+         and ansible_facts.getent_passwd['dragonarchy-clipse-build'][2] ==
+             ansible_facts.getent_group['dragonarchy-clipse-build'][1]
+         and ansible_facts.getent_passwd['dragonarchy-clipse-build'][4] ==
+             '/var/cache/dragonarchy/clipse-source-v1'
+         and ansible_facts.getent_passwd['dragonarchy-clipse-build'][5] == '/usr/sbin/nologin')
+    fail_msg: "Clipse build identity is missing, altered, or already belongs to another owner."
+
+- name: Check required native source-build tools
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: true
+  loop: [/usr/bin/git, /usr/bin/tar, /usr/bin/ln, /usr/bin/python3]
+  register: packages_clipse_tools
+
+- name: Require native Clipse source-build tools
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+      - item.stat.executable | default(false)
+    fail_msg: "Clipse source build requires {{ item.item }} before package mutation."
+  loop: "{{ packages_clipse_tools.results }}"
+
+- name: Remember whether the selected Clipse source provider is already owned
+  ansible.builtin.set_fact:
+    packages_clipse_owned: "{{ packages_clipse_directories.results[3].stat.exists }}"

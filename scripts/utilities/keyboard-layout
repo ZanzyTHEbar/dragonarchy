@@ -2,21 +2,25 @@
 set -euo pipefail
 IFS=$'\n\t'
 
-# keyboard-layout - Waybar keyboard layout status/switcher
+# keyboard-layout - native keyboard layout status/switcher
 #
 # Usage:
-#   keyboard-layout status   → JSON for Waybar custom module
-#   keyboard-layout switch   → Switch layout, notify, signal Waybar
+#   keyboard-layout status   → JSON aggregate for desktop consumers
+#   keyboard-layout switch   → Switch layout and notify
+# Quiet Orbit refreshes from Hyprland's active-layout events.
 
-# Must match the "signal" value in Waybar custom/keyboard config
-SIGNAL_NUM=12
+get_keyboards() {
+  # Native IPC only. Status and switching use the same real keyboard set.
+  hyprctl devices -j | jq -ce '
+    [.keyboards[]
+      | select(.name | test("power|virtual|video|webcam"; "i") | not)
+      | select(.active_keymap | type == "string" and length > 0)]
+    | if length > 0 then . else error("No active keyboard") end
+  '
+}
 
 get_active_keymap() {
-  # Get the active keymap from the first real (non-virtual) keyboard
-  hyprctl devices -j 2>/dev/null | jq -r '
-    [.keyboards[] | select(.name | test("power|virtual|video|webcam"; "i") | not)]
-    | first | .active_keymap // "unknown"
-  '
+  get_keyboards | jq -er 'first | .active_keymap'
 }
 
 get_short_name() {
@@ -47,21 +51,18 @@ status_json() {
 
   printf '{"text":"󰌌 %s","tooltip":"%s","class":"%s"}\n' \
     "$short" \
-    "$(json_escape "Layout: $keymap\nClick to switch")" \
+    "$(json_escape "Layout: $keymap"$'\n'"Click to switch")" \
     "$(json_escape "$css_class")"
 }
 
 switch_layout() {
   local keyboards
-  keyboards="$(hyprctl devices -j 2>/dev/null | jq -r '.keyboards[].name')"
+  keyboards="$(get_keyboards | jq -r '.[].name')"
 
   while IFS= read -r kb; do
     [[ -z "$kb" ]] && continue
-    hyprctl switchxkblayout "$kb" next >/dev/null 2>&1 || true
+    hyprctl switchxkblayout "$kb" next >/dev/null
   done <<< "$keyboards"
-
-  # Brief pause for Hyprland to register the switch
-  sleep 0.15
 
   local keymap short
   keymap="$(get_active_keymap)"
@@ -72,8 +73,6 @@ switch_layout() {
       "Keyboard Layout" "Switched to $keymap ($short)" 2>/dev/null || true
   fi
 
-  # Signal Waybar to refresh the module immediately
-  pkill -RTMIN+${SIGNAL_NUM} waybar 2>/dev/null || true
 }
 
 case "${1:-status}" in

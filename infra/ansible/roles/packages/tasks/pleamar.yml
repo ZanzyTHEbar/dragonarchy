@@ -1,0 +1,201 @@
+---
+# Invoked only by the shared required-provider dispatcher after preflight.
+# No upstream installer/updater, WM, autostart writer or service activation.
+- name: Load the concrete selected Pleamar source recipe
+  ansible.builtin.include_vars: "{{ role_path }}/vars/pleamar.yml"
+
+- name: Require a selected supported native Pleamar target
+  ansible.builtin.assert:
+    that:
+      - ansible_system == 'Linux'
+      - ansible_architecture in packages_pleamar_architectures
+      - host_desktop_stack | default('none') == 'hyprland'
+      - "'hyprland_session' in packages_manifest_resolved_groups"
+      - ansible_os_family == {'arch':'Archlinux', 'debian':'Debian'}[host_platform_family]
+      - >-
+        host_platform_family == 'arch'
+        or (ansible_distribution == 'Ubuntu' and ansible_distribution_version == '26.04')
+    fail_msg: "Pleamar requires a selected Linux Arch-family/Ubuntu 26.04 Hyprland desktop and native Rust >=1.89; other facts are not admitted."
+
+- name: Identify immutable patched-source build cache
+  ansible.builtin.set_fact:
+    packages_pleamar_patch_sha256: "{{ lookup('ansible.builtin.file', role_path ~ '/files/' ~ packages_pleamar_patch, rstrip=false) | hash('sha256') }}"
+
+- name: Select the release and patch-specific source root
+  ansible.builtin.set_fact:
+    packages_pleamar_root: "/var/cache/dragonarchy/pleamar-{{ packages_pleamar_version }}-{{ packages_pleamar_patch_sha256 }}"
+
+- name: Create the dedicated unprivileged native build identity
+  ansible.builtin.group:
+    name: dragonarchy-pleamar-build
+    system: true
+
+- name: Create the locked non-login Pleamar build account
+  ansible.builtin.user:
+    name: dragonarchy-pleamar-build
+    group: dragonarchy-pleamar-build
+    system: true
+    create_home: false
+    home: /var/cache/dragonarchy/pleamar-build
+    shell: /usr/sbin/nologin
+    password_lock: true
+
+- name: Prepare only system-owned recipe and license directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /var/cache/dragonarchy
+    - "{{ packages_pleamar_root }}"
+    - "{{ packages_pleamar_root }}/source"
+    - /usr/local/bin
+    - /usr/local/lib/dragon-pleamar
+    - /usr/local/share/doc/pleamar
+
+- name: Declare the dedicated selected Pleamar installation owner
+  ansible.builtin.copy:
+    content: "dragonarchy-pleamar-source-v1\n"
+    dest: /usr/local/lib/dragon-pleamar/.dragonarchy-owner
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Prepare the private unprivileged Pleamar build cache
+  ansible.builtin.file:
+    path: /var/cache/dragonarchy/pleamar-build
+    state: directory
+    owner: dragonarchy-pleamar-build
+    group: dragonarchy-pleamar-build
+    mode: '0700'
+
+- name: Download the actual checksum-pinned official source archive
+  ansible.builtin.get_url:
+    url: "{{ packages_pleamar_source_url }}"
+    checksum: "sha256:{{ packages_pleamar_source_sha256 }}"
+    dest: "{{ packages_pleamar_root }}/source.tar.gz"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Extract the pinned source and upstream Cargo.lock once per patch revision
+  ansible.builtin.unarchive:
+    src: "{{ packages_pleamar_root }}/source.tar.gz"
+    dest: "{{ packages_pleamar_root }}/source"
+    creates: "{{ packages_pleamar_root }}/source/{{ packages_pleamar_source_folder }}/Cargo.lock"
+    remote_src: true
+    owner: root
+    group: root
+
+- name: Install the selected current-source ownership and invalidation patch
+  ansible.builtin.copy:
+    src: "{{ packages_pleamar_patch }}"
+    dest: "{{ packages_pleamar_root }}/managed.patch"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Apply only the selected release-specific native patch
+  ansible.builtin.command:
+    chdir: "{{ packages_pleamar_root }}/source/{{ packages_pleamar_source_folder }}"
+    argv: [/usr/bin/patch, --batch, --forward, --fuzz=0, -p1, "--input={{ packages_pleamar_root }}/managed.patch"]
+    creates: "{{ packages_pleamar_root }}/patched"
+  register: packages_pleamar_patched
+  changed_when: packages_pleamar_patched.rc | default(0) == 0
+
+- name: Record completed source preparation only after successful patching
+  ansible.builtin.copy:
+    content: "{{ packages_pleamar_commit }}\n{{ packages_pleamar_patch_sha256 }}\n"
+    dest: "{{ packages_pleamar_root }}/patched"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Read the established native Rust toolchain before compiling Pleamar
+  ansible.builtin.command:
+    argv: [/usr/bin/rustc, --version]
+  register: packages_pleamar_rust
+  changed_when: false
+  check_mode: false
+
+- name: Require the real upstream dependency Rust floor without adopting rustup
+  ansible.builtin.assert:
+    that:
+      - packages_pleamar_rust.stdout is match('^rustc [0-9]+[.][0-9]+[.][0-9]+')
+      - packages_pleamar_rust.stdout.split()[1] is version(packages_pleamar_rust_minimum, '>=')
+    fail_msg: >-
+      Pleamar 0.7.31's cosmic-text 0.19.0 requires native Rust >=1.89.
+      This provider does not install rustup, guess a compiler download, or replace
+      the established distro toolchain. Supply an admitted native toolchain first.
+
+- name: Inspect the still-locked Pleamar dependency graph
+  ansible.builtin.stat:
+    path: "{{ packages_pleamar_root }}/source/{{ packages_pleamar_source_folder }}/Cargo.lock"
+    checksum_algorithm: sha256
+  register: packages_pleamar_lock
+
+- name: Refuse a changed dependency graph rather than resolving another cohort
+  ansible.builtin.assert:
+    that: packages_pleamar_lock.stat.checksum == packages_pleamar_lock_sha256
+    fail_msg: "Pleamar's upstream Cargo.lock changed; no unlocked dependency resolution is admitted."
+
+- name: Build the one selected runtime with Cargo.lock checksums as the build user
+  become: true
+  become_user: dragonarchy-pleamar-build
+  ansible.builtin.command:
+    chdir: "{{ packages_pleamar_root }}/source/{{ packages_pleamar_source_folder }}"
+    argv:
+      - /usr/bin/cargo
+      - build
+      - --locked
+      - --release
+      - --bin
+      - pleamar
+      - --target
+      - "{{ ansible_architecture }}-unknown-linux-gnu"
+    creates: "/var/cache/dragonarchy/pleamar-build/{{ packages_pleamar_patch_sha256 }}/{{ ansible_architecture }}-unknown-linux-gnu/release/pleamar"
+  environment:
+    HOME: /var/cache/dragonarchy/pleamar-build
+    CARGO_HOME: /var/cache/dragonarchy/pleamar-build/cargo
+    CARGO_TARGET_DIR: "/var/cache/dragonarchy/pleamar-build/{{ packages_pleamar_patch_sha256 }}"
+    CARGO_BUILD_JOBS: '2'
+    RUSTC: /usr/bin/rustc
+    PATH: /usr/bin:/bin
+
+- name: Publish only the compiled Pleamar runtime
+  ansible.builtin.copy:
+    src: "/var/cache/dragonarchy/pleamar-build/{{ packages_pleamar_patch_sha256 }}/{{ ansible_architecture }}-unknown-linux-gnu/release/pleamar"
+    dest: /usr/local/lib/dragon-pleamar/pleamar
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Publish the single selected Pleamar command without taking an unknown executable
+  ansible.builtin.file:
+    src: /usr/local/lib/dragon-pleamar/pleamar
+    dest: /usr/local/bin/pleamar
+    state: link
+    owner: root
+    group: root
+    force: false
+
+- name: Retain the required upstream BSD license
+  ansible.builtin.copy:
+    src: "{{ packages_pleamar_root }}/source/{{ packages_pleamar_source_folder }}/LICENSE"
+    dest: /usr/local/share/doc/pleamar/LICENSE
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Retain the upstream dependency notice inventory
+  ansible.builtin.copy:
+    src: "{{ packages_pleamar_root }}/source/{{ packages_pleamar_source_folder }}/THIRD-PARTY.md"
+    dest: /usr/local/share/doc/pleamar/THIRD-PARTY.md
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0644'

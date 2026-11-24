@@ -1,76 +1,81 @@
-# Theme Manager Integration Contract
+# Managed desktop theme ownership
 
-## Purpose
+This contract describes the current source wiring, not native acceptance or a
+promise of atomic desktop-wide rollback. The remaining parity and recovery
+gaps are tracked in [managed-lifecycle.md](managed-lifecycle.md), especially
+rows 6, 7, 8 and 12.
 
-The theme manager is a legacy subsystem under `scripts/theme-manager/` that generates runtime color themes for multiple UI targets. It contains 68 scripts that produce derived configuration files from a static palette.
+## Inputs and owners
 
-This document defines the explicit ownership boundary between the theme-manager subsystem and the new Ansible + chezmoi control plane. Without this contract, the same paths could be modified by both the theme manager at runtime and chezmoi during apply, leading to non-deterministic user state and silent overwrites.
+For selected Hyprland hosts, `infra/chezmoi/lib/host_selection.py` selects
+`session-core`, `session-shell` and `session-notifications-hokum`. The manifests
+deliver static inputs, defaults and helpers; they do not continually apply
+mutable runtime state. In particular `session-core.manifest` delivers
+`packages/themes/.config/themes` as `~/.config/dragon/theme-inputs`, the theme
+engine and its explicitly listed renderers. Personal themes under
+`~/.config/themes` remain separate inputs. Plain names prefer personal themes;
+qualified `shipped:` and `personal:` names identify their source.
 
-The contract establishes:
+`packages/theme-runtime/.local/bin/theme-bootstrap` is the publication owner.
+It prepares a snapshot from a validated palette and selected assets, invokes
+the installed Kitty, GTK, btop, Clipse, Walker and Pleamar renderers, and
+publishes runtime outputs. The Walker renderer also requires the selected
+release's structural CSS (`WALKER_BASE`, normally
+`/usr/local/share/dragon-launcher/walker-2.17.2.css`).
+`scripts/theme-manager/lib/live.py` implements live selection, preview, undo,
+background and catalog actions through that engine; it is not a second theme
+publisher.
 
-- which paths the theme manager may write to
-- which paths are owned by chezmoi and must be treated as read-only
-- how the theme manager gates its behavior against the active control-plane mode
+| Concern | Runtime path under `${XDG_CONFIG_HOME:-~/.config}` | Owner and scope |
+| --- | --- | --- |
+| Selection and recovery | `current/theme`, `current/.theme-snapshots/`, `current/.published-palette` | Theme engine; retains generations and recovery records |
+| Native Hyprland palette | `hypr/colors-theme.lua` | Theme engine; old Hyprlang inputs are refused pending reviewed cutover |
+| Applications | `kitty/colors.conf`, `gtk-3.0/gtk.css`, `gtk-4.0/gtk.css`, `btop/themes/current.theme`, `clipse/custom_theme.json`, `walker/themes/current/style.css` | Theme engine; Clipse's `theme.toml` is not the published JSON theme |
+| Quiet Orbit | `quiet-orbit/palette.plm` | Theme engine generates Pleamar palette; the static Orbit scene imports it |
+| Hokum | `current/.dragon-hokum-theme.kdl` and `.dragon-hokum-theme.owner` | Theme engine generates a palette and cooperative ownership receipt; `hokum-prepare` seeds an absent native config only after checking them |
+| Optional live settings | GTK `settings.ini`, `zsh/autosuggest-theme.zsh`, `wlogout/wlogout.css` | Explicit live selection derives settings; absent wlogout asset preserves the existing file |
+| Preferences and background | `theme-manager/wallpaper.conf`, `current/background`, GTK `settings.base.ini`, font and other preferences | The engine seeds designated defaults only when absent; live commands manage background selection and state |
+| SDDM | System theme payload and selection | Ansible `roles/sddm`; not a desktop theme-runtime writer |
 
-## Ownership matrix
+Interactive history and background records are under
+`${XDG_STATE_HOME:-~/.local/state}/dragon/theme-manager`. The manifests exclude
+the generated and personal paths identified in `session-core.manifest`,
+`session-shell.manifest` and `session-notifications-hokum.manifest`; consult
+those files for the exact current exclusions. Exclusion protects incumbent
+state from static reconciliation; it does not prove that a live runtime writer
+will preserve every existing output.
 
-| Concern | Legacy Path | Canonical Owner | Notes |
-|---------|-------------|-----------------|-------|
-| Theme palettes | `packages/themes/` | chezmoi (when manifest created) | Static palette definitions |
-| GTK3/4 CSS | `scripts/theme-manager/generate-gtk-themes` → `~/.config/gtk-3.0/gtk.css` | **Runtime** (theme-manager) | Generated from palette |
-| Kitty colors | `scripts/theme-manager/generate-kitty-themes` → `~/.config/kitty/colors.conf` | **Runtime** (theme-manager) | Generated from palette |
-| SwayNC CSS | `scripts/theme-manager/generate-swaync-themes` → `~/.config/swaync/style.css` | **Runtime** (theme-manager) | Already excluded from chezmoi |
-| Clipse theme | `scripts/theme-manager/generate-clipse-themes` → `~/.config/clipse/theme.toml` | **Runtime** (theme-manager) | Already excluded from chezmoi |
-| Walker CSS | `scripts/theme-manager/generate-walker-themes` → `~/.config/walker/themes/current/style.css` | **Runtime** (theme-manager) | Excluded from chezmoi manifests |
-| btop theme | `scripts/theme-manager/theme-set` → `~/.config/btop/themes/current.theme` | **Runtime** (theme-manager) | Excluded from chezmoi manifests |
-| wlogout CSS | `scripts/theme-manager/wlogout-setup` → `~/.config/wlogout/wlogout.css` | **Runtime** (theme-manager) | Excluded from chezmoi manifests |
-| Plymouth theme | `scripts/theme-manager/refresh-plymouth` → `/usr/share/plymouth/themes/` | **Runtime** (theme-manager) | System-level runtime |
-| SDDM theme | `scripts/theme-manager/refresh-sddm` → `/usr/share/sddm/themes/` | **Runtime** (theme-manager) | System-level runtime |
-| Wallpaper | `scripts/theme-manager/theme-bg-*` → `~/.config/hypr/config/wallpaper.conf` | **Runtime** (theme-manager) | User-selected |
-| Hyprland colors | `scripts/theme-manager/theme-set` → `~/.config/hypr/colors-theme.conf` | **Runtime** (theme-manager) | Excluded from chezmoi manifests |
-| Keyboard local | `scripts/install/setup/keyboard.sh` → `~/.config/hypr/config/keyboard.local.conf` | **Runtime** (theme-manager or user) | Excluded from chezmoi manifests |
-| GTK settings | `scripts/theme-manager/generate-gtk-themes` → `~/.config/gtk-3.0/settings.ini` | **Runtime** (theme-manager) | Generated from palette |
-| GTK4 settings | `scripts/theme-manager/generate-gtk-themes` → `~/.config/gtk-4.0/settings.ini` | **Runtime** (theme-manager) | Generated from palette |
+Hokum is the selected notification server and Quiet Orbit is the selected
+desktop surface. There is no SwayNC or Waybar fallback. Their excluded
+incumbent configuration and retained repository assets are preserved, not
+managed as current theme outputs or automatically deleted. In particular the
+retired SwayNC stylesheet renderer is not an installed renderer. The existing
+Hokum `config.kdl`, personal tokens, and personal theme choice are not
+rewritten; an existing configuration does not necessarily select Dragon's
+generated palette.
 
-## Runtime-owned path contract
+## Publication and recovery limits
 
-1. Theme-manager may write to any path marked **Runtime** in the ownership matrix.
-2. Theme-manager **MUST NOT** write to chezmoi-owned paths.
-3. Theme-manager scripts **MUST** source `scripts/lib/control-plane-mode.sh` before writing to any path that might overlap with chezmoi-owned trees.
-4. Runtime-owned paths **MUST** be explicitly excluded from chezmoi manifests and apply operations.
-5. When a theme is applied, the theme-manager must regenerate all runtime targets atomically to avoid a partial-theme state.
+Theme operations use a cooperative operation lock, and publication uses a
+separate cooperative lock. The engine stages destination-local files and
+records prior state for rollback; ordinary errors attempt to restore prior
+outputs, while conflicts or incomplete cleanup retain recovery records and
+block later publication for inspection. Those locks do not coordinate
+arbitrary external writers. Individual replacements and the whole collection
+of outputs are **not a crash-atomic transaction**. Wallpaper selection and
+external session effects are not a whole-session rollback.
 
-## Integration with control-plane gating
+Live effects run after the publication lock is released, while the operation
+lock remains held. Failure is reported after publication; it does not undo an
+already visible session effect. `--no-gui` skips those effects. Reloading
+Hokum, Hyprland, Kitty, btop, Walker or Orbit does not prove that a session is
+ready.
 
-Theme-manager scripts should source `scripts/lib/control-plane-mode.sh` and respect `DOTFILES_USER_OWNER=chezmoi`.
-
-When chezmoi owns user state, the theme-manager must still fulfill its runtime contract:
-
-- continue generating runtime files (its canonical responsibility)
-- not attempt to modify static chezmoi-owned files directly
-- use the chezmoi-generated source tree as a **read-only reference** for palette data
-
-The theme-manager does not need to check the control-plane mode for system-level paths (Plymouth, SDDM) because those are outside chezmoi's scope entirely.
-
-## Runtime exclusions
-
-The following paths are owned by the theme manager at runtime and must remain excluded from chezmoi manifests:
-
-- `~/.config/btop/themes/current.theme`
-- `~/.config/walker/themes/current/style.css`
-- `~/.config/kitty/colors.conf`
-- `~/.config/gtk-3.0/gtk.css`
-- `~/.config/gtk-3.0/settings.ini`
-- `~/.config/gtk-4.0/gtk.css`
-- `~/.config/gtk-4.0/settings.ini`
-- `~/.config/hypr/config/keyboard.local.conf`
-- `~/.config/hypr/colors-theme.conf`
-- `~/.config/swaync/style.css`
-- `~/.config/clipse/theme.toml`
-- `~/.config/wlogout/wlogout.css`
-
-## Future work
-
-In a later phase, theme generation could be moved into chezmoi templates or Ansible handlers. That would collapse the runtime layer into the control plane itself and remove the need for a separate runtime contract.
-
-The theme-manager remains the canonical owner of runtime theme state until a future design document overrides this contract.
+There is an unresolved Hokum recovery gap: an existing personal configuration
+can reference the generated theme through paths, aliases or inheritance that
+the preparation helper does not parse, and Hokum's watcher can observe an
+intermediate publication or rollback. The shared lock and recovery gate apply
+to initial config seeding, not all daemon reads. A cold start after interrupted
+publication has no established safe prior in-memory theme. See the desktop
+checkpoint in the lifecycle ledger before changing activation or claiming
+recovery. No fallback, automatic recovery, or native qualification is implied.

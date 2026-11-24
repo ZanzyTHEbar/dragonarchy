@@ -3,6 +3,10 @@ host_timezone: Europe/Lisbon
 host_role: laptop
 host_platform_family: arch
 host_desktop_stack: hyprland
+display_manager: sddm
+keyboard_layouts:
+  - { layout: us, variant: altgr-intl }
+  - { layout: pt, variant: '' }
 host_gpu_stack:
   - amd-gpu
 platform_matrix_id: firedragon
@@ -13,20 +17,82 @@ platform_matrix_id: firedragon
 # The retained account's supplementary groups are wheel and video.
 managed_users: []
 host_capabilities:
+  - battery
   - bluetooth
+  - bluetooth_ui
+  - brightness_control
+  - resolved
   - tlp
   - asus
-  - netbird
+  - laptop_hardware_tools
+  - acpi_call
+  - amd_microcode
+  - amd_gpu_tools
 host_profile_packages:
   - core_cli
   - dev
-  - firedragon_laptop
-  - laptop_power_tlp
   - hyprland_session
 legacy_host_directory: hosts/firedragon
 
+# Retained device-specific system payloads; paths and service ownership are
+# declared here rather than inferred from the host name by generic roles.
+resolved_managed_paths:
+  - src: "{{ playbook_dir }}/../roles/resolved/files/hosts/firedragon/etc/systemd/resolved.conf.d/dns.conf"
+    dest: /etc/systemd/resolved.conf.d/dns.conf
+    mode: "0644"
+amd_gpu_host_payload_root: "{{ playbook_dir }}/../../../hosts/firedragon"
+# CoreCtrl's passwordless helper rule is a separate, explicitly selected policy.
+amd_gpu_corectrl_policy: true
+amd_gpu_managed_files:
+  modprobe: [amdgpu.conf]
+  services:
+    - amdgpu-console-restore.service
+    - amdgpu-resume.service
+    - amdgpu-suspend.service
+  polkit_rules: []
+  bootloader_dropins: [10-amdgpu.conf]
+asus_laptop_managed_paths:
+  - src: "{{ playbook_dir }}/../../../hosts/firedragon/etc/NetworkManager/dispatcher.d/50-home-dns"
+    dest: /etc/NetworkManager/dispatcher.d/50-home-dns
+    mode: "0755"
+  - src: "{{ playbook_dir }}/../../../hosts/firedragon/etc/systemd/logind.conf.d/10-firedragon-lid.conf"
+    dest: /etc/systemd/logind.conf.d/10-firedragon-lid.conf
+    mode: "0644"
+  - src: "{{ playbook_dir }}/../../../hosts/firedragon/etc/systemd/sleep.conf.d/10-firedragon-sleep.conf"
+    dest: /etc/systemd/sleep.conf.d/10-firedragon-sleep.conf
+    mode: "0644"
+  - src: "{{ playbook_dir }}/../../../hosts/firedragon/etc/systemd/system-sleep/98-ax210-bt-recover.sh"
+    dest: /etc/systemd/system-sleep/98-ax210-bt-recover.sh
+    mode: "0755"
+  - src: "{{ playbook_dir }}/../../../hosts/firedragon/etc/systemd/system-sleep/99-runtime-pm.sh"
+    dest: /etc/systemd/system-sleep/99-runtime-pm.sh
+    mode: "0755"
+  - src: "{{ playbook_dir }}/../../../hosts/firedragon/etc/udev/rules.d/99-intel-ax210-btusb-power.rules"
+    dest: /etc/udev/rules.d/99-intel-ax210-btusb-power.rules
+    mode: "0644"
+  - src: "{{ playbook_dir }}/../roles/asus_laptop/files/hosts/firedragon/etc/modprobe.d/asus-vivobook.conf"
+    dest: /etc/modprobe.d/asus-vivobook.conf
+    mode: "0644"
+  - src: "{{ playbook_dir }}/../roles/asus_laptop/files/hosts/firedragon/etc/modules-load.d/asus.conf"
+    dest: /etc/modules-load.d/asus.conf
+    mode: "0644"
+  - src: "{{ playbook_dir }}/../roles/asus_laptop/files/hosts/firedragon/etc/udev/rules.d/90-asus-kbd-backlight.rules"
+    dest: /etc/udev/rules.d/90-asus-kbd-backlight.rules
+    mode: "0644"
+
 # asusd owns EPP/platform/charge cap; TLP owns peripherals and CPU boost.
-asus_laptop_managed_power_policy: true
+asus_laptop_kernel_param_string: "acpi_osi=! acpi_osi='Windows 2020' acpi_backlight=native"
+tlp_config_source: "{{ playbook_dir }}/../../../hosts/firedragon/etc/tlp.d/01-firedragon.conf"
+tlp_config_name: 01-firedragon.conf
+thermal_control_backend: asus
+thermal_control_battery:
+  enabled: true
+  device: ""
+  # Native kernel profile observed in the retained laptop evidence; do not
+  # substitute a different offered name if this hardware contract changes.
+  profile: quiet
+  brightness_device: unique
+  bluetooth_adapter: unique
 asus_laptop_power_policy:
   platform_profile_linked_epp: 'true'
   change_platform_profile_on_battery: 'true'

@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""User-owned Vivaldi web application launchers."""
+import argparse
+import base64
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+from urllib.parse import quote, urljoin, urlsplit
+import zlib
+
+
+PREFIX = 'dragon-webapp-'
+MARKER = 'X-Dragon-WebApp='
+BROWSER = '/usr/bin/vivaldi-stable'
+DATABASE = '/usr/bin/update-desktop-database'
+ICON_LIMIT = 2 * 1024 * 1024
+
+
+def data_home():
+    path = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+    if not path.is_absolute():
+        raise ValueError('XDG_DATA_HOME must be absolute')
+    return path
+
+
+def text(value, label, limit):
+    if not value or len(value) > limit or value != value.strip():
+        raise ValueError(f'{label} must contain 1–{limit} characters without surrounding whitespace')
+    if any(not char.isprintable() for char in value):
+        raise ValueError(f'{label} must not contain control characters')
+    return value
+
+
+def web_url(value):
+    text(value, 'URL', 8192)
+    if any(char.isspace() for char in value) or '\\' in value:
+        raise ValueError('URL must not contain whitespace or backslashes')
+    parsed = urlsplit(value)
+    if (parsed.scheme not in ('http', 'https') or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None):
+        raise ValueError('URL requires http:// or https:// and a host, without embedded credentials')
+    # Accessing port also rejects invalid port strings and out-of-range ports.
+    parsed.port
+    if re.search(r'%(?![0-9a-fA-F]{2})', value):
+        raise ValueError('URL contains an invalid percent escape')
+    result = quote(value, safe=":/?#[]@!$&'()*+,;=%-._~")
+    if len(result) > 8192:
+        raise ValueError('encoded URL exceeds 8192 characters')
+    return result
+
+
+def filename(name):
+    return PREFIX + hashlib.sha256(name.encode('utf-8')).hexdigest()[:24] + '.desktop'
+
+
+def desktop_value(value):
+    return value.replace('\\', '\\\\')
+
+
+def exec_arg(value):
+    # Exec quoting is parsed after desktop-entry string unescaping, not by a shell.
+    value = value.replace('%', '%%')
+    value = ''.join('\\' + char if char in '\\"`$' else char for char in value)
+    return desktop_value('"' + value + '"')
+
+
+def render(record):
+    name, url, icon = (record[key] for key in ('name', 'url', 'icon'))
+    inputs = json.dumps(record, ensure_ascii=True, sort_keys=True, separators=(',', ':')).encode('ascii')
+    return (
+        '[Desktop Entry]\n'
+        'Type=Application\n'
+        'Version=1.0\n'
+        f'Name={desktop_value(name)}\n'
+        f'Exec={BROWSER} {exec_arg("--app=" + url)}\n'
+        f'TryExec={BROWSER}\n'
+        f'Icon={desktop_value(icon)}\n'
+        'Terminal=false\n'
+        'StartupNotify=true\n'
+        'Categories=Network;\n'
+        + MARKER + base64.b64encode(inputs).decode('ascii') + '\n'
+    ).encode('utf-8')
+
+
+def owned(path):
+    """Return inputs only for an exact, unchanged generated launcher."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise ValueError('not a single user-owned regular launcher')
+        content = stream.read(32769)
+    if len(content) > 32768:
+        raise ValueError('launcher is too large')
+    lines = content.decode('utf-8').splitlines()
+    markers = [line[len(MARKER):] for line in lines if line.startswith(MARKER)]
+    if len(markers) != 1:
+        raise ValueError('not a managed web application')
+    record = json.loads(base64.b64decode(markers[0], validate=True))
+    if (not isinstance(record, dict) or set(record) != {'name', 'url', 'icon', 'download'}
+            or not all(isinstance(record[key], str) for key in ('name', 'url', 'icon'))):
+        raise ValueError('invalid launcher inputs')
+    text(record['name'], 'Name', 120)
+    if web_url(record['url']) != record['url']:
+        raise ValueError('changed URL')
+    text(record['icon'], 'Icon', 4096)
+    if record['icon'] != 'vivaldi' and not Path(record['icon']).is_absolute():
+        raise ValueError('invalid icon path')
+    if record['download'] is not None:
+        download = record['download']
+        if (not isinstance(download, dict) or set(download) != {'sha256', 'device', 'inode'}
+                or not isinstance(download['sha256'], str)
+                or not re.fullmatch('[0-9a-f]{64}', download['sha256'])
+                or any(type(download[key]) is not int for key in ('device', 'inode'))
+                or record['icon'] != str(download_path(record))):
+            raise ValueError('invalid downloaded icon ownership')
+    if path.name != filename(record['name']) or content != render(record):
+        raise ValueError('launcher was modified; leaving it untouched')
+    return record, info
+
+
+def entries():
+    directory = data_home() / 'applications'
+    if not directory.exists():
+        return []
+    result = []
+    for path in sorted(directory.glob(PREFIX + '*.desktop')):
+        try:
+            record, _ = owned(path)
+            result.append((path, record))
+        except (OSError, ValueError, UnicodeError, RecursionError) as error:
+            print(f'Skipping {path.name!r}: {error}', file=sys.stderr)
+    return result
+
+
+def require_database():
+    if not os.access(DATABASE, os.X_OK):
+        raise ValueError('update-desktop-database is required (desktop-file-utils); install through host management')
+
+
+def refresh(directory):
+    status = subprocess.run([DATABASE, str(directory)], check=False).returncode
+    if status:
+        raise ValueError(f'launcher change saved, but desktop database refresh failed ({status})')
+
+
+def icon_path(value):
+    if value is None:
+        return 'vivaldi'
+    path = Path(value).expanduser().resolve(strict=True)
+    text(str(path), 'Icon path', 4096)
+    # Refer to, never copy or remove, the user's existing icon.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= ICON_LIMIT:
+            raise ValueError('icon must be a regular file no larger than 2 MiB')
+        header = stream.read(16)
+    if not (header.startswith(b'\x89PNG\r\n\x1a\n') or header.startswith(b'\xff\xd8\xff')
+            or header.startswith(b'\x00\x00\x01\x00')):
+        raise ValueError('icon must be an existing PNG, JPEG or ICO file')
+    return str(path)
+
+
+def validate_png(content):
+    """Validate bounded PNG icons without an image decoder dependency."""
+    if not content.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise ValueError('downloaded icon must be a PNG image')
+    offset, compressed, header, ended = 8, bytearray(), None, False
+    palette, saw_idat, idat_closed = 0, False, False
+    while offset + 12 <= len(content):
+        length = int.from_bytes(content[offset:offset + 4], 'big')
+        kind = content[offset + 4:offset + 8]
+        if not all(65 <= char <= 90 or 97 <= char <= 122 for char in kind) or kind[2] & 32:
+            raise ValueError('invalid PNG chunk type')
+        end = offset + 12 + length
+        if end > len(content):
+            raise ValueError('truncated PNG chunk')
+        data = content[offset + 8:end - 4]
+        if zlib.crc32(kind + data) != int.from_bytes(content[end - 4:end], 'big'):
+            raise ValueError('PNG chunk checksum mismatch')
+        if header is None:
+            if kind != b'IHDR' or length != 13:
+                raise ValueError('PNG requires an initial IHDR')
+            width, height, depth, color, compression, filtering, interlace = struct.unpack('>IIBBBBB', data)
+            depths = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+            if (not 1 <= width <= 1024 or not 1 <= height <= 1024
+                    or depth not in depths.get(color, ()) or compression or filtering or interlace not in (0, 1)):
+                raise ValueError('PNG must use standard encoding and be at most 1024×1024')
+            channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
+            passes = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+                      (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)) if interlace else ((0, 0, 1, 1),)
+            header = []
+            for x, y, dx, dy in passes:
+                columns, rows = max(0, (width - x + dx - 1) // dx), max(0, (height - y + dy - 1) // dy)
+                if columns and rows:
+                    header.extend([(columns * channels * depth + 7) // 8 + 1] * rows)
+        elif kind == b'IHDR':
+            raise ValueError('duplicate PNG header')
+        elif kind == b'PLTE':
+            if (palette or saw_idat or color in (0, 4) or not length
+                    or length % 3 or length > 768 or (color == 3 and length // 3 > 2 ** depth)):
+                raise ValueError('invalid PNG palette')
+            palette = length // 3
+        elif kind == b'IDAT':
+            if idat_closed or (color == 3 and not palette):
+                raise ValueError('invalid PNG image data order/palette')
+            saw_idat = True
+            compressed.extend(data)
+        elif kind == b'IEND':
+            if length or end != len(content):
+                raise ValueError('invalid PNG end')
+            ended = True
+            break
+        elif kind == b'tRNS':
+            if saw_idat or (color == 3 and not 0 < length <= palette) or (
+                    color != 3 and length != {0: 2, 2: 6}.get(color)):
+                raise ValueError('invalid PNG transparency')
+        elif not kind[0] & 32:
+            raise ValueError('unsupported critical PNG chunk')
+        if saw_idat and kind != b'IDAT':
+            idat_closed = True
+        offset = end
+    if not ended or header is None or not compressed:
+        raise ValueError('incomplete PNG image')
+    expected = sum(header)
+    decoder = zlib.decompressobj()
+    pixels = decoder.decompress(compressed, expected + 1)
+    if (len(pixels) != expected or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail):
+        raise ValueError('invalid PNG pixel stream')
+    offset = 0
+    for row_size in header:
+        if pixels[offset] > 4:
+            raise ValueError('invalid PNG scanline filter')
+        offset += row_size
+
+
+def fetch_icon(url):
+    def timeout(_signum, _frame):
+        raise TimeoutError('icon download exceeded 15 seconds')
+
+    # The command is single-threaded. The alarm also bounds DNS/header/trickle time,
+    # rather than relying only on a socket's idle timeout.
+    previous = signal.signal(signal.SIGALRM, timeout)
+    signal.setitimer(signal.ITIMER_REAL, 15)
+    try:
+        for redirect in range(4):
+            url = web_url(url)
+            parsed = urlsplit(url)
+            if parsed.scheme != 'https':
+                raise ValueError('icon URLs and every redirect must use HTTPS')
+            connection = http.client.HTTPSConnection(parsed.hostname, parsed.port, timeout=5)
+            try:
+                target = parsed.path or '/'
+                if parsed.query:
+                    target += '?' + parsed.query
+                connection.request('GET', target, headers={'Accept': 'image/png', 'Accept-Encoding': 'identity'})
+                response = connection.getresponse()
+                if response.status in (301, 302, 303, 307, 308):
+                    location = response.getheader('Location')
+                    if redirect == 3 or not location:
+                        raise ValueError('icon redirect limit exceeded or missing Location')
+                    # Validate the raw redirect before urljoin can discard controls.
+                    text(location, 'Icon redirect', 8192)
+                    url = urljoin(url, location)
+                    continue
+                if response.status != 200:
+                    raise ValueError(f'icon request failed: HTTP {response.status}')
+                if response.getheader('Content-Encoding', 'identity').lower() != 'identity':
+                    raise ValueError('compressed HTTP icon responses are not accepted')
+                length = response.getheader('Content-Length')
+                if length is not None and (not length.isdecimal() or not 0 < int(length) <= ICON_LIMIT):
+                    raise ValueError('icon response exceeds 2 MiB or has invalid length')
+                content = bytearray()
+                while len(content) <= ICON_LIMIT:
+                    chunk = response.read1(min(65536, ICON_LIMIT + 1 - len(content)))
+                    if not chunk:
+                        break
+                    content.extend(chunk)
+                if len(content) > ICON_LIMIT:
+                    raise ValueError('icon response exceeds 2 MiB')
+                if length is not None and len(content) != int(length):
+                    raise ValueError('truncated icon response')
+                validate_png(content)
+                return bytes(content)
+            finally:
+                connection.close()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def icon_directory(create=False):
+    directory = data_home() / 'dragon-webapps'
+    if create:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = directory.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o700):
+        raise ValueError('web-app icon directory must be a private, user-owned, non-symlink directory')
+    return directory
+
+
+def download_path(record):
+    return data_home() / 'dragon-webapps' / (
+        filename(record['name'])[:-8] + '-' + record['download']['sha256'] + '.png')
+
+
+def publish(path, content, mode):
+    """Publish a complete file without replacing an existing destination."""
+    fd, temporary = tempfile.mkstemp(prefix='.web-app-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(stream.fileno(), mode)
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, path, follow_symlinks=False)
+    finally:
+        os.unlink(temporary)
+    return path.lstat()
+
+
+def owned_icon(record):
+    icon_directory()
+    path = download_path(record)
+    if str(path) != record['icon']:
+        raise ValueError('downloaded icon destination changed')
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1
+                or (info.st_dev, info.st_ino) != (record['download']['device'], record['download']['inode'])
+                or not 0 < info.st_size <= ICON_LIMIT
+                or hashlib.sha256(stream.read(ICON_LIMIT + 1)).hexdigest() != record['download']['sha256']):
+            raise ValueError('downloaded icon ownership/content changed; leaving it untouched')
+    after = path.lstat()
+    if (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size,
+            info.st_mode, info.st_uid, info.st_nlink) != (
+            after.st_dev, after.st_ino, after.st_mtime_ns, after.st_ctime_ns, after.st_size,
+            after.st_mode, after.st_uid, after.st_nlink):
+        raise ValueError('downloaded icon changed during removal; leaving it untouched')
+    return path
+
+
+def create(name, url, icon, icon_url=None):
+    record = {'name': text(name, 'Name', 120), 'url': web_url(url),
+              'icon': icon_path(icon), 'download': None}
+    if icon is not None and icon_url is not None:
+        raise ValueError('choose a local icon or an HTTPS icon URL, not both')
+    if not os.access(BROWSER, os.X_OK):
+        raise ValueError('selected Vivaldi stable provider is missing: ' + BROWSER)
+    require_database()
+    directory = data_home() / 'applications'
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / filename(record['name'])
+    if os.path.lexists(path):
+        raise ValueError('launcher destination already exists; nothing was overwritten')
+    if icon_url is not None:
+        downloaded = fetch_icon(icon_url)
+        icon_directory(create=True)
+        digest = hashlib.sha256(downloaded).hexdigest()
+        record['download'] = {'sha256': digest, 'device': 0, 'inode': 0}
+        record['icon'] = text(str(download_path(record)), 'Icon path', 4096)
+        info = publish(Path(record['icon']), downloaded, 0o600)
+        record['download'].update(device=info.st_dev, inode=info.st_ino)
+    try:
+        content = render(record)
+        if len(content) > 32768:
+            raise ValueError('combined launcher inputs exceed 32 KiB')
+        publish(path, content, 0o644)
+    except (OSError, ValueError):
+        if record['download'] is not None:
+            owned_icon(record).unlink()
+        raise
+    refresh(directory)
+    print(f'Created {record["name"]}: {path.name}')
+
+
+def remove(identifier, expected=None):
+    if not re.fullmatch(PREFIX + r'[0-9a-f]{24}\.desktop', identifier):
+        raise ValueError('remove requires the exact launcher ID printed by list')
+    path = data_home() / 'applications' / identifier
+    record, before = owned(path)
+    if expected is not None and record != expected:
+        raise ValueError('launcher inputs changed; leaving it untouched')
+    require_database()
+    icon = owned_icon(record) if record['download'] is not None else None
+    after = path.lstat()
+    if (before.st_dev, before.st_ino, before.st_mtime_ns, before.st_ctime_ns, before.st_size) != (
+            after.st_dev, after.st_ino, after.st_mtime_ns, after.st_ctime_ns, after.st_size):
+        raise ValueError('launcher changed during removal; leaving it untouched')
+    path.unlink()
+    try:
+        if icon is not None:
+            owned_icon(record).unlink()
+    finally:
+        refresh(path.parent)
+    print(f'Removed {record["name"]}. Browser data and personal icons were not changed.')
+
+
+def show_entries():
+    apps = entries()
+    for path, record in apps:
+        print(f'{path.name}\t{record["name"]}\t{record["url"]}')
+    if not apps:
+        print('No owned web application launchers.')
+    return apps
+
+
+def interactive(action=None):
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise ValueError('interactive controls require a TTY; use create NAME URL [--icon FILE|--icon-url URL], list or remove ID')
+    while True:
+        choice = action or input('\nWeb Apps: 1 create, 2 list, 3 remove, Enter exit: ').strip()
+        if not choice:
+            return
+        try:
+            if choice in ('1', 'create'):
+                name = input('Name (Enter to cancel): ').strip()
+                if name:
+                    url = input('HTTP(S) URL: ').strip()
+                    choice = input('Icon: f existing file, u HTTPS PNG URL, Enter Vivaldi icon: ').strip()
+                    icon, icon_url = None, None
+                    if choice == 'f':
+                        icon = input('Existing PNG/JPEG/ICO icon path: ').strip()
+                    elif choice == 'u':
+                        icon_url = input('HTTPS PNG icon URL (download only for this create action): ').strip()
+                    elif choice:
+                        raise ValueError('choose f, u or Enter for the icon')
+                    create(name, url, icon, icon_url)
+            elif choice in ('2', 'list'):
+                show_entries()
+            elif choice in ('3', 'remove'):
+                apps = entries()
+                for index, (_, record) in enumerate(apps, 1):
+                    print(f'{index}. {record["name"]} — {record["url"]}')
+                if not apps:
+                    print('No owned web application launchers.')
+                else:
+                    answer = input('Number to remove (Enter to cancel): ').strip()
+                    if answer:
+                        if not answer.isascii() or not answer.isdecimal() or not 1 <= int(answer) <= len(apps):
+                            raise ValueError('choose a listed number')
+                        path, record = apps[int(answer) - 1]
+                        if input(f'Remove {record["name"]}? [y/N]: ').strip().lower() == 'y':
+                            remove(path.name, expected=record)
+            else:
+                raise ValueError('choose 1, 2 or 3')
+        except (OSError, ValueError, UnicodeError, http.client.HTTPException, zlib.error) as error:
+            print(f'web-apps: {error}', file=sys.stderr)
+            if action:
+                return 2
+        if action:
+            return
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='command')
+    add = commands.add_parser('create', help='create a launcher; without arguments, prompt in a terminal')
+    add.add_argument('name', nargs='?')
+    add.add_argument('url', nargs='?')
+    icons = add.add_mutually_exclusive_group()
+    icons.add_argument('--icon', metavar='FILE', help='existing local PNG/JPEG/ICO; never copied or deleted')
+    icons.add_argument('--icon-url', metavar='URL', help='explicit HTTPS PNG download, at most 2 MiB/15 seconds')
+    commands.add_parser('list', help='list unchanged, owned launchers and their IDs')
+    delete = commands.add_parser('remove', help='remove an owned launcher by ID; without an ID, prompt')
+    delete.add_argument('id', nargs='?')
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        raise ValueError('run as the desktop user, not root')
+    if args.command == 'create':
+        if args.name is None and args.url is None and args.icon is None and args.icon_url is None:
+            return interactive('create')
+        elif args.name is None or args.url is None:
+            parser.error('create requires both NAME and URL')
+        else:
+            create(args.name, args.url, args.icon, args.icon_url)
+    elif args.command == 'list':
+        show_entries()
+    elif args.command == 'remove' and args.id:
+        remove(args.id)
+    else:
+        return interactive('remove' if args.command == 'remove' else None)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except EOFError:
+        sys.exit(0)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (OSError, ValueError, UnicodeError, http.client.HTTPException, zlib.error) as error:
+        print(f'web-apps: {error}', file=sys.stderr)
+        sys.exit(2)

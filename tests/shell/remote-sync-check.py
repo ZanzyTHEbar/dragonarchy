@@ -53,6 +53,7 @@ class RemoteSyncTest(unittest.TestCase):
                 path.mkdir(parents=True, exist_ok=True, mode=0o700)
             walker_base = root / 'walker-2.17.2.css'
             walker_base.write_text('/* structural provider fixture */\n.box { padding: 12px; }\n')
+            walker_base_original = walker_base.read_bytes()
             environment['WALKER_BASE'] = str(walker_base)
             # The real bundle builder's inventory subprocess also gets only the
             # fixture environment; source reconciliation uses its frozen snapshot.
@@ -71,7 +72,11 @@ class RemoteSyncTest(unittest.TestCase):
             shutil.copytree(source / 'dot_config/hypr/defaults', config / 'hypr/defaults')
             base = config / 'swaync/style-base.css'
             base.parent.mkdir(parents=True)
-            shutil.copy2(source / 'dot_config/swaync/style-base.css', base)
+            base.write_text('personal SwayNC base\n')
+            swaync = base.parent / 'style.css'
+            swaync.write_text('personal SwayNC style\n')
+            swaync_original = swaync.read_bytes()
+            self.assertFalse((source / 'dot_config/swaync').exists())
             waybar_style = config / 'waybar/style.css'
             waybar_style.parent.mkdir()
             shutil.copy2(source / 'dot_config/waybar/style.css', waybar_style)
@@ -106,8 +111,8 @@ class RemoteSyncTest(unittest.TestCase):
             renderer_target = home / '.local/libexec/dragon/theme-manager'
             renderer_target.mkdir(parents=True)
             for relative in ('generate-kitty-themes', 'generate-gtk-themes', 'generate-btop-themes',
-                             'generate-swaync-themes', 'generate-clipse-themes',
-                             'generate-walker-themes', 'lib/theme-utils.sh', 'lib/live.py'):
+                             'generate-clipse-themes', 'generate-walker-themes',
+                             'generate-pleamar-themes', 'lib/theme-utils.sh', 'lib/live.py'):
                 path = Path(relative)
                 target = renderer_target / path
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -420,9 +425,8 @@ sys.settrace(trace)
             waybar = config / 'waybar/colors-theme.css'
             self.assertEqual(waybar.read_bytes(), (config / 'dragon/theme-inputs/tokyo-night/waybar.css').read_bytes())
             self.assertIn(b'#cdd6f4', waybar.read_bytes())
-            swaync = config / 'swaync/style.css'
-            self.assertTrue(swaync.read_bytes().endswith(base_original))
-            self.assertIn(b'@define-color noti-bg rgba(26, 27, 38, 0.9);', swaync.read_bytes())
+            self.assertEqual(swaync.read_bytes(), swaync_original)
+            self.assertEqual(base.read_bytes(), base_original)
             btop = config / 'btop/themes/current.theme'
             btop_preferences = config / 'btop/btop.conf'
             self.assertIn(b'theme[main_bg]="#1a1b26"', btop.read_bytes())
@@ -481,12 +485,13 @@ sys.settrace(trace)
             walker.symlink_to('../tokyo-night/style.css')
             # Structural bytes alone participate in identity, without changing
             # the installed palette or rewriting the old recovery base/output.
-            base.write_bytes(base_original + b'\n/* updated structural input */\n')
+            walker_base.write_bytes(walker_base_original + b'\n/* updated structural input */\n')
             prepare()
             self.assertNotEqual(current.readlink(), initial)
-            self.assertEqual((initial.parent / 'style-base.css').read_bytes(), base_original)
-            self.assertTrue(swaync.read_bytes().endswith(base.read_bytes()))
-            base.write_bytes(base_original)
+            self.assertEqual((initial.parent / walker_base.name).read_bytes(), walker_base_original)
+            self.assertIn(b'/* updated structural input */', walker.read_bytes())
+            self.assertEqual(swaync.read_bytes(), swaync_original)
+            walker_base.write_bytes(walker_base_original)
             prepare()
             initial = current.readlink()
             generations = set(snapshots.iterdir())
@@ -542,14 +547,14 @@ sys.settrace(trace)
             self.assertTrue((custom_generation / 'waybar.css').is_file())
             self.assertFalse((custom_generation.parent / 'input/waybar.css').exists())
             self.assertEqual({path: path.read_bytes() for path in sentinel}, sentinel)
-            # Old generations may carry shipped COLORS-ONLY SwayNC assets, not
-            # complete generated stylesheets. No retained structural base exists.
+            # Old generations may lack current renderer outputs and the Walker
+            # base, while retaining unrelated legacy SwayNC assets.
             legacy = snapshots / '.pre-btop-fixture'
             shutil.copytree(custom_generation.parent, legacy)
             custom_generation = legacy / custom_generation.name
             (custom_generation / 'btop.theme').unlink()
             (custom_generation / 'waybar.css').unlink()
-            (legacy / 'style-base.css').unlink()
+            (legacy / walker_base.name).unlink()
             (custom_generation / 'swaync.css').write_bytes(b'@define-color background #ffffff;\n')
             current.unlink()
             current.symlink_to(custom_generation)
@@ -567,7 +572,6 @@ sys.settrace(trace)
                                           ('gtk-3.0/gtk.css', 'gtk-3.0/gtk.css'),
                                           ('gtk-4.0/gtk.css', 'gtk-4.0/gtk.css'),
                                           ('btop/themes/current.theme', 'btop.theme'),
-                                          ('swaync/style.css', 'swaync.css'),
                                           ('waybar/colors-theme.css', 'waybar.css')):
                 self.assertEqual((config / destination).read_bytes(), (current / relative).read_bytes())
                 self.assertFalse((config / destination).is_symlink())
@@ -823,8 +827,7 @@ sys.settrace(trace)
             usable = {path: path.read_bytes() for path in (
                 colors, config / 'kitty/colors.conf', config / 'gtk-3.0/gtk.css',
                 config / 'gtk-4.0/gtk.css', btop, btop_preferences, swaync, waybar, walker,
-                config / 'current/.published-palette',
-                config / 'current/.swaync-base-source', *history.iterdir())}
+                config / 'current/.published-palette', *history.iterdir())}
             renderer = renderer_target / 'generate-gtk-themes'
             renderer.rename(renderer.with_suffix('.unavailable'))
             prepare(False, command='theme-set', args=('gruvbox',))
@@ -879,13 +882,13 @@ sys.settrace(trace)
             self.assertEqual(current.readlink(), nord)
             self.assertEqual({path: path.read_bytes() for path in usable}, usable)
             renderer.chmod(0o755)
-            renderer = renderer_target / 'generate-swaync-themes'
+            renderer = renderer_target / 'generate-pleamar-themes'
             renderer.chmod(0o644)
             prepare(False, command='theme-set', args=('catppuccin',))
             renderer.chmod(0o755)
-            base.rename(base.with_suffix('.unavailable'))
+            walker_base.rename(walker_base.with_suffix('.unavailable'))
             prepare(False, command='theme-set', args=('catppuccin',))
-            base.with_suffix('.unavailable').rename(base)
+            walker_base.with_suffix('.unavailable').rename(walker_base)
             self.assertEqual(current.readlink(), nord)
             self.assertEqual({path: path.read_bytes() for path in usable}, usable)
             # Compact assignments look valid to Hyprland but are not separate
@@ -925,9 +928,8 @@ sys.settrace(trace)
             self.assertEqual(named_tokyo.read_bytes(), named_tokyo_original)
             self.assertEqual(walker_digest.read_text(), 'personal digest\n')
             self.assertFalse((custom_generation / 'waybar.css').exists())
-            self.assertIn(b'@define-color noti-bg rgba(17, 34, 51, 0.9);', swaync.read_bytes())
-            self.assertTrue(swaync.read_bytes().endswith(base_original))
-            self.assertTrue((config / 'current/.swaync-base-source').read_text().startswith(str(base) + '\n'))
+            self.assertEqual(swaync.read_bytes(), swaync_original)
+            self.assertEqual(base.read_bytes(), base_original)
             self.assertEqual(colors.read_bytes(),
                              native_palette((custom_generation / 'hyprland-palette.conf').read_bytes()))
             for destination, relative in (('kitty/colors.conf', 'kitty.conf'),
@@ -939,17 +941,18 @@ sys.settrace(trace)
             (custom / 'hyprland-palette.conf').write_bytes(custom_palette)
             # Exact generated undo uses its retained base/output even if today's
             # declared structure changes; old-generation fallback uses today's.
-            base.write_bytes(base_original + b'\n/* newer structural input */\n')
+            walker_base.write_bytes(walker_base_original + b'\n/* newer structural input */\n')
             prepare(command='theme-undo')
             self.assertEqual(current.readlink(), nord)
-            self.assertEqual(swaync.read_bytes(), (nord / 'swaync.css').read_bytes())
+            self.assertEqual(swaync.read_bytes(), swaync_original)
             self.assertEqual(waybar.read_bytes(), (nord / 'waybar.css').read_bytes())
             self.assertEqual(walker.read_bytes(), (nord / 'walker.css').read_bytes())
             self.assertEqual(named_tokyo.read_bytes(), named_tokyo_original)
             prepare(command='theme-undo')
             self.assertEqual(current.readlink(), custom_generation)
-            self.assertTrue(swaync.read_bytes().endswith(base.read_bytes()))
-            base.write_bytes(base_original)
+            self.assertIn(b'/* newer structural input */', walker.read_bytes())
+            self.assertEqual(swaync.read_bytes(), swaync_original)
+            walker_base.write_bytes(walker_base_original)
             prepare()
             self.assertEqual(current.readlink(), custom_generation)
             generations = set(snapshots.iterdir())

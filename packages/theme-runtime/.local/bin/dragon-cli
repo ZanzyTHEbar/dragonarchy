@@ -17,26 +17,7 @@ HELPERS = {
         'theme-preview-revert', 'theme-preview-clear', 'theme-install',
         'theme-update', 'theme-remove', 'theme-set-background', 'theme-bg-next',
         'theme-bg-undo', 'theme-favorite-toggle', 'idle-status', 'toggle-idle',
-        'screenshot', 'screenrecord', 'walker-restart')
-}
-UNMIGRATED = {
-    'update': 'Host updates require the managed control plane with an explicit inventory host/user.',
-    'setup': 'Setup is not a desktop action; use the managed install control plane.',
-    'sddm': 'SDDM is system-owned; interactive theme administration is not migrated.',
-    'cursor': 'Cursor selection/provider ownership is not migrated.',
-    'cursors': 'Cursor selection/provider ownership is not migrated.',
-    'font': 'Font mutation/provider ownership is not migrated.',
-    'fonts': 'Font mutation/provider ownership is not migrated.',
-    'nfs': 'NFS mount administration and recovery have no installed managed command.',
-    'web-apps': 'Web-app launcher creation/removal and browser provider are not migrated.',
-    'docker-dbs': 'The legacy database helper target is absent; no database manager is provided.',
-    'secrets': 'The legacy secrets helper target is absent; no secret manager/backup is provided.',
-    'deps-manifest': 'Dependency editing is control-plane work, not a desktop action.',
-    'deps': 'Dependency editing is control-plane work, not a desktop action.',
-    'netbird': 'NetBird policy/activation belongs to the Ansible role; enrollment is separate.',
-    'add-migration': 'Legacy migrations are not part of managed updates.',
-    'about-version-age': 'Checkout-derived Dragon version and root birth-time OS age are not '
-                         'reported: no installed release/installation-age authority is established.',
+        'screenshot', 'screenrecord', 'walker-restart', 'web-apps')
 }
 
 
@@ -64,18 +45,18 @@ def dispatch(args):
               'power [lock|logout|suspend|hibernate|reboot|shutdown]: direct action\n'
               'power-menu, clipboard, keybindings: explicit graphical controls\n'
               'about [--wait]: local system information\n'
-              'unmigrated: remaining unsupported legacy actions\n'
+              'web-apps [create NAME URL [--icon FILE|--icon-url URL]|list|remove ID]: Vivaldi launchers\n'
+              'web-apps (or create/remove without inputs): terminal controls\n'
+              'font, fonts [list|set "Family Name"]: installed terminal fonts; no arguments: picker\n'
+              'cursor, cursors [list|set NAME [SIZE]|import DIRECTORY|remove NAME]: Xcursor controls\n'
               'Native helper arguments are passed unchanged:\n  ' + ' '.join(HELPERS))
-        return 0
-    if action == 'unmigrated':
-        no_args(rest)
-        for name, reason in UNMIGRATED.items():
-            print(f'{name}: {reason}')
         return 0
     if action == 'utilities' and rest:
         action, *rest = rest
-    if action in UNMIGRATED:
-        raise ValueError(f'{action}: {UNMIGRATED[action]} No legacy fallback was run.')
+    if action in ('font', 'fonts'):
+        return run([BIN / 'font-menu', *rest])
+    if action in ('cursor', 'cursors'):
+        return run([BIN / 'cursor-menu', *rest])
     if action == 'theme' and rest and rest[0] == 'update':
         return run([BIN / 'theme-update', *rest[1:]])
     if action in MENUS:
@@ -107,7 +88,7 @@ def dispatch(args):
             except EOFError:
                 pass
         return status
-    raise ValueError(f'unknown action: {action}; use dragon-cli --help or unmigrated')
+    raise ValueError(f'unknown action: {action}; use dragon-cli --help')
 
 
 def terminal_menu():
@@ -127,8 +108,10 @@ def terminal_menu():
         ('Power (Wlogout UI)', ['power-menu']),
         ('Keybindings (picker UI)', ['keybindings']),
         ('Restart Walker service', ['walker-restart']),
+        ('Web Apps (terminal controls)', ['web-apps']),
+        ('Fonts (terminal controls)', ['fonts']),
+        ('Cursors (terminal controls)', ['cursors']),
         ('About', ['about']),
-        ('Unsupported / unmigrated legacy actions', ['unmigrated']),
     ]
     while True:
         print('\nDragon desktop controls')

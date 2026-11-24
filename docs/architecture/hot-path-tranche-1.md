@@ -73,7 +73,6 @@ Deferred to later hot-path or edge-case batches:
 - `nvidia`
 - `amd_gpu`
 - `resolved`
-- `openfortivpn`
 - chezmoi-driven user-state migration
 
 ## Implementation order

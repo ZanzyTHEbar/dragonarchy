@@ -5,7 +5,7 @@ This package contains the configuration for fcitx5, a flexible input method fram
 ## Features
 
 - **US-International (AltGr) Layout**: Configured for QWERTY with AltGr support for European characters
-- **Tray Integration**: Shows keyboard indicator in waybar system tray
+- **Tray Integration**: Supports a keyboard indicator in a desktop tray
 - **Minimal Setup**: Simple configuration without unnecessary input methods
 
 ## Keyboard Layout
@@ -43,7 +43,7 @@ GLFW_IM_MODULE=ibus
 
 ### Tray Icon
 
-The keyboard icon in the waybar tray shows:
+When available, the keyboard icon in the Quiet Orbit tray can show:
 
 - Current input method/layout
 - Click to access fcitx5 menu
@@ -118,7 +118,7 @@ Verify that:
 Check:
 
 1. `EnableTray=True` in `config`
-2. Waybar tray module is enabled
+2. The selected Quiet Orbit tray and fcitx5 service are available
 3. Restart fcitx5
 
 ## Integration with Hyprland

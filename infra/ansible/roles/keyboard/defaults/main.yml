@@ -1,0 +1,4 @@
+---
+# Desktop hosts must declare groups explicitly; no console-to-XKB conversion.
+keyboard_layouts: []
+keyboard_console_keymap: null

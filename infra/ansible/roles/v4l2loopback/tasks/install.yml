@@ -1,7 +1,11 @@
 ---
-- name: Report v4l2loopback AUR package ownership
-  ansible.builtin.debug:
-    msg: >-
-      v4l2loopback requires {{ v4l2loopback_required_paru_packages_by_platform[host_platform_family] | join(', ') }}.
-      The packages role declares these as pending paru-tier packages; install them
-      through the explicit AUR/package gate before live convergence.
+- name: Read native package ownership after canonical convergence
+  ansible.builtin.package_facts:
+    manager: pacman
+
+- name: Require the selected native DKMS package
+  ansible.builtin.assert:
+    that:
+      - "'hardware_v4l2loopback' in packages_manifest_resolved_groups"
+      - "'v4l2loopback-dkms' in ansible_facts.packages"
+    fail_msg: "The canonical package plan must install the native v4l2loopback DKMS package first."

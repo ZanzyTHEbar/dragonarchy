@@ -1,5 +1,8 @@
 # Hot-Path Batch 4
 
+This is a historical batch description. For current opt-in and ownership
+requirements see `hosts/README.md`; managed PAM integration remains open.
+
 ## Scope
 
 The fourth hot-path batch defines the authentication and GPU ownership boundaries.
@@ -12,7 +15,7 @@ Included roles:
 
 This batch intentionally keeps the boundary narrow:
 
-- `fingerprint` owns fprintd and PAM/auth-adjacent system state.
+- `fingerprint` owns selected fprintd device support, not PAM policy.
 - `nvidia` owns NVIDIA driver and kernel-module behavior.
 - `amd_gpu` owns AMD GPU driver and resume behavior.
 - SDDM remains the only owner of display-manager state.
@@ -28,12 +31,12 @@ Owns:
 - fprintd package installation
 - fingerprint device udev policy
 - fingerprint suspend/resume hook installation
-- PAM fingerprint policy for managed authentication surfaces
-- host-specific `/etc/pam.d/hyprlock` when fingerprint-backed lock auth is required
+- admission of the explicitly declared USB ID and sleep-hook source
 
 Does not own:
 
 - SDDM theme assets or `/etc/sddm.conf.d/*`
+- PAM files or sudo, polkit and local-login fingerprint policy
 - Hyprland user configuration
 - GPU drivers or resume units
 - user-level watchdog timers under `$HOME`
@@ -78,7 +81,6 @@ Deferred to later hot-path or edge-case batches:
 
 - `tlp`
 - `resolved`
-- `openfortivpn`
 - user-level fingerprint watchdog units
 - chezmoi-driven session rendering for Hyprland, Waybar, launchers, and host-specific user files
 
@@ -86,7 +88,9 @@ Deferred to later hot-path or edge-case batches:
 
 The batch-4 implementation is intentionally limited to the current real Arch-family hardware fleet:
 
-- `fingerprint` currently targets `goldendragon`
+- no active host currently selects `fingerprint`; a selected device requires
+  an explicit USB ID and sleep-hook source; Hyprlock fingerprint is a separate
+  inventory opt-in, and PAM service fingerprint integration remains unsupported
 - `nvidia` currently targets `goldendragon`
 - `amd_gpu` currently targets `dragon` and `firedragon`
 - no Debian-family GPU or fingerprint path is inferred or auto-created

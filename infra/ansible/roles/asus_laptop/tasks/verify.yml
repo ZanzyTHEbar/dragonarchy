@@ -23,17 +23,10 @@
     fail_msg: "Expected ASUS laptop service {{ item }} to be installed and running."
   loop: "{{ asus_laptop_managed_services }}"
 
-- name: Check ASUS performance profile
-  ansible.builtin.command: asusctl profile -p
-  register: asus_laptop_verified_profile
-  changed_when: false
-  when: not asus_laptop_managed_power_policy | bool
-
 - name: Read persisted ASUS power policy after convergence
   ansible.builtin.slurp:
     src: /etc/asusd/asusd.ron
   register: asus_laptop_verified_power_config
-  when: asus_laptop_managed_power_policy | bool
 
 - name: Verify ASUS is the declared CPU platform and cap owner
   ansible.builtin.assert:
@@ -43,11 +36,45 @@
          regex_findall('(?m)^\s*' ~ item.key ~ ': ' ~ item.value ~ ',\s*$') | length) == 1
     fail_msg: "Persisted ASUS power policy differs from {{ item.key }}={{ item.value }}."
   loop: "{{ asus_laptop_power_policy | dict2items }}"
-  when: asus_laptop_managed_power_policy | bool
 
-- name: Assert ASUS performance profile is Balanced
+- name: Read ASUS AC power state
+  ansible.builtin.shell: |
+    set -euo pipefail
+    supplies=()
+    for supply in /sys/class/power_supply/*; do
+      [[ -r "$supply/type" ]] || continue
+      read -r supply_type < "$supply/type"
+      [[ "$supply_type" != Mains ]] || supplies+=("$supply")
+    done
+    if [[ "${#supplies[@]}" != 1 ]]; then
+      echo "Expected exactly one Mains power supply; found ${#supplies[@]}." >&2
+      exit 1
+    fi
+    if ! read -r online < "${supplies[0]}/online"; then
+      echo "Cannot read the Mains power supply online state." >&2
+      exit 1
+    fi
+    case "$online" in
+      0|1) printf '%s\n' "$online" ;;
+      *) echo "Invalid Mains power supply online state: $online" >&2; exit 1 ;;
+    esac
+  args:
+    executable: /bin/bash
+  register: asus_laptop_verified_ac
+  changed_when: false
+
+- name: Read current kernel platform profile
+  ansible.builtin.slurp:
+    src: /sys/firmware/acpi/platform_profile
+  register: asus_laptop_verified_profile
+
+- name: Verify current platform profile follows the declared AC or battery policy
   ansible.builtin.assert:
     that:
-      - "'Balanced' in asus_laptop_verified_profile.stdout"
-    fail_msg: "Expected ASUS performance profile to be Balanced."
-  when: not asus_laptop_managed_power_policy | bool
+      - asus_laptop_verified_ac.stdout | trim in ['0', '1']
+      - >-
+        (asus_laptop_verified_profile.content | b64decode | trim) ==
+        ((asus_laptop_power_policy.platform_profile_on_ac
+          if (asus_laptop_verified_ac.stdout | trim) == '1'
+          else asus_laptop_power_policy.platform_profile_on_battery) | lower)
+    fail_msg: Current kernel platform profile does not match the declared ASUS AC/BAT policy.

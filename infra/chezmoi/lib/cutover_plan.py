@@ -12,7 +12,7 @@ import stat
 import subprocess
 import sys
 
-from host_selection import select_manifests
+from host_selection import SNAPSHOT, manifest_paths, selection_from_data, validate_manifests
 from sync_engine import Transaction
 from sync_manifest import plan, require, source_root
 
@@ -34,6 +34,16 @@ def path_data(value):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def unique_json(raw):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, 'Duplicate key in reviewed bundle JSON')
+            result[key] = value
+        return result
+    return json.loads(raw, object_pairs_hook=unique)
 
 
 def identity(info):
@@ -158,16 +168,26 @@ def decoded_path(encoded, directory, directory_names):
     return '/'.join(names), flags
 
 
-def inventory_tuple(args, repo):
-    require(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', args.host or ''),
+def offline_inventory(path, host, repo=None):
+    require(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', host or ''),
             'An exact literal inventory --host is required')
-    require(args.user and args.user != 'root', 'An explicit non-root managed --user is required')
-    # ansible-inventory itself creates controller temporary directories. Require
-    # an explicit caller-supplied offline artifact instead of secretly launching
-    # it (or SSH), creating scratch state, or consulting INVENTORY_JSON.
-    inventory_path = Path(os.path.abspath(args.inventory_json))
-    require(observe(inventory_path)['kind'] == 'regular', 'Offline inventory must be a regular file')
+    inventory_path = Path(os.path.abspath(path))
+    observed = observe(inventory_path)
+    require(observed['kind'] == 'regular', 'Offline inventory must be a regular file')
+    if repo is not None:
+        require(not inventory_path.is_relative_to(repo),
+                'Offline inventory must be outside the transported bundle')
+        info = inventory_path.lstat()
+        parent = inventory_path.parent.lstat()
+        require(info.st_uid == os.geteuid() and info.st_nlink == 1
+                and not stat.S_IMODE(info.st_mode) & 0o077
+                and stat.S_ISDIR(parent.st_mode) and parent.st_uid == os.geteuid()
+                and not stat.S_IMODE(parent.st_mode) & 0o077,
+                'Offline inventory and its parent must be private and user-owned')
     inventory_bytes = read_regular(inventory_path)
+    require(digest(inventory_bytes) == observed['sha256']
+            and identity(inventory_path.lstat()) == observed['identity'],
+            'Offline inventory changed during inspection')
     inventory = json.loads(inventory_bytes)
     require(isinstance(inventory, dict) and isinstance(inventory.get('_meta'), dict)
             and isinstance(inventory['_meta'].get('hostvars'), dict),
@@ -186,9 +206,43 @@ def inventory_tuple(args, repo):
             groups.update(group.get('children', []))
         return hosts, groups
     hosts, groups = members(inventory)
-    require(args.host in hosts and args.host not in groups, 'Selection is not an exact inventory host')
-    data = inventory['_meta']['hostvars'].get(args.host)
+    require(host in hosts and host not in groups, 'Selection is not an exact inventory host')
+    data = inventory['_meta']['hostvars'].get(host)
     require(isinstance(data, dict), 'Selected host has no offline hostvars')
+    return data, inventory_path, inventory_bytes
+
+
+def inventory_tuple(args, repo):
+    require(args.user and args.user != 'root', 'An explicit non-root managed --user is required')
+    # A transported selection never replaces the explicit full inventory.
+    snapshot = repo / SNAPSHOT
+    bundle_receipt = repo / 'infra/chezmoi/review-bundle.json'
+    data, inventory_path, inventory_bytes = offline_inventory(
+        args.inventory_json, args.host,
+        repo if (os.environ.get('DRAGONARCHY_REVIEW_BUNDLE') == '1'
+                 or os.path.lexists(snapshot) or os.path.lexists(bundle_receipt)) else None)
+    if (os.environ.get('DRAGONARCHY_REVIEW_BUNDLE') == '1'
+            or os.path.lexists(snapshot) or os.path.lexists(bundle_receipt)):
+        bundle_info = repo.lstat()
+        parent_info = repo.parent.lstat()
+        require(stat.S_ISDIR(bundle_info.st_mode) and bundle_info.st_uid == os.geteuid()
+                and stat.S_IMODE(bundle_info.st_mode) == 0o700
+                and stat.S_ISDIR(parent_info.st_mode) and parent_info.st_uid == os.geteuid()
+                and stat.S_IMODE(parent_info.st_mode) == 0o700,
+                'Reviewed bundle and parent must be private and user-owned')
+        require(os.path.lexists(snapshot) and os.path.lexists(bundle_receipt),
+                'Reviewed bundle selection or payload evidence is missing')
+        require(json.dumps(unique_json(read_regular(snapshot)), sort_keys=True)
+                == json.dumps(selection_from_data(data, args.host), sort_keys=True),
+                'Transported selection differs from the explicit offline inventory')
+        receipt = unique_json(read_regular(bundle_receipt))
+        require(isinstance(receipt, dict)
+                and receipt.get('schema') == 'dragonarchy-reviewed-bundle-v2'
+                and receipt.get('host') == args.host
+                and receipt.get('inventory_sha256') == digest(inventory_bytes)
+                and receipt.get('identity_authenticated') is False
+                and receipt.get('adoption_authorized') is False,
+                'Reviewed bundle does not bind the supplied offline inventory')
     output = subprocess.run([sys.executable, '-B', str(repo / 'scripts/lib/target-tuple.py'),
                              'resolve', args.user], env={**os.environ, 'INVENTORY_JSON': json.dumps(data)},
                             capture_output=True, text=True, check=True)
@@ -220,6 +274,27 @@ def inventory_tuple(args, repo):
                   'kernel_hostname': os.uname().nodename, 'hardware_identity_verified': False}
 
 
+def reviewed_manifests(repo, host, data, root, inventory_sha256):
+    """Derive from full inventory; a transported bundle needs matching evidence."""
+    selection = selection_from_data(data, host)
+    manifests = manifest_paths(repo, selection)
+    validate_manifests(manifests)
+    snapshot = repo / SNAPSHOT
+    receipt = repo / 'infra/chezmoi/review-bundle.json'
+    if os.environ.get('DRAGONARCHY_REVIEW_BUNDLE') == '1':
+        require(os.path.lexists(snapshot) and os.path.lexists(receipt),
+                'Reviewed bundle selection or payload evidence is missing')
+    require(not os.path.lexists(receipt) or os.path.lexists(snapshot),
+            'Reviewed bundle selection is missing')
+    if os.path.lexists(snapshot):
+        frozen = unique_json(read_regular(snapshot))
+        require(json.dumps(frozen, sort_keys=True) == json.dumps(selection, sort_keys=True),
+                'Transported selection differs from the explicit offline inventory')
+        from review_bundle import verify_bundle
+        verify_bundle(repo, host, selection, root, inventory_sha256)
+    return manifests, selection
+
+
 def source_journal(root, source_tree):
     tx = Transaction(root)
     paths = {name: getattr(tx, name) for name in ('state', 'lock', 'stage', 'backup')}
@@ -230,7 +305,11 @@ def source_journal(root, source_tree):
         state_bytes = read_regular(paths['state'])
         require(digest(state_bytes) == records['state'][0]['sha256'],
                 'Journal changed during inspection')
-        # Use the engine's exact v1/v2 parser on bytes already read without atime.
+        # Unknown formats are opaque preservation inputs, never ownership.
+        if state_bytes.split(b'\0', 1)[0] != b'chezmoi-sync-state-v2':
+            journal.update(status='opaque-unsupported',
+                           blockers=['unsupported-source-journal-format'])
+        # Use the engine's sole current parser on bytes already read without atime.
         # Transaction.read only needs exists/read_bytes; no validate/recover/write.
         class StateBytes:
             def exists(self):
@@ -239,41 +318,40 @@ def source_journal(root, source_tree):
             def read_bytes(self):
                 return state_bytes
         tx.state = StateBytes()
-        try:
-            tx.read()
-        except ValueError as error:
-            journal['blockers'].append('invalid-source-journal')
-            journal['parser_error'] = str(error)
-            return journal
-        journal.update(status=tx.status, version=tx.version)
-        fields = state_bytes.split(b'\0')[2:-1]
-        # Preserve proposed transaction records too; the engine validates both
-        # sections but deliberately exposes only old ownership to callers.
-        if tx.status not in ('complete', 'finalizing'):
-            separator = fields.index(b'') if tx.version == 'v1' else next(
-                index for index in range(0, len(fields), 4) if fields[index] == b'')
-            proposed = fields[separator + 1:]
-            width = 1 if tx.version == 'v1' else 4
-            journal['proposed_entries'] = [
-                {'source_path': path_data(proposed[index]),
-                 'evidence': [os.fsdecode(value) for value in proposed[index + 1:index + width]]}
-                for index in range(0, len(proposed), width)]
-        actual = {os.fsdecode(base64.b64decode(item['relative']['bytes_base64'])): item
-                  for item in source_tree}
-        for rel in tx.old:
-            item = actual.get(rel, {'kind': 'absent'})
-            observed = ('d' if item['kind'] == 'directory' else 'f' if item['kind'] == 'regular' else '?',
-                        format(int(item.get('identity', {}).get('mode', '0'), 8), 'o'),
-                        item.get('sha256', '-'))
-            status = 'v1-unverified' if tx.version == 'v1' else (
-                'matches-source-evidence' if observed == tx.old_evidence[rel] else 'source-drift')
-            journal['entries'].append({'source_path': path_data(rel), 'assessment': status,
-                                       'recorded_evidence': tx.old_evidence.get(rel)})
-            if status != 'matches-source-evidence':
-                journal['blockers'].append(status)
+        if journal['status'] != 'opaque-unsupported':
+            try:
+                tx.read()
+            except ValueError as error:
+                journal['status'] = 'invalid'
+                journal['blockers'].append('invalid-source-journal')
+                journal['parser_error'] = str(error)
+            else:
+                journal.update(status=tx.status, version=tx.version)
+                fields = state_bytes.split(b'\0')[2:-1]
+                # Preserve proposed records too; only old evidence is exposed
+                # by the engine for steady-state ownership comparisons.
+                if tx.status not in ('complete', 'finalizing'):
+                    separator = next(index for index in range(0, len(fields), 4) if fields[index] == b'')
+                    proposed = fields[separator + 1:]
+                    journal['proposed_entries'] = [
+                        {'source_path': path_data(proposed[index]),
+                         'evidence': [os.fsdecode(value) for value in proposed[index + 1:index + 4]]}
+                        for index in range(0, len(proposed), 4)]
+                actual = {os.fsdecode(base64.b64decode(item['relative']['bytes_base64'])): item
+                          for item in source_tree}
+                for rel, recorded in tx.old.items():
+                    item = actual.get(rel, {'kind': 'absent'})
+                    observed = ('d' if item['kind'] == 'directory' else 'f' if item['kind'] == 'regular' else '?',
+                                format(int(item.get('identity', {}).get('mode', '0'), 8), 'o'),
+                                item.get('sha256', '-'))
+                    status = 'matches-source-evidence' if observed == recorded else 'source-drift'
+                    journal['entries'].append({'source_path': path_data(rel), 'assessment': status,
+                                               'recorded_evidence': list(recorded)})
+                    if status != 'matches-source-evidence':
+                        journal['blockers'].append(status)
     elif records['state'][0]['kind'] != 'absent':
         journal['blockers'].append('invalid-journal-path')
-    if journal['status'] not in ('absent', 'complete'):
+    if journal['status'] in ('staging', 'staging-new', 'prepared', 'prepared-new', 'finalizing'):
         journal['blockers'].append('interrupted-source-transaction-review-required')
     if any(records[name][0]['kind'] != 'absent' for name in ('stage', 'backup')):
         journal['blockers'].append('transaction-tree-preservation-required')
@@ -289,20 +367,8 @@ def source_journal(root, source_tree):
 def make_plan(args, repo):
     data, target = inventory_tuple(args, repo)  # Before any home enumeration.
     root, home = Path(target['source']), Path(target['home'])
-    # Resolve from the explicit full offline inventory, never a transported
-    # source-only host-selection snapshot or ambient INVENTORY_JSON override.
-    require(not (repo / 'infra/chezmoi/host-selection.json').exists()
-            and not (repo / 'infra/chezmoi/host-selection.json').is_symlink(),
-            'Cutover planning requires canonical inventory, not a transported source snapshot')
-    old_inventory = os.environ.get('INVENTORY_JSON')
-    os.environ['INVENTORY_JSON'] = json.dumps(data)
-    try:
-        manifests, selection = select_manifests(repo, args.host)
-    finally:
-        if old_inventory is None:
-            os.environ.pop('INVENTORY_JSON', None)
-        else:
-            os.environ['INVENTORY_JSON'] = old_inventory
+    manifests, selection = reviewed_manifests(
+        repo, args.host, data, root, target['inventory_snapshot']['sha256'])
     entries, excludes = plan(repo, manifests, args.host, root)
     # Sync materializes these parents in its source tree. Chezmoi parses them
     # as directory entries too, so omitting them would hide target chmod/mkdir

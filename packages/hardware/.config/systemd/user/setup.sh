@@ -379,12 +379,6 @@ post_setup() {
         source "$HOME/.zshrc" 2>/dev/null || true
     fi
     
-    # Install additional tools
-    if [[ -x "$SCRIPTS_DIR/install/setup/post-install.sh" ]]; then
-        log_info "Running post-installation script..."
-        "$SCRIPTS_DIR/install/setup/post-install.sh"
-    fi
-    
     log_info "Running plymouth setup scripts..."
     bash "$SCRIPTS_DIR/install/setup/plymouth.sh"
     

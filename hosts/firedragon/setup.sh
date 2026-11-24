@@ -11,7 +11,7 @@
 # System configuration for this host is now owned by Ansible roles:
 #   - common, base, packages, users, sddm, hyprland
 #   - amd_gpu, tlp, asus_laptop, hibernation
-#   - resolved, netbird
+#   - resolved
 #
 # User configuration is owned by chezmoi manifests.
 #
@@ -51,88 +51,6 @@ source "$STATE_LIB"
 source "${PROJECT_ROOT}/scripts/lib/system-mods.sh"
 
 # Top-level code moved into main() for sourcing safety
-
-# Legacy reference only. Current package truth is deps.manifest.toml groups
-# host_firedragon_laptop and laptop_power_tlp via the Ansible packages role.
-setup_firedragon_packages() {
-    log_info "Installing laptop-specific packages..."
-    
-    # Remove conflicting package FIRST before attempting to install TLP
-    if pacman -Qi power-profiles-daemon &>/dev/null; then
-        log_info "Removing conflicting power-profiles-daemon..."
-        _sysmod_sudo systemctl stop power-profiles-daemon.service 2>/dev/null || true
-        _sysmod_sudo systemctl disable power-profiles-daemon.service 2>/dev/null || true
-        _sysmod_sudo pacman -Rdd --noconfirm power-profiles-daemon || log_warning "Failed to remove power-profiles-daemon"
-    fi
-    
-    local laptop_packages=(
-        "tlp"                    # Advanced power management
-        "tlp-rdw"                # TLP radio device wizard
-        "powertop"               # Power consumption monitor
-        "acpid"                  # ACPI daemon for power events
-        "acpi"                   # ACPI utilities
-        "acpi_call"              # ACPI call module
-        "lm_sensors"             # Hardware monitoring
-        "thermald"               # Thermal daemon
-        "brightnessctl"          # Brightness control
-        "laptop-detect"          # Laptop detection utility
-        "libinput"               # Input device management
-        "libinput-gestures"      # Gesture recognition library (optional)
-        "asusctl"                # ASUS EC/keyboard controls
-    )
-    
-    local amd_packages=(
-        "mesa"                   # AMD graphics drivers
-        "vulkan-radeon"          # Vulkan support for AMD
-        "libva-mesa-driver"      # VA-API support
-        "xf86-video-amdgpu"      # AMD GPU DDX driver
-        "amd-ucode"              # AMD microcode
-        "corectrl"               # AMD GPU/CPU control GUI
-        "radeontop"              # AMD GPU monitor
-    )
-    
-    local gesture_build_deps=(
-        "glm"                    # OpenGL mathematics library (for hyprgrass)
-        "cmake"                  # CMake build system (needed by wf-touch to find GLM)
-        "meson"                  # Build system
-        "ninja"                  # Build tool
-        "git"                    # Version control (for plugin sources)
-    )
-    
-    for package in "${laptop_packages[@]}" "${amd_packages[@]}" "${gesture_build_deps[@]}"; do
-        if ! pacman -Qi "$package" &>/dev/null; then
-            log_info "Installing $package..."
-            _sysmod_sudo pacman -S --noconfirm --needed "$package" || log_warning "Failed to install $package"
-        else
-            log_success "$package already installed"
-        fi
-    done
-    
-    log_success "Laptop-specific packages installed"
-}
-
-setup_asus_ec_tools() {
-    log_info "Configuring ASUS EC integration..."
-    local rc=0
-
-    if systemctl list-unit-files | grep -q '^asusd\.service'; then
-        sysmod_ensure_service "asusd.service"
-        rc=$?
-        if [[ $rc -eq 2 ]]; then
-            log_warning "Failed to ensure asusd.service"
-        fi
-    fi
-
-    if command_exists asusctl; then
-        if asusctl profile set Balanced >/dev/null 2>&1; then
-            log_success "Set ASUS performance profile to Balanced"
-        else
-            log_warning "Failed to set ASUS profile via asusctl"
-        fi
-    else
-        log_warning "asusctl not found; skipping profile configuration"
-    fi
-}
 
 # Setup AMD-specific configurations
 setup_amd_graphics() {
@@ -249,14 +167,6 @@ setup_networking() {
     # Do not bypass its capability/provider/conflict checks from legacy setup.
     log_warning "Bluetooth activation requires the managed Ansible desktop_services role; legacy setup skips it."
     
-    # NetBird is owned by the Ansible netbird role on managed hosts.
-    if ! is_step_completed "firedragon-install-netbird"; then
-        log_warning "NetBird is now managed by the Ansible netbird role; legacy setup skips it."
-        mark_step_completed "firedragon-install-netbird"
-    else
-        log_info "NetBird legacy setup step already skipped"
-    fi
-    
     # Copy host-specific system configs (DNS)
     if ! is_step_completed "firedragon-copy-system-configs"; then
         log_info "Copying host-specific system configs (DNS)..."
@@ -365,7 +275,7 @@ setup_networking() {
         fi
     fi
     
-    log_success "Networking configured (DNS); NetBird is managed by the Ansible netbird role"
+    log_success "Networking configured (DNS)"
 }
 
 # Setup display and touchpad
@@ -405,89 +315,6 @@ EndSection
     fi
     
     log_success "Touchpad configuration created with gesture support"
-}
-
-# Setup battery monitoring
-setup_battery_monitoring() {
-    log_info "Setting up battery monitoring..."
-    
-    # Create battery status script
-    mkdir -p "$HOME/.local/bin"
-    
-    cat > "$HOME/.local/bin/battery-status" << 'EOF'
-#!/bin/bash
-# Battery status script for firedragon
-
-BAT_PATH="/sys/class/power_supply/BAT0"
-AC_PATH="/sys/class/power_supply/AC"
-
-if [[ -f "$BAT_PATH/capacity" ]]; then
-    CAPACITY=$(cat "$BAT_PATH/capacity")
-    STATUS=$(cat "$BAT_PATH/status")
-    
-    echo "Battery: ${CAPACITY}% (${STATUS})"
-    
-    if [[ -f "$AC_PATH/online" ]]; then
-        AC_ONLINE=$(cat "$AC_PATH/online")
-        if [[ "$AC_ONLINE" == "1" ]]; then
-            echo "Power: AC Connected"
-        else
-            echo "Power: On Battery"
-        fi
-    fi
-    
-    # Show time remaining if available
-    if command -v upower >/dev/null 2>&1; then
-        upower -i /org/freedesktop/UPower/devices/battery_BAT0 | grep -E "time to|energy-rate"
-    fi
-else
-    echo "No battery found"
-fi
-EOF
-    
-    chmod +x "$HOME/.local/bin/battery-status"
-    
-    # Check if battery-monitor timer exists from hardware package
-    if systemctl --user list-unit-files | grep -q "battery-monitor.timer"; then
-        systemctl --user enable --now battery-monitor.timer 2>/dev/null || true
-        log_info "Battery monitor timer enabled"
-    else
-        log_info "Battery monitoring script installed at ~/.local/bin/battery-status"
-        log_info "Run 'battery-status' to check battery info"
-    fi
-    
-    log_success "Battery monitoring configured"
-}
-
-# Create Hyprland host-specific configuration for laptops
-setup_hyprland_host_config() {
-    log_info "Creating Hyprland laptop-specific configuration..."
-    mkdir -p "$HOME/.config/hypr/config"
-    
-    # Only create if it doesn't exist or isn't a symlink (managed by stow)
-    if [[ ! -e "$HOME/.config/hypr/config/host-config.conf" ]] || [[ ! -L "$HOME/.config/hypr/config/host-config.conf" ]]; then
-        log_info "Creating host-config.conf for laptop..."
-        cat > "$HOME/.config/hypr/config/host-config.conf" << 'EOF'
-# ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-# ┃              FireDragon Laptop-Specific Configuration       ┃
-# ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-# This file is created by the FireDragon host setup
-# It sources laptop-specific configurations like touchpad gestures
-
-# Enable touchpad gesture support
-source = ~/.config/hypr/config/gestures.conf
-
-# You can add other laptop-specific Hyprland settings here
-# For example:
-# - Laptop-specific monitor configurations
-# - Battery-aware rules
-# - Touch screen settings
-EOF
-    else
-        log_info "host-config.conf already exists (managed by stow or previous run)"
-    fi
-    
-    log_success "FireDragon-specific configuration created"
 }
 
 # Setup laptop-specific optimizations
@@ -686,14 +513,6 @@ RemoveIPC=yes
     
     log_success "Suspend/resume fixes installed"
     log_warning "⚠️  REBOOT REQUIRED - Changes will not work until reboot!"
-}
-
-# Setup hibernation (swap + resume parameters + initramfs resume hook)
-setup_hibernation() {
-    log_info "Setting up hibernation (swap + resume)..."
-
-    log_warning "Legacy hibernation helper is retired in favor of infra/ansible/roles/hibernation"
-    log_info "Use the Ansible control plane plus tests/vm/proxmox-validation/firedragon-suspend-verify.sh for current validation"
 }
 
 # Setup Asus VivoBook-specific configurations
@@ -908,38 +727,6 @@ rebuild_initramfs() {
     fi
 }
 
-# Setup SDDM theme
-setup_sddm_theme() {
-    log_info "Setting up SDDM theme..."
-    
-    # Check if SDDM is installed
-    if ! command -v sddm &>/dev/null; then
-        log_error "SDDM is expected on firedragon but is not installed; run package setup first."
-        return 1
-    fi
-    
-    local theme_scripts_dir="$PROJECT_ROOT/scripts/theme-manager"
-    
-    # Refresh SDDM themes (copies from packages/sddm to /usr/share/sddm/themes)
-    if [[ -x "$theme_scripts_dir/refresh-sddm" ]]; then
-        log_info "Refreshing SDDM themes..."
-        bash "$theme_scripts_dir/refresh-sddm" -y
-    else
-        log_warning "refresh-sddm script not found"
-        return 1
-    fi
-    
-    # Set the catppuccin theme
-    if [[ -x "$theme_scripts_dir/sddm-set" ]]; then
-        log_info "Setting SDDM theme to catppuccin-mocha-sky-sddm..."
-        bash "$theme_scripts_dir/sddm-set" "catppuccin-mocha-sky-sddm"
-        log_success "SDDM theme configured"
-    else
-        log_warning "sddm-set script not found"
-        return 1
-    fi
-}
-
 # Main setup function
 main() {
     log_info "Running setup for FireDragon laptop..."
@@ -954,18 +741,7 @@ main() {
     log_info "Setting up FireDragon AMD Laptop..."
     echo
     
-    # Run each setup function with idempotency tracking
-    log_info "Skipping legacy FireDragon package install; package truth is scripts/install/deps.manifest.toml via the Ansible packages role (host_firedragon_laptop + laptop_power_tlp)."
-    mark_step_completed "firedragon-packages" || true
-    echo
-
-    if ! is_step_completed "firedragon-asus-ec-tools"; then
-        setup_asus_ec_tools && mark_step_completed "firedragon-asus-ec-tools"
-    else
-        log_info "✓ ASUS EC tools already configured (skipped)"
-    fi
-    echo
-    
+    # Run remaining reference setup functions with idempotency tracking.
     if ! is_step_completed "firedragon-amd-graphics"; then
         setup_amd_graphics && mark_step_completed "firedragon-amd-graphics"
     else
@@ -987,13 +763,6 @@ main() {
     fi
     echo
 
-    if ! is_step_completed "firedragon-hibernation"; then
-        setup_hibernation && mark_step_completed "firedragon-hibernation"
-    else
-        log_info "✓ Hibernation already configured (skipped)"
-    fi
-    echo
-    
     setup_networking  # Has its own idempotency checks
     echo
     
@@ -1001,20 +770,6 @@ main() {
         setup_display_input && mark_step_completed "firedragon-display-input"
     else
         log_info "✓ Display/input already configured (skipped)"
-    fi
-    echo
-    
-    if ! is_step_completed "firedragon-hyprland-host-config"; then
-        setup_hyprland_host_config && mark_step_completed "firedragon-hyprland-host-config"
-    else
-        log_info "✓ Hyprland host configuration already created (skipped)"
-    fi
-    echo
-    
-    if ! is_step_completed "firedragon-battery-monitoring"; then
-        setup_battery_monitoring && mark_step_completed "firedragon-battery-monitoring"
-    else
-        log_info "✓ Battery monitoring already configured (skipped)"
     fi
     echo
     
@@ -1053,12 +808,6 @@ main() {
     fi
     echo
     
-    if ! is_step_completed "firedragon-sddm-theme"; then
-        setup_sddm_theme && mark_step_completed "firedragon-sddm-theme"
-    else
-        log_info "✓ SDDM theme already configured (skipped)"
-    fi
-    
     echo
     log_success "🎉 FireDragon setup completed!"
     echo
@@ -1067,7 +816,7 @@ main() {
     echo "  2. Run 'tlp-stat' to check TLP power management status"
     echo "  3. Run 'sensors-detect' and follow prompts to detect sensors"
     echo "  4. Use 'corectrl' GUI to fine-tune AMD GPU/CPU settings"
-    echo "  5. Check battery status with: battery-status"
+    echo "  5. Check battery status with: power-saving-mode status"
     echo "  6. Monitor GPU with: radeontop"
     echo "  7. Test suspend/resume + hibernate:"
     echo "     • Close laptop lid → Open → Should resume properly"
@@ -1081,7 +830,7 @@ main() {
     echo "     • 4-finger swipe left/right → Move window between workspaces"
     echo
     log_info "⚡ Quick Commands:"
-    echo "  • battery        - Show battery status"
+    echo "  • power-saving-mode status - Show battery status and owned effects"
     echo "  • gpuinfo        - AMD GPU monitor"
     echo "  • temp           - Show temperatures"
     echo "  • powersave      - Switch to battery profile"
@@ -1091,7 +840,7 @@ main() {
     log_info "👆 Touchpad Gesture Tips:"
     echo "  • Verify multi-touch support: libinput list-devices"
     echo "  • Test gestures in real-time: libinput debug-events"
-    echo "  • Adjust gesture sensitivity in ~/.config/hypr/config/gestures.conf"
+    echo "  • Personal native compositor overrides: ~/.config/hypr/local/host.lua"
     echo
     log_info "📶 Asus VivoBook Specific:"
     echo "  • Keyboard backlight: kbd-backlight {up|down|toggle}"

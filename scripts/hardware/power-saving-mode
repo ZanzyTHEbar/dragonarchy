@@ -1,283 +1,1053 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env python3
+"""Explicit user power savings and cooperative, effect-only restoration."""
 
-# Enables a "power saving mode" with safe, user-level optimizations.
-# Intended to be invoked from the low-battery notification action.
+import ctypes
+import errno
+import fcntl
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
 
-SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
-SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
-DOTFILES_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-# shellcheck disable=SC1091
-source "$DOTFILES_ROOT/scripts/lib/notifications.sh"
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader(
+    "dragon_thermal", str(Path(__file__).resolve().with_name("thermal-profile-cycle")))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+thermal = importlib.util.module_from_spec(spec)
+loader.exec_module(thermal)
+run = thermal.run
 
-log() {
-  echo "power-saving-mode: $*"
-}
 
-STATE_FILE="/run/user/${UID}/power-saving-mode.state"
+class SourceMismatch(ValueError):
+    """A source changed before a brightness write was prepared."""
 
-get_ppd_profile() {
-  if command -v powerprofilesctl >/dev/null 2>&1; then
-    powerprofilesctl get 2>/dev/null || echo "unknown"
-    return 0
-  fi
-  echo "n/a"
-}
 
-get_asus_profile() {
-  if command -v asusctl >/dev/null 2>&1; then
-    local out prof
-    out="$(asusctl profile -p 2>/dev/null || true)"
-    prof="$(echo "$out" | awk -F'Active profile is ' 'NF>1 {print $2; exit}' | awk '{print $1}' || true)"
-    [[ -n "${prof:-}" ]] && { echo "$prof"; return 0; }
-    echo "unknown"
-    return 0
-  fi
-  echo "n/a"
-}
+class JournalBusy(OSError):
+    """The journal lock was already held; no journal operation was started."""
 
-get_brightness() {
-  if command -v brightnessctl >/dev/null 2>&1; then
-    # brightnessctl -m prints: device,current,max,percent
-    local pct
-    pct="$(brightnessctl -m 2>/dev/null | awk -F, 'NR==1 { print $4; exit }' || true)"
-    [[ -n "${pct:-}" ]] && { echo "$pct"; return 0; }
-    echo "unknown"
-    return 0
-  fi
-  echo "n/a"
-}
 
-get_bluetooth_powered() {
-  if command -v bluetoothctl >/dev/null 2>&1; then
-    local powered
-    powered="$(bluetoothctl show 2>/dev/null | awk '/Powered/ { print $2; exit }' || true)"
-    [[ -n "${powered:-}" ]] && { echo "$powered"; return 0; }
-    echo "unknown"
-    return 0
-  fi
-  echo "n/a"
-}
+class MonitorRetry(ValueError):
+    def __init__(self, message, keys, busy=False):
+        super().__init__(message)
+        self.keys = frozenset(keys)
+        self.busy = busy
 
-enable_powerprofiles_daemon() {
-  # Avoid conflicts: if TLP is installed, don't touch power-profiles-daemon profiles.
-  if command -v tlp >/dev/null 2>&1; then
-    return 2
-  fi
-  if command -v powerprofilesctl >/dev/null 2>&1; then
-    powerprofilesctl set power-saver >/dev/null 2>&1 || return 1
-    return 0
-  fi
-  return 2
-}
 
-enable_asus_quiet_profile() {
-  if command -v asusctl >/dev/null 2>&1; then
-    asusctl profile -n Quiet >/dev/null 2>&1 || return 1
-    return 0
-  fi
-  return 2
-}
+def initialize_journal(runtime):
+    """Publish only a complete private candidate; never replace a live path."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    runtime_fd = os.open(runtime, flags)
+    candidate_fd = None
+    lock = None
+    try:
+        info = os.fstat(runtime_fd)
+        if (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700
+                or not os.path.samestat(info, runtime.lstat())):
+            raise ValueError("unsafe power journal runtime directory")
+        candidate = Path(tempfile.mkdtemp(prefix=".dragonarchy-power-candidate-", dir=runtime))
+        candidate_fd = os.open(candidate.name, flags, dir_fd=runtime_fd)
+        if os.fstat(candidate_fd).st_uid != os.getuid():
+            raise ValueError("unknown power journal candidate")
+        os.fchmod(candidate_fd, 0o700)
+        fd = os.open("lock", os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     0o600, dir_fd=candidate_fd)
+        lock = os.fdopen(fd, "r+")
+        os.fchmod(lock.fileno(), 0o600)
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise ValueError("unknown power journal candidate lock")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.fsync(lock.fileno())
+        fd = os.open("effects-v2.owner", os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                     os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=candidate_fd)
+        with os.fdopen(fd, "wb") as marker:
+            os.fchmod(marker.fileno(), 0o600)
+            info = os.fstat(marker.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                raise ValueError("unknown power journal candidate marker")
+            marker.write(b"dragonarchy-power-effects-v2\n")
+            marker.flush()
+            os.fsync(marker.fileno())
+        os.fsync(candidate_fd)
+        rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+        if rename is None:
+            raise ValueError("power journal initialization requires renameat2")
+        rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        rename.restype = ctypes.c_int
+        if rename(runtime_fd, os.fsencode(candidate.name), runtime_fd, b"dragonarchy-power", 1):
+            number = ctypes.get_errno()
+            if number == errno.EEXIST:
+                return None
+            raise OSError(number, os.strerror(number), str(candidate))
+        os.fsync(runtime_fd)
+        result = lock
+        lock = None
+        return result
+    finally:
+        if lock is not None:
+            lock.close()
+        if candidate_fd is not None:
+            os.close(candidate_fd)
+        os.close(runtime_fd)
 
-enable_tlp_bat() {
-  # TLP is system-level; require polkit. This will prompt the user when run from the notification click.
-  if command -v tlp >/dev/null 2>&1 && command -v pkexec >/dev/null 2>&1; then
-    pkexec tlp bat >/dev/null 2>&1 || return 1
-    return 0
-  fi
-  return 2
-}
 
-dim_screen() {
-  # Conservative dim: set brightness to 30% (only if brightnessctl is available).
-  if command -v brightnessctl >/dev/null 2>&1; then
-    brightnessctl set 30% >/dev/null 2>&1 || return 1
-    return 0
-  fi
-  return 2
-}
+def no_legacy_manual_receipt():
+    legacy = Path("/run/user") / str(os.getuid()) / "power-saving-mode.state"
+    try:
+        legacy.lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError("legacy manual power state exists; preserve it for reviewed cutover")
 
-reduce_radios() {
-  # Optional: turn off bluetooth (user may have permissions via polkit/dbus).
-  if command -v bluetoothctl >/dev/null 2>&1; then
-    bluetoothctl power off >/dev/null 2>&1 || return 1
-    return 0
-  fi
-  return 2
-}
 
-save_state() {
-  mkdir -p "$(dirname "$STATE_FILE")" 2>/dev/null || true
-  cat >"$STATE_FILE" <<EOF
-ppd=$(get_ppd_profile)
-asus=$(get_asus_profile)
-brightness=$(get_brightness)
-bluetooth=$(get_bluetooth_powered)
-EOF
-}
+def configuration():
+    raw = thermal.CONFIG.read_bytes()
+    config = json.loads(raw)
+    if type(config["battery"]["enabled"]) is not bool:
+        raise ValueError("invalid battery capability")
+    if config["backend"] not in ("asus", "ppd", "liquidctl"):
+        raise ValueError("unknown desktop power backend")
+    return config, hashlib.sha256(raw).hexdigest()
 
-load_state_value() {
-  local key="$1"
-  [[ -f "$STATE_FILE" ]] || return 1
-  grep -E "^${key}=" "$STATE_FILE" 2>/dev/null | head -n1 | cut -d= -f2- || true
-}
 
-disable_power_saving_mode() {
-  local did_any=0
+def policy():
+    config, identity = configuration()
+    if not config["battery"]["enabled"]:
+        raise ValueError("battery capability is not declared on this host")
+    if config["backend"] not in ("asus", "ppd"):
+        raise ValueError("battery policy requires a readable native power profile")
+    return config, identity
 
-  local target_ppd target_asus target_bri target_bt
-  target_ppd="$(load_state_value ppd || true)"
-  target_asus="$(load_state_value asus || true)"
-  target_bri="$(load_state_value brightness || true)"
-  target_bt="$(load_state_value bluetooth || true)"
 
-  # Restore brightness
-  if command -v brightnessctl >/dev/null 2>&1 && [[ -n "${target_bri:-}" && "$target_bri" != "n/a" && "$target_bri" != "unknown" ]]; then
-    if brightnessctl set "$target_bri" >/dev/null 2>&1; then
-      did_any=1
-      log "brightness: restored to ${target_bri}"
-    fi
-  fi
+def battery_status(config):
+    """Use only the kernel power_supply ABI, never adapter-name guesses."""
+    supplies = list(Path("/sys/class/power_supply").iterdir())
+    batteries = [p for p in supplies if (p / "type").read_text().strip() == "Battery"
+                 and (not (p / "scope").exists() or
+                      (p / "scope").read_text().strip() != "Device")]
+    selected = config["battery"]["device"]
+    if selected:
+        batteries = [p for p in batteries if p.name == selected]
+    if len(batteries) != 1:
+        raise ValueError("battery selection must identify exactly one system battery")
+    battery = batteries[0]
+    level = int((battery / "capacity").read_text())
+    if not 0 <= level <= 100:
+        raise ValueError("invalid kernel battery percentage")
+    status = (battery / "status").read_text().strip()
+    # Source identity, rather than charging status, also handles a charge cap.
+    external = [(p.name, (p / "online").read_text().strip())
+                for p in supplies
+                if (p / "type").read_text().strip() != "Battery"
+                and (p / "online").exists()
+                and (not (p / "scope").exists() or
+                     (p / "scope").read_text().strip() != "Device")]
+    if not external:
+        raise ValueError("kernel exposes no system external-power status")
+    if any(value not in ("0", "1") for _, value in external):
+        raise ValueError("invalid external-power status")
+    source = "external" if any(value == "1" for _, value in external) else "battery"
+    eta = "unknown"
+    # Explicit energy/power ABI only; absent rate means no trustworthy estimate.
+    if status == "Discharging" and (battery / "energy_now").exists() and (battery / "power_now").exists():
+        energy = int((battery / "energy_now").read_text())
+        rate = int((battery / "power_now").read_text())
+        if energy >= 0 and rate > 0:
+            minutes = round(energy * 60 / rate)
+            eta = f"{minutes // 60}h {minutes % 60}m"
+    return {"level": level, "status": status, "source": source, "eta": eta}
 
-  # Restore bluetooth power state
-  if command -v bluetoothctl >/dev/null 2>&1 && [[ -n "${target_bt:-}" && "$target_bt" != "n/a" && "$target_bt" != "unknown" ]]; then
-    if [[ "$target_bt" == "yes" ]]; then
-      if bluetoothctl power on >/dev/null 2>&1; then
-        did_any=1
-        log "bluetooth: power on"
-      fi
-    fi
-    if [[ "$target_bt" == "no" ]]; then
-      if bluetoothctl power off >/dev/null 2>&1; then
-        did_any=1
-        log "bluetooth: power off"
-      fi
-    fi
-  fi
 
-  # Restore power-profiles-daemon profile
-  if ! command -v tlp >/dev/null 2>&1 && command -v powerprofilesctl >/dev/null 2>&1; then
-    if [[ -n "${target_ppd:-}" && "$target_ppd" != "n/a" && "$target_ppd" != "unknown" ]]; then
-      powerprofilesctl set "$target_ppd" >/dev/null 2>&1 && did_any=1
-    else
-      powerprofilesctl set balanced >/dev/null 2>&1 && did_any=1
-    fi
-  fi
+class Journal:
+    def validate(self):
+        data = self.data
+        if ("source" in data and data["source"] not in ("battery", "external")
+                or any(key in data and type(data[key]) is not bool for key in ("automatic", "warned"))):
+            raise ValueError("unknown power journal source or flags")
+        if "profile" in data:
+            profile = data["profile"]
+            if (not isinstance(profile, dict) or set(profile) != {"before", "applied", "reason", "source"}
+                    or any(not isinstance(profile[key], str) or not profile[key] for key in ("before", "applied"))
+                    or profile["reason"] not in ("manual", "automatic")
+                    or profile["source"] not in ("battery", "external")):
+                raise ValueError("unknown profile receipt")
+        if "profile_invalidated" in data:
+            invalidated = data["profile_invalidated"]
+            if (not isinstance(invalidated, dict)
+                    or set(invalidated) != {"reason", "from", "to"}
+                    or invalidated["reason"] not in ("source-transition", "user-selection", "external-change")
+                    or invalidated["from"] not in ("battery", "external", "unknown")
+                    or invalidated["to"] not in ("battery", "external", "none")
+                    or "profile" not in data):
+                raise ValueError("unknown profile invalidation receipt")
+        if "bluetooth" in data:
+            effect = data["bluetooth"]
+            if (not isinstance(effect, dict) or set(effect) != {"before", "applied", "device"}
+                    or effect["before"] != "yes" or effect["applied"] != "no"
+                    or not isinstance(effect["device"], str) or not effect["device"]):
+                raise ValueError("unknown Bluetooth receipt")
+        for key in ("profile_pending", "bluetooth_pending"):
+            if key not in data:
+                continue
+            pending = data[key]
+            if (not isinstance(pending, dict)
+                    or set(pending) != {"operation", "before", "target", "original_before",
+                                       "reason", "source", "device"}
+                    or pending["operation"] not in ("enable", "restore", "select")
+                    or any(not isinstance(pending[k], str) or not pending[k]
+                           for k in ("before", "target", "original_before"))
+                    or pending["reason"] not in ("manual", "automatic", "user")
+                    or pending["source"] not in ("battery", "external", "none")
+                    or not isinstance(pending["device"], dict)
+                    or not pending["device"]):
+                raise ValueError(f"unknown {key} receipt")
+            if key == "bluetooth_pending" and (
+                    pending["operation"] not in ("enable", "restore")
+                    or pending["reason"] != "manual"
+                    or pending["source"] == "none"
+                    or pending["before"] not in ("yes", "no")
+                    or pending["target"] not in ("yes", "no")
+                    or pending["original_before"] not in ("yes", "no")):
+                raise ValueError("unknown Bluetooth pending values")
+            if key == "profile_pending" and (
+                    (pending["operation"] == "select") != (pending["reason"] == "user")
+                    or pending["source"] == "none" and pending["operation"] != "select"):
+                raise ValueError("unknown profile pending operation")
+            device = pending["device"]
+            if key == "bluetooth_pending":
+                if (set(device) != {"path", "address"}
+                        or any(not isinstance(device[k], str) or not device[k]
+                               for k in ("path", "address"))):
+                    raise ValueError("unknown Bluetooth pending device")
+            else:
+                backend = device.get("backend")
+                keys = {"backend", "executable", "executable_dev", "executable_ino"}
+                if backend == "asus":
+                    keys |= {"path", "dev", "ino"}
+                if (backend not in ("asus", "ppd") or set(device) != keys
+                        or not isinstance(device["executable"], str) or not device["executable"]
+                        or any(type(device[k]) is not int or device[k] < 0
+                               for k in ("executable_dev", "executable_ino"))
+                        or backend == "asus" and (
+                            not isinstance(device["path"], str) or not device["path"]
+                            or any(type(device[k]) is not int or device[k] < 0 for k in ("dev", "ino")))):
+                    raise ValueError("unknown profile pending device")
+        for key in ("panel", "keyboard"):
+            if key not in data:
+                continue
+            effect = data[key]
+            if (not isinstance(effect, dict)
+                    or set(effect) != {"device", "path", "dev", "ino", "max", "before", "applied",
+                                       "battery", "manual", "override", "pending"}
+                    or any(not isinstance(effect[k], str) or not effect[k] for k in ("device", "path"))
+                    or any(type(effect[k]) is not int or effect[k] < 0
+                           for k in ("dev", "ino", "max", "before", "applied"))
+                    or effect["max"] == 0 or effect["before"] > effect["max"]
+                    or effect["applied"] > effect["max"]
+                    or any(type(effect[k]) is not bool for k in ("battery", "manual", "override"))):
+                raise ValueError(f"unknown {key} receipt")
+            pending = effect["pending"]
+            if (pending is not None and
+                    (not isinstance(pending, dict) or set(pending) != {"observed", "target"}
+                     or any(type(pending[k]) is not int or not 0 <= pending[k] <= effect["max"]
+                            for k in ("observed", "target")))):
+                raise ValueError(f"unknown {key} pending write")
+        if "panel_key_pending" in data:
+            pending = data["panel_key_pending"]
+            if (not isinstance(pending, dict)
+                    or set(pending) not in ({"before", "target", "direction", "device"},
+                                            {"before", "direction", "device"},
+                                            {"before", "after", "direction", "device"})
+                    or pending["direction"] not in ("up", "down")
+                    or not isinstance(pending["device"], dict)
+                    or set(pending["device"]) != {"device", "path", "dev", "ino", "max"}):
+                raise ValueError("unknown panel key intent")
+            device = pending["device"]
+            if (any(not isinstance(device[k], str) or not device[k] for k in ("device", "path"))
+                    or any(type(device[k]) is not int or device[k] < 0 for k in ("dev", "ino", "max"))
+                    or device["max"] == 0
+                    or any(type(pending[k]) is not int or not 0 <= pending[k] <= device["max"]
+                           for k in ("before", "target", "after") if k in pending)):
+                raise ValueError("unknown panel key intent values")
+            if "target" in pending:
+                # Read old v2 intents without adopting or recovering them.
+                step = max(1, (device["max"] * 5 + 50) // 100)
+                target = min(device["max"], max(1, pending["before"] +
+                             (step if pending["direction"] == "up" else -step)))
+                if pending["target"] != target:
+                    raise ValueError("unknown panel key intent target")
+            if "after" in pending and (
+                    pending["direction"] == "up" and pending["after"] < pending["before"]
+                    or pending["direction"] == "down" and pending["after"] > pending["before"]):
+                raise ValueError("unknown panel key intent readback")
+            effect = data.get("panel")
+            if effect is not None and (
+                    not effect["override"] or effect["pending"] is not None
+                    or any(effect[k] != device[k] for k in device)):
+                raise ValueError("panel key intent conflicts with owned panel receipt")
 
-  # Restore ASUS profile
-  if command -v asusctl >/dev/null 2>&1; then
-    if [[ -n "${target_asus:-}" && "$target_asus" != "n/a" && "$target_asus" != "unknown" ]]; then
-      asusctl profile set "$target_asus" >/dev/null 2>&1 && did_any=1
-    else
-      asusctl profile set Balanced >/dev/null 2>&1 && did_any=1
-    fi
-  fi
+    def receipt(self):
+        try:
+            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return None
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+                raise ValueError("unknown power journal receipt")
+            content = stream.read()
+            after = os.fstat(stream.fileno())
+            if (not os.path.samestat(info, after) or info.st_mtime_ns != after.st_mtime_ns
+                    or info.st_size != after.st_size):
+                raise ValueError("power journal receipt changed while reading")
+            return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+                    info.st_mtime_ns, info.st_size, content)
 
-  # Re-apply TLP defaults for the current power source (safe "disable" behavior)
-  if command -v tlp >/dev/null 2>&1 && command -v pkexec >/dev/null 2>&1; then
-    if pkexec tlp start >/dev/null 2>&1; then
-      did_any=1
-      log "tlp: re-applied defaults (tlp start)"
-    fi
-  fi
+    def __init__(self, identity, *, nonblocking=False, readonly=False):
+        runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+        runtime_info = runtime.lstat()
+        if (not runtime.is_absolute() or not stat.S_ISDIR(runtime_info.st_mode)
+                or runtime_info.st_uid != os.getuid()
+                or stat.S_IMODE(runtime_info.st_mode) != 0o700):
+            raise ValueError("a user-owned absolute XDG_RUNTIME_DIR is required")
+        self.directory = runtime / "dragonarchy-power"
+        initialized_lock = None
+        if not readonly:
+            try:
+                self.directory.lstat()
+            except FileNotFoundError:
+                initialized_lock = initialize_journal(runtime)
+        try:
+            info = self.directory.lstat()
+        except FileNotFoundError:
+            if initialized_lock is not None:
+                initialized_lock.close()
+            if not readonly:
+                raise
+            self.lock = None
+            self.absent = True
+            self.data = {}
+            return
+        self.absent = False
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o700):
+            if initialized_lock is not None:
+                initialized_lock.close()
+            raise ValueError("unsafe power journal directory")
+        directory_info = info
+        if initialized_lock is None:
+            flags = os.O_RDONLY if readonly else os.O_RDWR
+            fd = os.open(self.directory / "lock", flags | os.O_NOFOLLOW |
+                         os.O_NONBLOCK | os.O_CLOEXEC)
+            self.lock = os.fdopen(fd, "r" if readonly else "r+")
+        else:
+            self.lock = initialized_lock
+        info = os.fstat(self.lock.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            self.lock.close()
+            raise ValueError("unknown power journal lock")
+        try:
+            if initialized_lock is None:
+                fcntl.flock(self.lock, (fcntl.LOCK_SH if readonly else fcntl.LOCK_EX) |
+                            (fcntl.LOCK_NB if nonblocking else 0))
+            if (not os.path.samestat(directory_info, self.directory.lstat())
+                    or not os.path.samestat(os.fstat(self.lock.fileno()),
+                                            (self.directory / "lock").lstat())):
+                raise ValueError("power journal lock or directory changed; preserve state")
+        except BlockingIOError as error:
+            self.lock.close()
+            if nonblocking:
+                raise JournalBusy("power journal lock is busy") from error
+            raise
+        except BaseException:
+            self.lock.close()
+            raise
+        try:
+            self.load(identity)
+        except BaseException:
+            self.lock.close()
+            raise
 
-  rm -f "$STATE_FILE" 2>/dev/null || true
+    def load(self, identity):
+        self.path = self.directory / "effects.json"
+        marker = self.directory / "effects-v2.owner"
+        try:
+            marker_fd = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        except FileNotFoundError:
+            raise ValueError("missing power journal ownership marker; preserve state")
+        with os.fdopen(marker_fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600
+                    or stream.read(64) != b"dragonarchy-power-effects-v2\n"):
+                raise ValueError("unknown power journal ownership marker")
+        self.previous = self.receipt()
+        if self.previous is None:
+            self.data = {"version": 2, "identity": identity}
+        else:
+            self.data = json.loads(self.previous[-1])
+            if (not isinstance(self.data, dict) or self.data.get("version") != 2
+                    or self.data.get("identity") != identity
+                    or set(self.data) - {"version", "identity", "source", "profile",
+                                         "automatic", "warned", "bluetooth", "panel", "keyboard",
+                                         "profile_pending", "bluetooth_pending", "profile_invalidated",
+                                         "panel_key_pending"}):
+                raise ValueError("unknown or changed power policy receipt; reviewed cutover required")
+            self.validate()
 
-  notify_send --app "battery-monitor" --icon "battery-good" --urgency "normal" \
-    "Power saving mode disabled" \
-    "powerprofilesctl=$(get_ppd_profile)\nasusctl=$(get_asus_profile)\nbrightness=$(get_brightness)\nbluetooth=$(get_bluetooth_powered)" \
-    2>/dev/null || true
+    def save(self):
+        fd, name = tempfile.mkstemp(prefix=".effects-", dir=self.directory)
+        try:
+            with os.fdopen(fd, "w") as output:
+                json.dump(self.data, output)
+                output.flush()
+                os.fsync(output.fileno())
+            if self.receipt() != self.previous:
+                raise ValueError("power journal changed before publication; preserve it")
+            if self.previous is None:
+                os.link(name, self.path)
+                os.unlink(name)
+            else:
+                os.replace(name, self.path)
+            directory_fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY |
+                                   os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+            self.previous = self.receipt()
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
 
-  [[ $did_any -eq 1 ]] || return 1
-  return 0
-}
+    def close(self):
+        if self.lock is not None:
+            self.lock.close()
 
-enable_power_saving_mode() {
-  local did_any=0
-  local before_ppd before_asus before_bri
-  local before_bt
-  before_ppd="$(get_ppd_profile | tr '\n' ' ' | xargs || true)"
-  before_asus="$(get_asus_profile | tr '\n' ' ' | xargs || true)"
-  before_bri="$(get_brightness | tr '\n' ' ' | xargs || true)"
-  before_bt="$(get_bluetooth_powered | tr '\n' ' ' | xargs || true)"
+    def reload_after_error(self):
+        if self.receipt() != self.previous:
+            raise ValueError("power journal changed after error; preserve it for review")
+        if self.previous is None:
+            raise ValueError("power journal was not recorded; preserve state for review")
+        self.data = json.loads(self.previous[-1])
+        self.validate()
 
-  save_state
 
-  if enable_powerprofiles_daemon; then
-    did_any=1
-  fi
+def reconcile_source(config, journal, status):
+    previous = journal.data.get("source")
+    source = status["source"]
+    effect = journal.data.get("profile")
+    invalidated = False
+    if (effect and "profile_invalidated" not in journal.data
+            and (previous != source or effect["source"] != source)):
+        journal.data["profile_invalidated"] = {
+            "reason": "source-transition", "from": previous or "unknown", "to": source}
+        invalidated = True
+    if previous != source:
+        # Native owners such as asusd may change profiles on AC/BAT transitions.
+        # Preserve both completed and pending receipts; neither is authority to
+        # restore or replay a profile across the source change.
+        journal.data.pop("automatic", None)
+        journal.data["source"] = source
+    if previous != source or invalidated:
+        journal.save()
 
-  if enable_asus_quiet_profile; then
-    did_any=1
-  fi
 
-  if enable_tlp_bat; then
-    did_any=1
-    log "tlp: set BAT mode (via pkexec)"
-  fi
+def source_is(config, journal, expected):
+    status = battery_status(config)
+    reconcile_source(config, journal, status)
+    return status["source"] == expected
 
-  if dim_screen; then
-    did_any=1
-    log "brightness: set to 30%"
-  fi
 
-  if reduce_radios; then
-    did_any=1
-    log "bluetooth: power off"
-  fi
+def profile_identity(config):
+    backend = config["backend"]
+    executable = shutil.which("asusctl" if backend == "asus" else "powerprofilesctl")
+    if not executable:
+        raise ValueError(f"{backend} profile executable unavailable")
+    binary = Path(executable).resolve(strict=True)
+    info = binary.stat()
+    identity = {"backend": backend, "executable": str(binary),
+                "executable_dev": info.st_dev, "executable_ino": info.st_ino}
+    if backend == "asus":
+        path = Path("/sys/firmware/acpi/platform_profile").resolve(strict=True)
+        info = path.stat()
+        identity.update(path=str(path), dev=info.st_dev, ino=info.st_ino)
+    return identity
 
-  if [[ $did_any -ne 1 ]]; then
-    echo "power-saving-mode: no supported backend found (need powerprofilesctl/asusctl and/or tlp+pkexec/brightnessctl)" >&2
-    exit 1
-  fi
 
-  # Print a short verification summary for callers (and logs)
-  log "before: powerprofilesctl=${before_ppd:-n/a} asusctl=${before_asus:-n/a} brightnessctl=${before_bri:-n/a} bluetooth=${before_bt:-n/a}"
-  log "after:  powerprofilesctl=$(get_ppd_profile | tr '\n' ' ' | xargs || true) asusctl=$(get_asus_profile | tr '\n' ' ' | xargs || true) brightnessctl=$(get_brightness | tr '\n' ' ' | xargs || true) bluetooth=$(get_bluetooth_powered | tr '\n' ' ' | xargs || true)"
-}
+def apply_profile(config, journal, reason):
+    no_legacy_manual_receipt()
+    if "profile_pending" in journal.data:
+        raise ValueError("unresolved profile write; preserve receipt for review")
+    if "profile" in journal.data:
+        effect = journal.data["profile"]
+        matches_source = source_is(config, journal, effect["source"])
+        if "profile_invalidated" in journal.data:
+            raise ValueError("profile restoration authority invalidated; preserve receipt for review")
+        if not matches_source:
+            raise ValueError("owned profile source or value changed; preserve receipt for review")
+        if thermal.native_profiles(config["backend"])[0] != effect["applied"]:
+            journal.data["profile_invalidated"] = {
+                "reason": "external-change", "from": effect["source"], "to": effect["source"]}
+            journal.save()
+            raise ValueError("owned profile value changed; preserve receipt for review")
+        if reason == "manual":
+            effect["reason"] = "manual"
+            journal.save()
+        return
+    before, offered = thermal.native_profiles(config["backend"])
+    target = config["battery"]["profile"]
+    if target not in offered:
+        raise ValueError(f"configured battery profile {target!r} is not offered")
+    if before == target:
+        return  # No write, therefore no restoration ownership.
+    source = journal.data["source"]
+    if not source_is(config, journal, source):
+        raise ValueError("power source changed before profile write")
+    device = profile_identity(config)
+    journal.data["profile_pending"] = {
+        "operation": "enable", "before": before, "target": target,
+        "original_before": before, "reason": reason,
+        "source": source, "device": device}
+    journal.save()
+    if profile_identity(config) != device or not source_is(config, journal, source):
+        raise ValueError("profile provider or source changed; preserve pending receipt")
+    if not thermal.set_profile(config, target, journal, expected=before):
+        raise ValueError("native profile changed before write; preserve pending receipt")
+    if profile_identity(config) != device or not source_is(config, journal, source):
+        raise ValueError("profile provider or source changed during write; preserve pending receipt")
+    journal.data["profile"] = {"before": before, "applied": target, "reason": reason,
+                               "source": source}
+    journal.data.pop("profile_pending")
+    journal.save()
 
-main() {
-  local cmd="${1:-enable}"
-  case "$cmd" in
-    enable|"")
-      enable_power_saving_mode
-      ;;
-    disable|off)
-      disable_power_saving_mode
-      ;;
-    status)
-      local enabled="no"
-      [[ -f "$STATE_FILE" ]] && enabled="yes"
-      echo "enabled=$enabled"
-      if command -v tlp >/dev/null 2>&1; then
-        local ppd_enabled
-        ppd_enabled="$(systemctl is-enabled power-profiles-daemon.service 2>/dev/null || true)"
-        if [[ "$ppd_enabled" == "masked" ]]; then
-          echo "note=power-profiles-daemon masked (TLP active)"
-        fi
-      fi
-      echo "powerprofilesctl=$(get_ppd_profile)"
-      echo "asusctl=$(get_asus_profile)"
-      echo "brightness=$(get_brightness)"
-      echo "bluetooth=$(get_bluetooth_powered)"
-      echo "state_file=$([[ -f "$STATE_FILE" ]] && echo present || echo missing)"
-      ;;
-    -h|--help|help)
-      cat <<'EOF'
-Usage: power-saving-mode [enable|disable|status]
 
-Commands:
-  enable   Apply power saving changes (default)
-  disable  Revert previously applied changes using saved state
-  status   Print current status + whether a saved state exists
-EOF
-      ;;
-    *)
-      echo "power-saving-mode: unknown command: $cmd" >&2
-      exit 2
-      ;;
-  esac
-}
+def restore_profile(config, journal, reason):
+    no_legacy_manual_receipt()
+    if "profile_pending" in journal.data:
+        raise ValueError("unresolved profile write; preserve receipt for review")
+    effect = journal.data.get("profile")
+    if effect:
+        source_matches = source_is(config, journal, effect["source"])
+    if effect and "profile_invalidated" in journal.data:
+        raise ValueError("profile restoration authority invalidated; preserve receipt for review")
+    if not effect or effect["reason"] != reason:
+        return
+    source = effect["source"]
+    if not source_matches:
+        raise ValueError("profile source changed; preserve receipt for review")
+    current, _ = thermal.native_profiles(config["backend"])
+    if current != effect["applied"]:
+        journal.data["profile_invalidated"] = {
+            "reason": "external-change", "from": source, "to": source}
+        journal.save()
+        raise ValueError("profile was changed externally; preserve receipt for review")
+    device = profile_identity(config)
+    journal.data["profile_pending"] = {
+        "operation": "restore", "before": current, "target": effect["before"],
+        "original_before": effect["before"], "reason": reason, "source": source, "device": device}
+    journal.save()
+    if profile_identity(config) != device or not source_is(config, journal, source):
+        raise ValueError("profile provider or source changed; preserve pending receipt")
+    if not thermal.set_profile(config, effect["before"], journal, expected=current):
+        raise ValueError("profile changed before restore; preserve pending receipt")
+    if profile_identity(config) != device or not source_is(config, journal, source):
+        raise ValueError("profile provider or source changed during restore; preserve pending receipt")
+    journal.data.pop("profile", None)
+    journal.data.pop("profile_pending")
+    journal.save()
 
-main "$@"
 
+def no_legacy_monitor_receipts():
+    legacy = Path(os.environ["XDG_RUNTIME_DIR"]) / "dynamic-monitors-power"
+    try:
+        legacy.lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError("legacy monitor brightness state exists; preserve it for reviewed cutover")
+
+
+def brightness_device(config, key, existing, *, timeout=20):
+    if key == "keyboard":
+        path = Path("/sys/class/leds/asus::kbd_backlight")
+        device = path.name
+        if not path.exists():
+            if existing:
+                raise ValueError("owned keyboard backlight is missing; preserve its receipt")
+            return None
+    else:
+        device = config["battery"]["brightness_device"]
+        if not device:
+            if existing:
+                raise ValueError("declared panel was removed; preserve its receipt")
+            return None
+        paths = list(Path("/sys/class/backlight").iterdir())
+        if device != "unique":
+            paths = [path for path in paths if path.name == device]
+        if len(paths) != 1:
+            raise ValueError("declared panel must identify exactly one backlight")
+        path = paths[0]
+        device = path.name
+    if not re.fullmatch(r"[A-Za-z0-9_:.-]+", device):
+        raise ValueError("invalid backlight device name")
+    resolved = path.resolve(strict=True)
+    info = resolved.stat()
+    selector = ("--class", "backlight") if key == "panel" else ()
+    maximum = int(run("brightnessctl", *selector, "--device", device, "max", timeout=timeout))
+    if maximum <= 0:
+        raise ValueError("invalid backlight maximum")
+    return {"device": device, "path": str(resolved), "dev": info.st_dev,
+            "ino": info.st_ino, "max": maximum}
+
+
+def selected_panel(config, existing=False, *, timeout=20):
+    if config["battery"]["enabled"]:
+        return brightness_device(config, "panel", existing, timeout=timeout)
+    if not list(Path("/sys/class/backlight").iterdir()):
+        return None
+    # Non-battery desktops have no declared battery panel selector. Do not
+    # guess among multiple panels or invent a battery capability.
+    display_config = {**config, "battery": {**config["battery"], "brightness_device": "unique"}}
+    return brightness_device(display_config, "panel", existing, timeout=timeout)
+
+
+def panel_value(config, panel, *, timeout=20):
+    value = int(run("brightnessctl", "--class", "backlight", "--device", panel["device"], "get",
+                    timeout=timeout))
+    if not 0 <= value <= panel["max"] or selected_panel(config, True, timeout=timeout) != panel:
+        raise ValueError("panel brightness or identity changed during read")
+    return value
+
+
+def snapshot(config, identity):
+    if config["battery"]["enabled"] and config["backend"] not in ("asus", "ppd"):
+        raise ValueError("battery policy requires a readable native power profile")
+    no_legacy_manual_receipt()
+    no_legacy_monitor_receipts()
+    journal = Journal(identity, nonblocking=True, readonly=True)
+    try:
+        effects = journal.data
+        journal_state = "absent" if journal.absent else "managed"
+    finally:
+        journal.close()
+    return observe_snapshot(config, effects, journal_state)
+
+
+def observe_snapshot(config, effects, journal_state):
+    status = None
+    battery_error = None
+    if config["battery"]["enabled"]:
+        try:
+            status = battery_status(config)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            battery_error = str(error)
+    current, offered = None, []
+    profile_error = None
+    if config["backend"] in ("asus", "ppd"):
+        try:
+            current, offered = thermal.native_profiles(config["backend"], timeout=3)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            profile_error = str(error)
+    else:
+        profile_error = "native power profile readback is not available for liquidctl"
+    actual = None
+    panel_error = None
+    try:
+        panel = selected_panel(config, "panel" in effects, timeout=3)
+        if panel is None:
+            raise ValueError("no selected panel brightness device")
+        actual = {"device": panel["device"], "value": panel_value(config, panel, timeout=3), "max": panel["max"]}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        panel_error = str(error)
+    battery_text = (f"Battery {status['level']}% ({status['source']})" if status else
+                    "Battery unavailable" if config["battery"]["enabled"] else "No battery policy")
+    profile_text = f"Profile {current}" if current else "Profile unavailable"
+    brightness_text = (f"Brightness {(100 * actual['value'] + actual['max'] // 2) // actual['max']}%"
+                       if actual else "Brightness unavailable")
+    effect_names = [key for key in ("profile", "panel", "keyboard", "bluetooth") if key in effects]
+    needs_review = ("profile_pending" in effects or "bluetooth_pending" in effects
+                    or "panel_key_pending" in effects
+                    or "profile_invalidated" in effects
+                    or any(effects.get(key, {}).get("pending") is not None
+                           or effects.get(key, {}).get("override") for key in ("panel", "keyboard")))
+    effects_text = ("Review required" if needs_review else
+                    "Saved: " + ", ".join(effect_names) if effect_names else "No saved effects")
+    return {"battery": status, "battery_policy": config["battery"]["enabled"], "battery_error": battery_error,
+            "profile": current, "offered": offered, "profile_error": profile_error,
+            "brightness": actual, "brightness_error": panel_error, "owned_effects": effects,
+            "journal": journal_state, "summary": f"{battery_text} · {profile_text}\n{brightness_text} · {effects_text}"}
+
+
+def brightness_key(config, identity, direction):
+    no_legacy_manual_receipt()
+    no_legacy_monitor_receipts()
+
+    def lock_timeout(_signum, _frame):
+        raise JournalBusy("panel key journal acquisition timed out")
+
+    # Key presses may queue briefly behind another cooperative writer, but
+    # never wait indefinitely and never poll or retry an uncertain write.
+    previous_handler = signal.getsignal(signal.SIGALRM)
+    if signal.getitimer(signal.ITIMER_REAL) != (0.0, 0.0):
+        raise ValueError("cannot acquire panel key journal with an existing timer")
+    signal.signal(signal.SIGALRM, lock_timeout)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 5)
+        journal = Journal(identity)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
+    try:
+        if "panel_key_pending" in journal.data:
+            raise ValueError("unresolved panel key write; preserve receipt for review")
+        effect = journal.data.get("panel")
+        if effect is not None and effect["pending"] is not None:
+            raise ValueError("unresolved panel policy write; preserve receipt for review")
+        panel = selected_panel(config, effect is not None)
+        if panel is None:
+            raise ValueError("no selected panel brightness device")
+        if effect is not None and any(effect[k] != panel[k] for k in panel):
+            raise ValueError("owned panel identity changed; preserve receipt for review")
+        before = panel_value(config, panel)
+        if effect is not None:
+            effect["override"] = True
+        journal.data["panel_key_pending"] = {
+            "before": before, "direction": direction, "device": panel}
+        journal.save()
+        if panel_value(config, panel) != before:
+            raise ValueError("panel changed before key write; preserve pending receipt")
+        run("brightnessctl", "--class", "backlight", "--device", panel["device"], "set",
+            "+5%" if direction == "up" else "5%-")
+        value = panel_value(config, panel)
+        if (direction == "up" and value < before) or (direction == "down" and value > before):
+            raise ValueError("panel key readback moved in the opposite direction; preserve pending receipt")
+        journal.data["panel_key_pending"]["after"] = value
+        journal.save()
+        journal.data.pop("panel_key_pending")
+        journal.save()
+        percent = (100 * value + panel["max"] // 2) // panel["max"]
+        try:
+            subprocess.run([str(Path.home() / ".local/bin/dragon-wob"), str(percent)],
+                           check=True, capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as error:
+            detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
+            print(f"Brightness WOB unavailable: {detail}", file=sys.stderr)
+        return percent
+    finally:
+        journal.close()
+
+
+def brightness_transition(config, journal, key, reason, enabled):
+    """Compose panel caps or the separate keyboard-off effect under Journal.lock."""
+    no_legacy_manual_receipt()
+    no_legacy_monitor_receipts()
+    if key == "panel" and "panel_key_pending" in journal.data:
+        raise ValueError("unresolved panel key write; preserve receipt for review")
+    source = journal.data.get("source")
+    if not source_is(config, journal, source):
+        raise SourceMismatch("power source changed before brightness transition")
+    record = journal.data.get(key)
+    if record is None and not enabled:
+        return
+    device = brightness_device(config, key, record is not None)
+    if device is None:
+        return
+    selector = ("--class", "backlight") if key == "panel" else ()
+    if record is not None:
+        if (not isinstance(record, dict)
+                or set(record) != {"device", "path", "dev", "ino", "max", "before",
+                                   "applied", "battery", "manual", "override", "pending"}
+                or any(record.get(k) != v for k, v in device.items())
+                or any(type(record.get(k)) is not bool for k in ("battery", "manual", "override"))
+                or any(type(record.get(k)) is not int or not 0 <= record[k] <= device["max"]
+                       for k in ("before", "applied"))
+                or record["pending"] is not None):
+            raise ValueError(f"unknown, changed or incomplete {key} receipt; preserve for review")
+        if record[reason] == enabled:
+            return
+    else:
+        current = int(run("brightnessctl", *selector, "--device", device["device"], "get"))
+        if not 0 <= current <= device["max"]:
+            raise ValueError(f"invalid {key} brightness")
+        record = {**device, "before": current, "applied": current, "battery": False,
+                  "manual": False, "override": False, "pending": None}
+    current = int(run("brightnessctl", *selector, "--device", device["device"], "get"))
+    if not 0 <= current <= device["max"]:
+        raise ValueError(f"invalid {key} brightness")
+    if current != record["applied"]:
+        # A personal or external change relinquishes this episode; never enforce
+        # another layer or restore the captured value over that change.
+        record["override"] = True
+    record[reason] = enabled
+    active = record["battery"] or record["manual"]
+    if record["override"]:
+        if active:
+            journal.data[key] = record
+        else:
+            journal.data.pop(key, None)
+        journal.save()
+        return
+    if key == "keyboard":
+        target = 0 if active else record["before"]
+    else:
+        limits = [record["before"]]
+        if record["battery"]:
+            limits.append(max(1, device["max"] * 40 // 100))
+        if record["manual"]:
+            limits.append(max(1, device["max"] * 30 // 100))
+        target = min(limits)
+    if target != current:
+        # Persist intent before the hardware write. An interruption or failed
+        # readback is ambiguous and blocks later restoration for review.
+        record["pending"] = {"observed": current, "target": target}
+        journal.data[key] = record
+        journal.save()
+        if (brightness_device(config, key, True) != device or
+                not source_is(config, journal, source) or
+                int(run("brightnessctl", *selector, "--device", device["device"], "get")) != current):
+            raise ValueError(f"{key} changed before brightness write; preserve receipt")
+        run("brightnessctl", *selector, "--device", device["device"], "set", str(target))
+        if (brightness_device(config, key, True) != device or
+                not source_is(config, journal, source) or
+                int(run("brightnessctl", *selector, "--device", device["device"], "get")) != target):
+            raise ValueError(f"{key} brightness write did not verify; preserve receipt")
+        record["applied"] = target
+        record["pending"] = None
+    if active:
+        journal.data[key] = record
+    else:
+        journal.data.pop(key, None)
+    journal.save()
+
+
+def resolve_bluetooth(config):
+    battery = config["battery"]
+    if battery["bluetooth_adapter"]:
+        # Target the actual Adapter1 object, never an interactive CLI's default
+        # controller after a failed selection.
+        paths = [line.strip() for line in run(
+            "busctl", "--system", "--list", "tree", "org.bluez").splitlines()
+                 if re.fullmatch(r"/org/bluez/hci[0-9]+", line.strip())]
+        controllers = []
+        for path in paths:
+            address = shlex.split(run("busctl", "--system", "get-property",
+                                      "org.bluez", path, "org.bluez.Adapter1", "Address"))
+            if len(address) != 2 or address[0] != "s":
+                raise ValueError("invalid BlueZ adapter address")
+            if battery["bluetooth_adapter"] == "unique" or address[1].lower() == battery["bluetooth_adapter"].lower():
+                controllers.append((path, address[1]))
+        if len(controllers) != 1:
+            raise ValueError("declared Bluetooth saving must select exactly one controller")
+        battery["bluetooth_path"], battery["bluetooth_adapter"] = controllers[0]
+    if not re.fullmatch(r"[A-Za-z0-9_:.-]*", battery["bluetooth_adapter"]):
+        raise ValueError("invalid declared bluetooth_adapter")
+
+
+def bluetooth(config):
+    output = run("busctl", "--system", "get-property", "org.bluez",
+                 config["battery"]["bluetooth_path"], "org.bluez.Adapter1", "Powered")
+    if output not in ("b true", "b false"):
+        raise ValueError("declared Bluetooth adapter has no valid power status")
+    return "yes" if output == "b true" else "no"
+
+
+def write_bluetooth(config, value):
+    run("busctl", "--system", "set-property", "org.bluez",
+        config["battery"]["bluetooth_path"], "org.bluez.Adapter1", "Powered",
+        "b", "true" if value == "yes" else "false")
+    if bluetooth(config) != value:
+        raise ValueError("Bluetooth did not apply requested power state")
+
+
+def bluetooth_identity(config):
+    path = config["battery"]["bluetooth_path"]
+    expected = config["battery"]["bluetooth_adapter"]
+    address = shlex.split(run("busctl", "--system", "get-property",
+                              "org.bluez", path, "org.bluez.Adapter1", "Address"))
+    if len(address) != 2 or address[0] != "s" or address[1].lower() != expected.lower():
+        raise ValueError("Bluetooth adapter identity changed")
+    return {"path": path, "address": address[1]}
+
+
+def bluetooth_transition(config, journal, command):
+    if "bluetooth_pending" in journal.data:
+        raise ValueError("unresolved Bluetooth write; preserve receipt for review")
+    effect = journal.data.get("bluetooth")
+    if command == "restore" and "bluetooth" not in journal.data:
+        return
+    resolve_bluetooth(config)
+    if command == "enable":
+        if effect or not config["battery"]["bluetooth_adapter"]:
+            return
+        before = bluetooth(config)
+        if before != "yes":
+            return
+        target = "no"
+        original = before
+    else:
+        if config["battery"]["bluetooth_adapter"].lower() != effect["device"].lower():
+            raise ValueError("Bluetooth adapter changed; preserve receipt for review")
+        before = bluetooth(config)
+        if before != effect["applied"]:
+            raise ValueError("Bluetooth was changed externally; preserve receipt for review")
+        target = effect["before"]
+        original = effect["before"]
+    source = journal.data["source"]
+    if not source_is(config, journal, source):
+        raise ValueError("power source changed before Bluetooth write")
+    device = bluetooth_identity(config)
+    journal.data["bluetooth_pending"] = {
+        "operation": "enable" if command == "enable" else "restore",
+        "before": before, "target": target, "original_before": original,
+        "reason": "manual", "source": source, "device": device}
+    journal.save()
+    if (bluetooth_identity(config) != device or not source_is(config, journal, source)
+            or bluetooth(config) != before):
+        raise ValueError("Bluetooth adapter, source or state changed; preserve pending receipt")
+    write_bluetooth(config, target)
+    if bluetooth_identity(config) != device or not source_is(config, journal, source):
+        raise ValueError("Bluetooth adapter or source changed during write; preserve pending receipt")
+    if command == "enable":
+        journal.data["bluetooth"] = {"before": original, "applied": target,
+                                     "device": config["battery"]["bluetooth_adapter"]}
+    else:
+        journal.data.pop("bluetooth")
+    journal.data.pop("bluetooth_pending")
+    journal.save()
+
+
+def manual(config, journal, command):
+    no_legacy_manual_receipt()
+    no_legacy_monitor_receipts()
+    if command == "enable":
+        operations = (("profile", lambda: apply_profile(config, journal, "manual")),
+                      ("panel", lambda: brightness_transition(config, journal, "panel", "manual", True)),
+                      ("bluetooth", lambda: bluetooth_transition(config, journal, "enable")))
+    elif command in ("disable", "off"):
+        operations = (("profile", lambda: restore_profile(config, journal, "manual")),
+                      ("panel", lambda: brightness_transition(config, journal, "panel", "manual", False)),
+                      ("bluetooth", lambda: bluetooth_transition(config, journal, "restore")))
+    else:
+        raise ValueError("unknown manual power operation")
+    errors = []
+    for name, operation in operations:
+        try:
+            operation()
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            errors.append(f"{name}: {error}")
+            journal.reload_after_error()
+    if errors:
+        raise ValueError("; ".join(errors))
+
+
+def monitor_power(config, identity, expected, keys):
+    errors = []
+    outcomes = {}
+    for key in keys:
+        journal = None
+        try:
+            no_legacy_manual_receipt()
+            journal = Journal(identity, nonblocking=True)
+            status = battery_status(config)
+            reconcile_source(config, journal, status)
+            if status["source"] != expected:
+                raise SourceMismatch("power source changed while acquiring journal")
+            brightness_transition(config, journal, key, "battery", expected == "battery")
+            outcomes[key] = {"state": "ok"}
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            errors.append((key, error))
+            detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
+            outcomes[key] = {"state": "retry" if isinstance(error, (SourceMismatch, JournalBusy)) else "error",
+                             "detail": detail}
+        finally:
+            if journal is not None:
+                journal.close()
+    print(json.dumps({"effects": outcomes}))
+    if errors:
+        detail = "; ".join(f"{key}: {error}" for key, error in errors)
+        retry = {key for key, error in errors if isinstance(error, (SourceMismatch, JournalBusy))}
+        if retry:
+            raise MonitorRetry(detail, retry, any(isinstance(error, JournalBusy) for _, error in errors))
+        raise ValueError(detail)
+
+
+def main():
+    command = sys.argv[1:] or ["enable"]
+    if command not in (["enable"], ["disable"], ["off"], ["status"], ["--brightness-up"],
+                       ["--brightness-down"], ["--monitor-source"],
+                       ["--monitor-power", "bat"], ["--monitor-power", "ac"],
+                       *[["--monitor-power", source, key]
+                         for source in ("bat", "ac") for key in ("both", "panel", "keyboard")]):
+        raise ValueError("usage: power-saving-mode [enable|disable|off|status]")
+    if command in (["status"], ["--brightness-up"], ["--brightness-down"]):
+        config, identity = configuration()
+        if command == ["status"]:
+            print(json.dumps(snapshot(config, identity)))
+        else:
+            print(brightness_key(config, identity, "up" if command == ["--brightness-up"] else "down"))
+        return
+    config, identity = policy()
+    if command == ["--monitor-source"]:
+        no_legacy_manual_receipt()
+        journal = Journal(identity, nonblocking=True)
+        try:
+            status = battery_status(config)
+            reconcile_source(config, journal, status)
+            print("bat" if status["source"] == "battery" else "ac")
+        finally:
+            journal.close()
+        return
+    if command[0] == "--monitor-power":
+        keys = ("panel", "keyboard") if len(command) == 2 or command[2] == "both" else (command[2],)
+        monitor_power(config, identity, "battery" if command[1] == "bat" else "external", keys)
+        return
+    no_legacy_manual_receipt()
+    journal = Journal(identity)
+    try:
+        status = battery_status(config)
+        reconcile_source(config, journal, status)
+        manual(config, journal, command[0])
+        effects = journal.data
+    finally:
+        journal.close()
+    try:
+        result = observe_snapshot(config, effects, "managed")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        # The requested operations already completed; a later observation is
+        # not an authority to relabel them as a failed or partial restore.
+        result = {"battery": None, "profile": None, "offered": [], "brightness": None,
+                  "owned_effects": effects, "journal": "managed",
+                  "telemetry_error": str(error)}
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except MonitorRetry as error:
+        print(f"Brightness transition incomplete: {error}", file=sys.stderr)
+        base = 78 if error.busy else 75
+        sys.exit(base + {frozenset({"panel"}): 0, frozenset({"keyboard"}): 1,
+                         frozenset({"panel", "keyboard"}): 2}[error.keys])
+    except SourceMismatch as error:
+        print(f"Power source changed before brightness write: {error}", file=sys.stderr)
+        sys.exit(75)
+    except JournalBusy as error:
+        print(f"Power saving unavailable: {error}", file=sys.stderr)
+        sys.exit(73 if sys.argv[1:] == ["status"] else 1)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        detail = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
+        print(f"Power saving failed (earlier recorded effects may remain): {detail}", file=sys.stderr)
+        sys.exit(1)

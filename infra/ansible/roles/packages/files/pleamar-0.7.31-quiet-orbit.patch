@@ -1,0 +1,804 @@
+--- a/src/language/compiler.rs
++++ b/src/language/compiler.rs
+@@ -648,7 +648,7 @@
+         t.rules = starts_at[a]..starts_at[b];
+     }
+     o.e.twin_of = twins(&o.e.rules, &o.e.spans);
+-    if let Some((tokens, (l, col))) = o.pending_keyboard.take() {
++    if let Some((tokens, (l, col))) = o.pending_keyboard.take().filter(|_| !o.e.surfaces.iter().any(|s| matches!(s.screens, Screens::Number(_)))) {
+         o.scopes.clear();
+         let mut c = Cur::new(tokens, l, col);
+         match o.expr(&mut c) {
+@@ -691,16 +691,19 @@
+         }
+     }
+     for (which, tokens, (l, col)) in std::mem::take(&mut o.pending_keyboards) {
+-        o.scopes.clear();
+-        let mut c = Cur::new(tokens, l, col);
+-        match o.expr(&mut c) {
+-            Ok(e) => {
+-                let owner = o.e.surfaces[which].name.clone();
+-                for s in o.e.surfaces.iter_mut().filter(|s| s.name == owner) {
+-                    s.keyboard_when = Some(e.clone());
+-                }
++        let owner = o.e.surfaces[which].name.clone();
++        let copies: Vec<(usize, usize)> = o.e.surfaces.iter().enumerate()
++            .filter(|(_, s)| s.name == owner).map(|(k, s)| (k, s.instance)).collect();
++        for (k, instance) in copies {
++            o.scopes.clear();
++            if matches!(o.e.surfaces[k].screens, Screens::Number(_)) {
++                o.scopes.push(Rc::new(o.screen_scope(instance)));
++            }
++            let mut c = Cur::new(tokens, l, col);
++            match o.expr(&mut c) {
++                Ok(e) => o.e.surfaces[k].keyboard_when = Some(e),
++                Err(f) => o.errors.push(f),
+             }
+-            Err(f) => o.errors.push(f),
+         }
+     }
+     // A surface that does not say `keyboard:` asks for it as the first one does —its
+@@ -5028,7 +5031,7 @@
+                     let t = self.e.live_text(interned(&format!("screen.{k}.name")), "");
+                     self.texts.insert(format!("screen.{k}.name"), t);
+                 }
+-                for part in ["width", "height"] {
++                for part in ["width", "height", "generation"] {
+                     let full_name = format!("screen.{k}.{part}");
+                     if !self.facts.contains_key(&full_name) {
+                         let h = self.e.fact(interned(&full_name), 0.0);
+@@ -5100,7 +5103,7 @@
+         // `$screen` in a name is its number, like `$i` in a `repeat`.
+         env.exprs.insert("screen".to_owned(), Expr::K(k as f32));
+         // And `screen.name`, `screen.width`, `screen.height`, `screen.index` are those of ITS monitor.
+-        for part in ["name", "width", "height", "index"] {
++        for part in ["name", "width", "height", "index", "generation"] {
+             env.alias.insert(format!("screen.{part}"), format!("screen.{k}.{part}"));
+         }
+         env.with_parts.insert("screen".to_owned());
+--- a/src/logic_luau.rs
++++ b/src/logic_luau.rs
+@@ -827,14 +827,19 @@
+ 
+         let tx = self.tx.clone();
+         let (pre, c) = (self.prefix.clone(), self.c.clone());
+-        g.set("emit", lua.create_function(move |_, n: String| {
++        g.set("emit", lua.create_function(move |_, (n, payload): (String, Option<f64>)| {
+             let n = qualified(&pre, &n);
+             // An event that does not exist used to be a warning lost in the render: here it is an error, with its line.
+             if !c.lock().unwrap().signals.contains(&n) {
+                 let known: Vec<String> = c.lock().unwrap().signals.iter().cloned().collect();
+                 return Err(not_found(&pre, "no event", &n, known.iter()));
+             }
+-            Ok(tx.send(ToRender::Signal(intern(&n))).is_ok())
++            let message = match payload {
++                None => ToRender::Signal(intern(&n)),
++                Some(v) if v.is_finite() && (v as f32).is_finite() => ToRender::ExternalSignal(intern(&n), Some(v as f32)),
++                Some(_) => return Err(mlua::Error::runtime("event payload must be finite")),
++            };
++            Ok(tx.send(message).is_ok())
+         })?)?;
+         // focus("query") puts the text cursor in a field; focus() removes it.
+         let tx = self.tx.clone();
+@@ -1202,10 +1207,11 @@
+                 }
+                 // Every line before the end.
+                 if let Some(t) = complained {
+                     let _ = t.join();
+                 }
+                 let code = child.lock().unwrap().take().and_then(|mut h| h.wait().ok()).and_then(|s| s.code()).unwrap_or(-1);
++                CHILDREN.lock().unwrap().retain(|h| !Arc::ptr_eq(h, &child));
+                 let _ = to_logic.send(Event::Process(id, String::new(), code));
+             });
+             Ok(id)
+         })?)?;
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -25,6 +25,14 @@
+     pub to_self: std::sync::mpsc::Sender<ToRender>,
+ }
+ 
++fn key_owner(scene: &Scene, facts: &[f32], which: Option<usize>) -> Option<(usize, f32)> {
++    let which = which?;
++    let surface = scene.surfaces.get(which)?;
++    let generation = scene.facts.iter().position(|h| h.0 == format!("screen.{}.generation", surface.instance))
++        .map_or(0.0, |i| facts[i]);
++    Some((which, generation))
++}
++
+ /// A window of the compositor inside the scene, as the render knows it: where
+ /// the window itself is in its main surface, its pieces, and the size it was
+ /// last told to have.
+@@ -534,6 +542,8 @@
+     let mut atlas_stale = false;
+     let mut first_frame = true;
+     let mut texts: Vec<String> = Vec::new();
++    // Process-lifetime identities, not scene facts retained by name on reload.
++    let mut orbit_generations = [0u32; 8];
+     // The language the texts are shown in right now (`locale`, with `translations`).
+     let mut shown_locale: Option<usize> = None;
+     let mut key_repeat: Option<(u32, u32)> = Some((400, 33));
+@@ -744,10 +754,10 @@
+         // counted in `wheel` as notches for the zones.
+         let mut fingers = (0.0f32, 0.0f32, 0.0f32);
+         let mut fingers_up = false;
+-        let mut keys: Vec<String> = Vec::new();
+-        let mut key_presses: Vec<(String, Option<String>, Mods, u32)> = Vec::new();
++        let mut keys: Vec<(String, Option<(usize, f32)>)> = Vec::new();
++        let mut key_presses: Vec<(String, Option<String>, Mods, u32, Option<(usize, f32)>)> = Vec::new();
+         let mut key_releases: Vec<(String, u32)> = Vec::new();
+-        let mut focus_changes: Vec<bool> = Vec::new();
++        let mut focus_changes: Vec<(bool, Option<(usize, f32)>)> = Vec::new();
+         let mut focus_asked = false;
+         let mut drops: Vec<(String, String)> = Vec::new();
+         // `drag.over` going back to 0 in the same round a drop arrives: after
+@@ -998,6 +1008,21 @@
+                         fresh.gestures.len(), fresh.rules.len(), fresh.zones.len()
+                     );
+                     scene = fresh;
++                    repeat = None;
++                    key_surface = None;
++                    // Reload invalidates all local holds, including copies that
++                    // did not receive a frame before the previous owner left.
++                    for (k, generation) in orbit_generations.iter_mut().enumerate() {
++                        if let Some(i) = scene.facts.iter().position(|h| h.0 == format!("screen.{k}.generation")) {
++                            *generation += 1;
++                            if *generation > 1_000_000 {
++                                eprintln!("Quiet Orbit surface identity exhausted; restart required");
++                                std::process::exit(1);
++                            }
++                            facts[i] = *generation as f32;
++                            let _ = to_logic.send(Event::Fact(scene.facts[i].0, facts[i]));
++                        }
++                    }
+                     z_memo = None;
+                     window_instrs = None;
+                     draw.hidden.clear();
+@@ -1034,6 +1059,24 @@
+                     }
+                 }
+                 ToRender::Sheet(n) => {
++                    if n.view.popup.is_none() {
++                        if let Some(surface) = scene.surfaces.get(n.view.surface).filter(|s| s.name.is_empty()) {
++                            let k = surface.instance;
++                            if let Some(i) = scene.facts.iter().position(|h| h.0 == format!("screen.{k}.generation")) {
++                                if sheets.iter().any(|s| s.view.popup.is_none() && s.view.surface == n.view.surface) {
++                                    eprintln!("Quiet Orbit duplicate live surface owner; restart required");
++                                    std::process::exit(1);
++                                }
++                                orbit_generations[k] += 1;
++                                if orbit_generations[k] > 1_000_000 {
++                                    eprintln!("Quiet Orbit surface identity exhausted; restart required");
++                                    std::process::exit(1);
++                                }
++                                facts[i] = orbit_generations[k] as f32;
++                                let _ = to_logic.send(Event::Fact(scene.facts[i].0, facts[i]));
++                            }
++                        }
++                    }
+                     let g = gpu.get_or_insert_with(|| {
+                         Gpu::new(&instance, match &n.target {
+                             crate::gpu::Target::Surface(s) => Some(s),
+@@ -1129,6 +1172,26 @@
+                     region = vec![[i32::MIN; 4]];
+                 }
+                 ToRender::SheetGone(id) => {
++                    if sheets.iter().any(|s| s.id == id && Some(s.view.surface) == key_surface) {
++                        repeat = None;
++                        key_surface = None;
++                    }
++                    if let Some(surface) = sheets.iter().find(|s| s.id == id && s.view.popup.is_none()).and_then(|s| scene.surfaces.get(s.view.surface)).filter(|s| s.name.is_empty()) {
++                        let k = surface.instance;
++                        if let Some(i) = scene.facts.iter().position(|h| h.0 == format!("screen.{k}.generation")) {
++                            orbit_generations[k] += 1;
++                            if orbit_generations[k] > 1_000_000 {
++                                eprintln!("Quiet Orbit surface identity exhausted; restart required");
++                                std::process::exit(1);
++                            }
++                            facts[i] = orbit_generations[k] as f32;
++                            let _ = to_logic.send(Event::Fact(scene.facts[i].0, facts[i]));
++                            if let Some(i) = scene.texts.iter().position(|t| t.0 == format!("screen.{k}.name")) {
++                                texts[i].clear();
++                                let _ = to_logic.send(Event::Text(scene.texts[i].0, String::new()));
++                            }
++                        }
++                    }
+                     sheets.retain(|l| l.id != id);
+                     crate::platform::sheet_released(id);
+                     println!("render · surface {id} gone; {} left", sheets.len());
+@@ -1394,7 +1457,7 @@
+                     // gets them as buttons, as before.
+                     if down && b >= 3 && matches!(m, ToRender::Button(..)) {
+                         let name = if b == 3 || b == 6 { "XF86Back" } else { "XF86Forward" };
+-                        key_presses.push((name.into(), None, Mods::default(), 0));
++                        key_presses.push((name.into(), None, Mods::default(), 0, key_owner(&scene, &facts, key_surface)));
+                     }
+                     if b == 0 {
+                         finger_down = down;
+@@ -1433,7 +1496,7 @@
+                     // If it is held down, it repeats, however this user has it set up.
+                     repeat = key_repeat.map(|(delay, _)| (name.clone(), typed.clone(), mods, Instant::now() + Duration::from_millis(delay as u64)));
+                     repeat_code = code;
+-                    key_presses.push((name, typed, mods, code));
++                    key_presses.push((name, typed, mods, code, key_owner(&scene, &facts, key_surface)));
+                 }
+                 ToRender::KeyReleased(name, code) => {
+                     // By the key, not by what it says: Shift let go before the D,
+@@ -1446,8 +1509,9 @@
+                     key_releases.push((name, code));
+                 }
+                 ToRender::KeyboardOn(which) => key_surface = Some(which),
++                ToRender::KeyboardSheet(id) => key_surface = sheets.iter().find(|s| s.id == id).map(|s| s.view.surface),
+                 ToRender::KeyboardFocus(yes) => {
+-                    focus_changes.push(yes);
++                    focus_changes.push((yes, key_owner(&scene, &facts, key_surface)));
+                     if let Some(send) = &nest {
+                         // What the windows had held is let go before they lose the
+                         // keyboard: forgotten, it stayed held for the next one.
+@@ -2015,12 +2079,12 @@
+                             // As typing over what was there: all of it chosen, then the letters.
+                             editing = Some(Editing { field: k, cursor: texts[k].len(), anchor: 0 });
+                             last_key = now;
+-                            key_presses.push(if text.is_empty() { ("BackSpace".into(), None, Mods::default(), 0) } else { ("type".into(), Some(text), Mods::default(), 0) });
++                            key_presses.push(if text.is_empty() { ("BackSpace".into(), None, Mods::default(), 0, key_owner(&scene, &facts, key_surface)) } else { ("type".into(), Some(text), Mods::default(), 0, key_owner(&scene, &facts, key_surface)) });
+                             a.steps.pop_front();
+                             break;
+                         }
+                         Step::Key(name, mods, typed) => {
+-                            key_presses.push((name, typed, mods, 0));
++                            key_presses.push((name, typed, mods, 0, key_owner(&scene, &facts, key_surface)));
+                             a.steps.pop_front();
+                             break;
+                         }
+@@ -2051,12 +2115,12 @@
+         if let Some((name, typed, mods, when)) = &mut repeat {
+             if Instant::now() >= *when {
+                 // A repeat is made up here: a window repeats on its own, it is not handed one.
+-                key_presses.push((name.clone(), typed.clone(), *mods, 0));
++                key_presses.push((name.clone(), typed.clone(), *mods, 0, key_owner(&scene, &facts, key_surface)));
+                 *when = Instant::now() + Duration::from_millis(key_repeat.map_or(33, |r| r.1) as u64);
+             }
+         }
+         let mut submitted: Vec<usize> = Vec::new();
+-        for (name, typed, mods, code) in key_presses {
++        for (name, typed, mods, code, owner) in key_presses {
+             // A terminal with the keys takes them all —Ctrl+C is its program's—,
+             // except the ones the scene has a rule for (a new tab, closing one).
+             {
+@@ -2148,7 +2212,7 @@
+                 }
+             }
+             let _ = to_logic.send(Event::Key(combo.clone(), typed));
+-            keys.push(combo);
++            keys.push((combo, owner));
+         }
+         for (name, code) in key_releases {
+             let plain = plain_key(&name);
+@@ -2160,7 +2224,7 @@
+                 send(ToNest::Key { code, down: false });
+             }
+         }
+-        for gained in &focus_changes {
++        for (gained, _) in &focus_changes {
+             have_keyboard = *gained;
+             crate::terminal::with(|r| r.window_keys = *gained);
+             // Without the keyboard nothing is held: its coming up will not be heard.
+@@ -2972,19 +3036,16 @@
+             1 => &mut rule_index.awake_quiet,
+             _ => &mut rule_index.awake_always,
+         });
+-        // The rules of the copies of a `screens: each` that do not have the keyboard: their
+-        // keys, focus and blur are the copy's that has it (#156). (Not the scene's own rules,
+-        // nor any while no copy has it.)
+-        let key_away: Vec<std::ops::Range<usize>> = match key_surface.and_then(|ks| scene.surfaces.get(ks).map(|s| (ks, s))) {
+-            Some((ks, kept)) if matches!(kept.screens, crate::scene::Screens::Number(_)) => scene
+-                .spans
+-                .iter()
+-                .filter(|t| t.surface != ks && scene.surfaces.get(t.surface).is_some_and(|s| s.name == kept.name && matches!(s.screens, crate::scene::Screens::Number(_))))
+-                .map(|t| t.rules.clone())
+-                .collect(),
+-            _ => Vec::new(),
++        // Snapshot the receiving copy AND generation when the event arrived,
++        // not the last KeyboardOn in a batch containing several focus changes.
++        let owner_here = |k: usize, owner: Option<(usize, f32)>| {
++            let Some(span) = scene.spans.iter().find(|s| s.rules.contains(&k)) else { return true };
++            let Some(surface) = scene.surfaces.get(span.surface) else { return false };
++            if !matches!(surface.screens, crate::scene::Screens::Number(_)) { return true; }
++            owner.is_some_and(|(which, generation)| {
++                which == span.surface && key_owner(&scene, &facts, Some(which)) == Some((which, generation))
++            })
+         };
+-        let keys_here = |k: usize| !key_away.iter().any(|r| r.contains(&k));
+         {
+             let c = Ctx { props: &props, facts: &facts, seen: None };
+             let mut acted: Vec<usize> = Vec::new();
+@@ -3062,10 +3123,10 @@
+                             None => false,
+                         }
+                     }
+-                    Trigger::Key(t) => keys_here(k) && keys.iter().any(|x| x == t),
++                    Trigger::Key(t) => keys.iter().any(|(x, owner)| x == t && owner_here(k, *owner)),
+                     Trigger::Submit(t) => submitted.contains(&(t.0 as usize)),
+-                    Trigger::FocusGained => keys_here(k) && focus_changes.contains(&true),
+-                    Trigger::FocusLost => keys_here(k) && focus_changes.contains(&false),
++                    Trigger::FocusGained => focus_changes.iter().any(|(gained, owner)| *gained && owner_here(k, *owner)),
++                    Trigger::FocusLost => focus_changes.iter().any(|(gained, owner)| !*gained && owner_here(k, *owner)),
+                     Trigger::Receive(z) => !drops.is_empty() && inside[z.0 as usize],
+                     Trigger::Carry(z) => carried_now == Some(z.0 as usize),
+                     Trigger::Above { zone, also, duration } => {
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -2499,6 +2499,8 @@
+     /// Which of the scene's surfaces the keyboard went to (`Surface` index): with
+     /// `screens: each`, the copy on the monitor that has it takes the keys (#156).
+     KeyboardOn(usize),
++    /// Keyboard owner by process-unique native sheet ID, never a reused copy slot.
++    KeyboardSheet(u32),
+     /// Put the text cursor in a field, or take it away from wherever it is.
+     FocusField(Option<&'static str>),
+     /// How this user's keys repeat: after how many ms it starts and every how many
+--- a/src/platform/wayland.rs
++++ b/src/platform/wayland.rs
+@@ -1165,6 +1165,7 @@
+     /// a person's hand (`agent: no`) are not let through.
+     pointer_seats: Vec<(wl_pointer::WlPointer, wl_seat::WlSeat)>,
+     keyboard: Option<wayland_client::protocol::wl_keyboard::WlKeyboard>,
++    keyboard_sheet: Option<u32>,
+     cursor_shapes: Option<CursorShapeManager>,
+     cursors: Arc<Mutex<Option<WpCursorShapeDeviceV1>>>,
+     serial: Arc<AtomicU32>,
+@@ -1248,6 +1249,16 @@
+         OUTPUTS.lock().unwrap().insert(name.clone(), output.clone());
+         // Which monitor number it is: the order in which the compositor counts them.
+         let number = self.outputs.outputs().position(|o| &o == output).unwrap_or(0);
++        // The selected scene is bounded by the compiler's native eight copies.
++        // Never keep claiming a complete shell while silently omitting an output.
++        if self.wanted.iter().any(|s| matches!(s.screens, Screens::Number(_))) && number >= 8 {
++            eprintln!("Quiet Orbit supports at most eight connected outputs; refusing partial operation");
++            std::process::exit(1);
++        }
++        if name.is_empty() && self.wanted.iter().any(|s| matches!(s.screens, Screens::Number(_))) {
++            eprintln!("Quiet Orbit output has no connector name; waiting for output information");
++            return;
++        }
+         let mhz = info.modes.iter().find(|m| m.current).map_or(0, |m| m.refresh_rate);
+         if let Some(c) = LOCKS.get() {
+             let mut m = c.monitors.lock().unwrap();
+@@ -2148,6 +2159,7 @@
+         pointer: None,
+         pointer_seats: Vec::new(),
+         keyboard: None,
++        keyboard_sheet: None,
+         cursor_shapes: CursorShapeManager::bind(&globals, &qh).ok(),
+         cursors: Arc::default(),
+         serial: Arc::default(),
+@@ -2667,22 +2679,32 @@
+     fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wayland_client::protocol::wl_keyboard::WlKeyboard, surface: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {
+         // Which surface of the scene it went to: a copy of `screens: each` is one per
+         // monitor, and the keys are that copy's, not always the first's (#156).
+-        let which = self.placed.iter().find(|p| p.role.wl() == surface).map(|p| p.which).or_else(|| {
+-            LOCKS.get().and_then(|c| c.engaged.lock().unwrap().as_ref().and_then(|ec| ec.faces.iter().find(|k| k.surface.wl_surface() == surface).and_then(|k| k.copy.as_ref().map(|c| c.which))))
+-        });
+-        if let Some(which) = which {
+-            let _ = self.to_render.send(ToRender::KeyboardOn(which));
++        self.keyboard_sheet = self.placed.iter().find(|p| p.role.wl() == surface).map(|p| p.id);
++        if let Some(id) = self.keyboard_sheet {
++            let _ = self.to_render.send(ToRender::KeyboardSheet(id));
++        } else {
++            let which = LOCKS.get().and_then(|c| c.engaged.lock().unwrap().as_ref().and_then(|ec| ec.faces.iter().find(|k| k.surface.wl_surface() == surface).and_then(|k| k.copy.as_ref().map(|c| c.which))));
++            let _ = self.to_render.send(ToRender::KeyboardOn(which.unwrap_or(usize::MAX)));
+         }
+         let _ = self.to_render.send(ToRender::KeyboardFocus(true));
+     }
+     /// Losing the keyboard is, almost always, that someone clicked somewhere else.
+-    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wayland_client::protocol::wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32) {
++    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wayland_client::protocol::wl_keyboard::WlKeyboard, surface: &wl_surface::WlSurface, _: u32) {
++        if let Some(p) = self.placed.iter().find(|p| p.role.wl() == surface) {
++            let _ = self.to_render.send(ToRender::KeyboardSheet(p.id));
++        } else {
++            let _ = self.to_render.send(ToRender::KeyboardSheet(u32::MAX));
++        }
+         let _ = self.to_render.send(ToRender::KeyboardFocus(false));
++        self.keyboard_sheet = None;
+     }
+     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wayland_client::protocol::wl_keyboard::WlKeyboard, _: u32, e: KeyEvent) {
+         // An arrow, an F key: some compositors say they type "" rather than
+         // nothing. Nothing is what they type.
+         let typed = e.utf8.clone().filter(|t| !t.is_empty() && !t.chars().any(char::is_control));
++        if let Some(id) = self.keyboard_sheet {
++            let _ = self.to_render.send(ToRender::KeyboardSheet(id));
++        }
+         let _ = self.to_render.send(ToRender::Key(key_name(&e), typed, self.mods, e.raw_code));
+     }
+     /// The layout as the user has it: the scene's own compositor hands the
+--- a/src/platform/hyprland.rs
++++ b/src/platform/hyprland.rs
+@@ -19,6 +19,8 @@
+ pub fn request(command: &str) -> Result<String, String> {
+     let path = socket(".socket.sock").ok_or("this does not look like Hyprland")?;
+     let mut s = UnixStream::connect(path).map_err(|e| e.to_string())?;
++    s.set_read_timeout(Some(std::time::Duration::from_secs(2))).map_err(|e| e.to_string())?;
++    s.set_write_timeout(Some(std::time::Duration::from_secs(2))).map_err(|e| e.to_string())?;
+     s.write_all(command.as_bytes()).map_err(|e| e.to_string())?;
+     let mut r = String::new();
+     s.read_to_string(&mut r).map_err(|e| e.to_string())?;
+@@ -115,6 +117,9 @@
+ }
+ 
+ fn workspaces() -> SysValue {
++    if json("j/monitors").is_none() || json("j/workspaces").is_none() {
++        return unavailable();
++    }
+     let active = json("j/activeworkspace").and_then(|v| v["id"].as_f64()).unwrap_or(0.0);
+     // Each monitor has its own: it's what a bar per screen needs.
+     let active_per_monitor: Vec<f64> = json("j/monitors")
+@@ -143,10 +148,13 @@
+         })
+         .collect();
+     list.sort_by_key(|(id, _)| *id);
+-    SysValue::Map(vec![("active".into(), SysValue::Num(active)), ("list".into(), SysValue::List(list.into_iter().map(|(_, v)| v).collect()))])
++    SysValue::Map(vec![("available".into(), SysValue::Bool(true)), ("active".into(), SysValue::Num(active)), ("list".into(), SysValue::List(list.into_iter().map(|(_, v)| v).collect()))])
+ }
+ 
+ fn window() -> SysValue {
++    if json("j/monitors").is_none() || json("j/activewindow").is_none() {
++        return unavailable();
++    }
+     let v = json("j/activewindow").unwrap_or_default();
+     let text = |k: &str| SysValue::Text(v[k].as_str().unwrap_or("").to_owned());
+     // And which monitor has the FOCUS. Not the active window's one: a monitor
+@@ -155,8 +163,10 @@
+     let monitor = json("j/monitors")
+         .and_then(|ms| ms.as_array()?.iter().find(|m| m["focused"].as_bool() == Some(true)).and_then(|m| m["name"].as_str().map(str::to_owned)))
+         .unwrap_or_default();
+-    let (fullscreen, maximized) = fullscreen_mode(&v);
++    let mode = v["fullscreen"].as_i64().unwrap_or(0);
++    let (fullscreen, maximized) = (mode & 2 != 0, mode & 1 != 0);
+     SysValue::Map(vec![
++        ("available".into(), SysValue::Bool(true)),
+         ("title".into(), text("title")),
+         ("class".into(), text("class")),
+         ("monitor".into(), SysValue::Text(monitor)),
+@@ -165,6 +175,10 @@
+     ])
+ }
+ 
++fn unavailable() -> SysValue {
++    SysValue::Map(vec![("available".into(), SysValue::Bool(false))])
++}
++
+ /// Whether a window is fullscreen, and whether maximized, from its `fullscreen`
+ /// in `j/activewindow` (`fullscreenClient`, what the program asked for, is not
+ /// read). From Hyprland 0.42 it is a number: 0 none, 1 maximized, 2 fullscreen.
+@@ -206,7 +220,7 @@
+             loop {
+                 // A line cut by the wait is finished on the next read, not lost.
+                 match reader.read_line(&mut line) {
+-                    Ok(0) => return,
++                    Ok(0) => { notify(unavailable()); return; }
+                     Ok(_) => {
+                         let event = line.split(">>").next().unwrap_or("");
+                         // `workspacev2`, `activewindowv2`…: the same news twice.
+@@ -216,7 +230,7 @@
+                         line.clear();
+                     }
+                     Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+-                    Err(_) => return,
++                    Err(_) => { notify(unavailable()); return; }
+                 }
+                 if due.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(50)) {
+                     due = None;
+@@ -235,7 +249,13 @@
+ pub fn command(name: &str, args: &[SysValue]) -> Result<(), String> {
+     match (name, args) {
+         // In this house Hyprland's configuration is Lua, and so are its commands.
+-        ("workspaces.focus", [SysValue::Num(n)]) => request(&format!("dispatch hl.dsp.focus({{ workspace = {} }})", *n as i64)).map(|_| ()),
++        ("workspaces.focus", [SysValue::Num(n)]) => {
++            if !n.is_finite() || *n < 1.0 || *n > i32::MAX as f64 || n.fract() != 0.0 {
++                return Err("workspaces.focus requires a positive integral workspace ID".into());
++            }
++            let reply = request(&format!("dispatch hl.dsp.focus({{ workspace = {} }})", *n as i32))?;
++            if reply.trim() == "ok" { Ok(()) } else { Err(format!("native Lua workspace activation rejected: {}", reply.trim())) }
++        }
+         _ => Err(format!("I don't know how to do '{name}' with that")),
+     }
+ }
+--- a/src/platform/pulse.rs
++++ b/src/platform/pulse.rs
+@@ -119,6 +119,7 @@
+     let source = inputs.iter().copied().find(|s| Some(&s.name) == default_source).or(inputs.first().copied());
+     let device = |id: u32, name: String, default: bool| SysValue::Map(vec![("id".into(), SysValue::Num(id as f64)), ("name".into(), SysValue::Text(name)), ("default".into(), SysValue::Bool(default))]);
+     SysValue::Map(vec![
++        ("available".into(), SysValue::Bool(sink.is_some())),
+         ("volume".into(), SysValue::Num(sink.map_or(0.0, |s| round(level(&s.cvolume))))),
+         ("muted".into(), SysValue::Bool(sink.is_some_and(|s| s.muted))),
+         // With no microphone the service exists all the same: what is missing is the input.
+@@ -169,6 +170,8 @@
+                     }
+                 };
+                 if let Err(e) = run() {
++                    dispatch(SysValue::Map(vec![("available".into(), SysValue::Bool(false))]));
++                    last.clear();
+                     eprintln!("audio · the sound server went away ({e}): trying again");
+                 }
+                 // Restarted (or not up yet): ask again in a moment.
+--- a/src/platform/mod.rs
++++ b/src/platform/mod.rs
+@@ -126,19 +126,17 @@
+     }
+     #[cfg(target_os = "linux")]
+     match name {
++        "orbit.session" => return orbit::session(notify),
+         // Spoken to directly; through `wpctl` only if there is no server to speak to.
+-        "audio" if pulse::available() => return pulse::service(notify),
+-        "audio" => return system::audio(notify),
++        "audio" => return pulse::service(notify),
+         // The signal, not the volume: only with a sound server, which measures it.
+         "audio.level" if pulse::available() => return pulse::level_service(notify),
+         "battery" => return system::battery(notify),
+         "brightness" => return system::brightness(notify),
+         // NetworkManager, which can be asked things too; without it iwd, which
+         // can as well; with neither, the kernel, which can only be read.
+-        "network" if networkmanager::available() => return networkmanager::service(notify),
+-        "network" if iwd::available() => return iwd::service(notify),
+-        "network" => return system::network(notify),
+-        "bluetooth" if bluez::available() => return bluez::service(notify),
++        "network" => return networkmanager::service(notify),
++        "bluetooth" => return bluez::service(notify),
+         "media" => return mpris::service(notify),
+         "notifications" => return notifications::service(notify),
+         "polkit" => return polkit::service(notify),
+@@ -205,7 +203,7 @@
+     }
+     #[cfg(target_os = "linux")]
+     if name.starts_with("audio.") {
+-        return if pulse::available() { pulse::command(name, args) } else { system::audio_command(name, args) };
++        return pulse::command(name, args);
+     }
+     #[cfg(target_os = "linux")]
+     if name.starts_with("bluetooth.") {
+@@ -1410,6 +1408,8 @@
+ }
+ mod clock;
+ #[cfg(target_os = "linux")]
++mod orbit;
++#[cfg(target_os = "linux")]
+ mod appearance;
+ #[cfg(target_os = "linux")]
+ mod desktop;
+--- a/src/platform/networkmanager.rs
++++ b/src/platform/networkmanager.rs
+@@ -107,6 +107,9 @@
+ }
+ 
+ fn now(c: &Connection) -> SysValue {
++    if !present(c) {
++        return SysValue::Map(vec![("available".into(), SysValue::Bool(false))]);
++    }
+     let text = |s: &str| SysValue::Text(s.to_owned());
+     let nm = proxy(c, NM_PATH, NM);
+     let get_u32 = |k: &str| nm.as_ref().and_then(|p| p.get_property::<u32>(k).ok()).unwrap_or(0);
+@@ -129,6 +132,7 @@
+         name = n.ssid.clone();
+     }
+     SysValue::Map(vec![
++        ("available".into(), SysValue::Bool(true)),
+         ("online".into(), SysValue::Bool(online && kind != "none")),
+         ("kind".into(), text(kind)),
+         ("name".into(), SysValue::Text(name)),
+@@ -160,9 +164,6 @@
+ /// falls back to the kernel.
+ pub fn service(dispatch: Box<dyn Fn(SysValue) + Send>) -> bool {
+     let Ok(c) = Connection::system() else { return false };
+-    if !present(&c) {
+-        return false;
+-    }
+     std::thread::Builder::new()
+         .name("network".into())
+         .spawn(move || {
+@@ -175,33 +176,37 @@
+                     dispatch(v);
+                 }
+             };
+-            report(&c);
+             // Anything NetworkManager says: a connection, a device, an access point.
+-            let rule = MatchRule::builder().msg_type(zbus::message::Type::Signal).sender(NM).map(|b| b.build());
++            // Include NameOwnerChanged, including startup with no NM owner.
++            let rule = MatchRule::builder().msg_type(zbus::message::Type::Signal).build();
++            let Ok(messages) = MessageIterator::for_match_rule(rule, &c, Some(64)) else {
++                dispatch(SysValue::Map(vec![("available".into(), SysValue::Bool(false))]));
++                return;
++            };
+             let (tx, rx) = std::sync::mpsc::channel::<()>();
+-            if let Ok(rule) = rule {
+-                let (c, tx) = (c.clone(), tx.clone());
+-                std::thread::spawn(move || {
+-                    let Ok(messages) = MessageIterator::for_match_rule(rule, &c, Some(64)) else { return };
+-                    for _ in messages {
+-                        if tx.send(()).is_err() {
+-                            break;
+-                        }
+-                    }
+-                });
+-            }
++            std::thread::spawn(move || {
++                for message in messages {
++                    let Ok(message) = message else { break };
++                    let h = message.header();
++                    let relevant = h.path().is_some_and(|p| p.as_str().starts_with(NM_PATH))
++                        || (h.member().is_some_and(|m| m.as_str() == "NameOwnerChanged")
++                            && message.body().deserialize::<(String, String, String)>().is_ok_and(|(name, _, _)| name == NM));
++                    if relevant && tx.send(()).is_err() { break; }
++                }
++            });
++            report(&c);
+             loop {
+                 // A scan or a connection is a burst of signals: told once, after it.
+-                match rx.recv_timeout(Duration::from_secs(20)) {
++                match rx.recv() {
+                     Ok(()) => {
+                         std::thread::sleep(Duration::from_millis(250));
+                         while rx.try_recv().is_ok() {}
+                     }
+-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
++                    Err(_) => break,
+                 }
+                 report(&c);
+             }
++            dispatch(SysValue::Map(vec![("available".into(), SysValue::Bool(false))]));
+         })
+         .is_ok()
+ }
+--- a/src/platform/bluez.rs
++++ b/src/platform/bluez.rs
+@@ -67,7 +67,7 @@
+ /// No adapter, or no BlueZ: and nothing asked either, or a scene would go on
+ /// showing a question nobody can answer any more.
+ fn absent() -> SysValue {
+-    let mut v = vec![("present".into(), SysValue::Bool(false))];
++    let mut v = vec![("available".into(), SysValue::Bool(false)), ("present".into(), SysValue::Bool(false)), ("devices".into(), SysValue::List(Vec::new()))];
+     v.extend(["pairing", "pairing_address", "pairing_name", "pairing_code"].map(|k| (k.into(), SysValue::Text(if k == "pairing" { "none" } else { "" }.into()))));
+     v.push(("pairing_id".into(), SysValue::Num(0.0)));
+     SysValue::Map(v)
+@@ -76,6 +76,8 @@
+ fn now(c: &Connection) -> SysValue {
+     let Some(o) = objects(c) else { return absent() };
+     let Some((adapter_path, a)) = adapter(&o) else { return absent() };
++    let connected_count = o.iter().filter(|(p, i)| p.as_str().starts_with(adapter_path.as_str())
++        && i.get(DEVICE).is_some_and(|d| flag(d, "Connected"))).count();
+     let mut devices: Vec<(bool, bool, SysValue)> = o
+         .iter()
+         .filter(|(p, _)| p.as_str().starts_with(adapter_path.as_str()))
+@@ -108,6 +110,8 @@
+     devices.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(format!("{:?}", a.2).cmp(&format!("{:?}", b.2))));
+     devices.truncate(24);
+     let mut v = vec![
++        ("available".into(), SysValue::Bool(true)),
++        ("connected_count".into(), SysValue::Num(connected_count as f64)),
+         ("present".into(), SysValue::Bool(true)),
+         ("powered".into(), SysValue::Bool(flag(a, "Powered"))),
+         ("discovering".into(), SysValue::Bool(flag(a, "Discovering"))),
+@@ -157,39 +161,51 @@
+ pub fn service(dispatch: Box<dyn Fn(SysValue) + Send>) -> bool {
+     let Ok(c) = Connection::system() else { return false };
+     let (tx, rx) = watch();
++    let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+     std::thread::Builder::new()
+         .name("bluetooth".into())
+         .spawn(move || {
+             let mut last = String::new();
+             let mut report = |c: &Connection| {
+-                let v = now(c);
++                let v = if failed.load(Ordering::Acquire) { absent() } else { now(c) };
+                 let fingerprint = format!("{v:?}");
+                 if fingerprint != last {
+                     last = fingerprint;
+                     dispatch(v);
+                 }
+             };
+-            report(&c);
+-            if let Ok(rule) = MatchRule::builder().msg_type(zbus::message::Type::Signal).sender(BLUEZ).map(|b| b.build()) {
++            // Watch owner loss/reappearance as well as adapter/device changes.
++            let rule = MatchRule::builder().msg_type(zbus::message::Type::Signal).build();
++            if let Ok(messages) = MessageIterator::for_match_rule(rule, &c, Some(64)) {
+                 let c = c.clone();
++                let failed = failed.clone();
+                 std::thread::spawn(move || {
+-                    let Ok(messages) = MessageIterator::for_match_rule(rule, &c, Some(64)) else { return };
+-                    for _ in messages {
+-                        if tx.send(()).is_err() {
+-                            break;
+-                        }
++                    let _connection = c;
++                    for message in messages {
++                        let Ok(message) = message else { break };
++                        let h = message.header();
++                        let relevant = h.path().is_some_and(|p| p.as_str().starts_with("/org/bluez"))
++                            || h.interface().is_some_and(|i| i.as_str() == "org.freedesktop.DBus.ObjectManager")
++                            || (h.member().is_some_and(|m| m.as_str() == "NameOwnerChanged")
++                                && message.body().deserialize::<(String, String, String)>().is_ok_and(|(name, _, _)| name == BLUEZ));
++                        if relevant && tx.send(()).is_err() { break; }
+                     }
++                    failed.store(true, Ordering::Release);
++                    let _ = tx.send(());
+                 });
++            } else {
++                failed.store(true, Ordering::Release);
+             }
++            report(&c);
+             loop {
+-                match rx.recv_timeout(Duration::from_secs(30)) {
++                if failed.load(Ordering::Acquire) { break; }
++                match rx.recv() {
+                     Ok(()) => {
+                         // Discovering is a stream of devices appearing: told in batches.
+                         std::thread::sleep(Duration::from_millis(300));
+                         while rx.try_recv().is_ok() {}
+                     }
+-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
++                    Err(_) => break,
+                 }
+                 report(&c);
+             }
+--- a/src/platform/tray.rs
++++ b/src/platform/tray.rs
+@@ -246,10 +246,16 @@
+     for rule in [signal(ITEM, None), signal(WATCHER, None), signal("org.freedesktop.DBus", Some("NameOwnerChanged"))].into_iter().flatten() {
+         let (c, tx) = (c.clone(), tx.clone());
+         std::thread::spawn(move || {
+-            let Ok(messages) = MessageIterator::for_match_rule(rule, &c, Some(32)) else { return };
+-            for _ in messages {
++            let Ok(messages) = MessageIterator::for_match_rule(rule, &c, Some(32)) else {
++                if let Some(f) = LISTENER.lock().unwrap().as_ref() { f(SysValue::List(Vec::new())); }
++                return;
++            };
++            for message in messages {
++                if message.is_err() { break; }
+                 if tx.send(Update::Rescan).is_err() { break }
+             }
++            // No live event source: never leave dead icons actionable.
++            if let Some(f) = LISTENER.lock().unwrap().as_ref() { f(SysValue::List(Vec::new())); }
+         });
+     }
+ 
+--- /dev/null
++++ b/src/platform/orbit.rs
+@@ -0,0 +1,36 @@
++//! Event invalidation for the retained idle owner; policy stays in toggle-idle.
++
++use super::SysValue;
++use zbus::blocking::{Connection, MessageIterator, Proxy};
++use zbus::MatchRule;
++
++/// Keep systemd's Subscribe on the SAME persistent connection as its signal
++/// reader. A short-lived busctl Subscribe loses the subscription on exit.
++pub fn session(dispatch: Box<dyn Fn(SysValue) + Send>) -> bool {
++    let Ok(c) = Connection::session() else { return false };
++    std::thread::Builder::new().name("orbit·session".into()).spawn(move || {
++        let report = |available, changed| dispatch(SysValue::Map(vec![
++            ("available".into(), SysValue::Bool(available)),
++            ("changed".into(), SysValue::Num(changed)),
++        ]));
++        let rule = MatchRule::builder().msg_type(zbus::message::Type::Signal)
++            .sender("org.freedesktop.systemd1").map(|b| b.build());
++        let Ok(rule) = rule else { report(false, 0.0); return };
++        let Ok(messages) = MessageIterator::for_match_rule(rule, &c, Some(64)) else { report(false, 0.0); return };
++        let Ok(manager) = Proxy::new(&c, "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager") else { report(false, 0.0); return };
++        if manager.call_method("Subscribe", &()).is_err() { report(false, 0.0); return; }
++        report(true, 0.0);
++        let mut revision = 0.0;
++        for message in messages {
++            let Ok(message) = message else { break };
++            let h = message.header();
++            let unit = h.path().is_some_and(|p| p.as_str() == "/org/freedesktop/systemd1/unit/hypridle_2eservice");
++            let manager_change = h.member().is_some_and(|m| matches!(m.as_str(), "JobRemoved" | "UnitNew" | "UnitRemoved" | "Reloading"));
++            if unit || manager_change {
++                revision += 1.0;
++                report(true, revision);
++            }
++        }
++        report(false, revision);
++    }).is_ok()
++}

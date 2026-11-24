@@ -1,0 +1,91 @@
+---
+- name: Load exact official Bibata artifact and theme declarations
+  ansible.builtin.include_vars: "{{ role_path }}/vars/bibata.yml"
+
+- name: Require selected native desktop facts before cursor provider mutation
+  ansible.builtin.assert:
+    that:
+      - ansible_system == 'Linux'
+      - host_platform_family in ['arch', 'debian']
+      - ansible_os_family == {'arch':'Archlinux', 'debian':'Debian'}[host_platform_family]
+      - host_desktop_stack | default('none') == 'hyprland'
+      - "'hyprland_session' in packages_manifest_resolved_groups"
+    fail_msg: "The architecture-independent Bibata Xcursor provider requires a selected Linux Arch/Debian Hyprland desktop."
+
+- name: Inspect dedicated system cursor parent directories
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - /usr/local/share/dragon-bibata
+    - /usr/share/icons
+  register: packages_bibata_parents
+
+- name: Refuse redirected or non-root-owned cursor parent directories
+  ansible.builtin.assert:
+    that:
+      - >-
+        not item.stat.exists
+        or (item.stat.isdir | default(false)
+            and not (item.stat.islnk | default(false))
+            and item.stat.uid == 0)
+    fail_msg: "Cursor parent {{ item.item }} must be an unredirected root-owned directory."
+  loop: "{{ packages_bibata_parents.results }}"
+
+- name: Inspect system cursor publication paths without following links
+  ansible.builtin.stat:
+    path: "/usr/share/icons/{{ item }}"
+    follow: false
+  loop: "{{ packages_bibata_themes }}"
+  register: packages_bibata_publications
+
+- name: Refuse replacement of native package or unknown system cursor assets
+  ansible.builtin.assert:
+    that:
+      - >-
+        not item.stat.exists
+        or (item.stat.islnk | default(false)
+            and item.stat.uid == 0
+            and item.stat.lnk_target == (packages_bibata_root ~ '/' ~ item.item))
+    fail_msg: >-
+      {{ item.item }} already has a different system owner. Explicitly reconcile
+      the incumbent package/assets before managed installation; no overwrite,
+      automatic uninstall, user icon symlink or adoption is authorized.
+  loop: "{{ packages_bibata_publications.results }}"
+
+- name: Inspect dedicated managed cursor release root
+  ansible.builtin.stat:
+    path: "{{ packages_bibata_root }}"
+    follow: false
+  register: packages_bibata_release
+
+- name: Inspect cursor release ownership declaration
+  ansible.builtin.stat:
+    path: "{{ packages_bibata_root }}/.dragon-bibata"
+    follow: false
+  register: packages_bibata_marker
+
+- name: Refuse unknown dedicated cursor release directories
+  ansible.builtin.assert:
+    that:
+      - >-
+        not packages_bibata_release.stat.exists
+        or (packages_bibata_release.stat.isdir | default(false)
+            and not (packages_bibata_release.stat.islnk | default(false))
+            and packages_bibata_release.stat.uid == 0
+            and packages_bibata_marker.stat.isreg | default(false)
+            and packages_bibata_marker.stat.uid == 0)
+    fail_msg: "Dedicated Bibata release path has unknown ownership; no adoption or overwrite is authorized."
+
+- name: Read an existing managed cursor release declaration
+  ansible.builtin.slurp:
+    src: "{{ packages_bibata_root }}/.dragon-bibata"
+  register: packages_bibata_owner
+  when: packages_bibata_release.stat.exists
+
+- name: Require exact installed Bibata ownership declaration
+  ansible.builtin.assert:
+    that:
+      - (packages_bibata_owner.content | b64decode) == (packages_bibata_sha256 ~ '\n')
+    fail_msg: "Bibata ownership declaration differs; reconcile before changing cursor assets."
+  when: packages_bibata_release.stat.exists

@@ -1,7 +1,7 @@
 ---
 galaxy_info:
   author: daofficialwizard
-  description: Manage fingerprint packages and PAM-auth system state.
+  description: Manage explicitly selected fingerprint device support.
   license: MIT
   min_ansible_version: "2.15"
 

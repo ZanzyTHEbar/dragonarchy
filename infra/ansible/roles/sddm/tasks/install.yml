@@ -1,6 +1,18 @@
 ---
-- name: Install SDDM packages (legacy override; default is manifest via packages role)
+- name: Install SDDM packages on non-Debian platforms (legacy override)
   ansible.builtin.package:
     name: "{{ sddm_packages_by_platform[host_platform_family] }}"
     state: present
-  when: sddm_packages_by_platform[host_platform_family] | default([]) | length > 0
+  when:
+    - host_platform_family != 'debian'
+    - sddm_packages_by_platform[host_platform_family] | default([]) | length > 0
+
+- name: Install the optional Debian SDDM package override
+  ansible.builtin.import_role:
+    name: packages
+    tasks_from: git-libsecret-optional-apt
+  vars:
+    packages_optional_apt_names: "{{ sddm_packages_by_platform[host_platform_family] }}"
+  when:
+    - host_platform_family == 'debian'
+    - sddm_packages_by_platform[host_platform_family] | default([]) | length > 0

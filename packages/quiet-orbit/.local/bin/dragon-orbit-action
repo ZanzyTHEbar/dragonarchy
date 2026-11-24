@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Finite installed-command boundary; scene/user strings are never shell code."""
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+
+
+def invalidate_power():
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    if not runtime.is_absolute():
+        raise ValueError("a user-owned absolute XDG_RUNTIME_DIR is required")
+    fd = os.open(runtime, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        if os.fstat(fd).st_uid != os.getuid():
+            raise ValueError("a user-owned absolute XDG_RUNTIME_DIR is required")
+        # A unique empty directory emits a named CREATE without touching the
+        # policy journal. Never recursively remove a populated or unknown path.
+        name = ".dragon-orbit-power-refresh-" + secrets.token_hex(16)
+        os.mkdir(name, 0o700, dir_fd=fd)
+        os.rmdir(name, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
+bin = Path.home() / ".local/bin"
+commands = {
+    "1": ["pavucontrol"],
+    "2": ["kitty", "--class=termfloat", "nmtui"],
+    "3": ["blueman-manager"],
+    "4": [str(bin / "keyboard-layout"), "switch"],
+    "5": [str(bin / "toggle-idle")],
+    "6": [str(bin / "thermal-profile-cycle")],
+    "7": ["kitty", "--class=Btop", "btop"],
+    "8": [str(bin / "power-menu")],
+    "9": ["kitty", "--class=Dragon", "--title=Dragon", "-e", str(bin / "dragon-cli")],
+    "10": ["systemctl", "--user", "start", "--no-block", "dragon-desktop-restart.service"],
+    "11": [str(bin / "power-saving-mode"), "status"],
+    "12": [str(bin / "power-saving-mode"), "disable"],
+    "13": ["walker", "-m", "windows"],
+    "14": ["hyprctl", "dispatch", "hl.dsp.focus({ workspace = '+1' })"],
+    "16": ["hyprctl", "dispatch", "hl.dsp.focus({ workspace = '-1' })"],
+    "brightness-up": [str(bin / "power-saving-mode"), "--brightness-up"],
+    "brightness-down": [str(bin / "power-saving-mode"), "--brightness-down"],
+}
+try:
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        raise ValueError("expected a declared action ID")
+    command = commands[sys.argv[1]]
+    if sys.argv[1] == "3" and shutil.which(command[0]) is None:
+        raise ValueError("Bluetooth manager unavailable")
+    if sys.argv[1] in ("brightness-up", "brightness-down"):
+        failure = None
+        value = None
+        try:
+            result = subprocess.run(command, check=True, capture_output=True, text=True)
+            value = int(result.stdout.strip())
+            if not 0 <= value <= 100:
+                value = None
+                raise ValueError("invalid brightness readback")
+            if result.stderr:
+                print(result.stderr.strip(), file=sys.stderr)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            failure = error
+        try:
+            # Even a failed write can have an unknown hardware outcome.
+            invalidate_power()
+        except (OSError, ValueError, KeyError) as error:
+            print(f"Quiet Orbit power refresh unavailable: {error}", file=sys.stderr)
+            if failure is None:
+                failure = error
+        if failure is not None:
+            detail = failure.stderr.strip() if isinstance(failure, subprocess.CalledProcessError) and failure.stderr else str(failure)
+            print(f"Brightness control or refresh failed: {detail}", file=sys.stderr)
+            try:
+                subprocess.run(["notify-send", "Brightness", f"Brightness control or refresh failed: {detail}"],
+                               check=True, timeout=5)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"Brightness failure notification unavailable: {error}", file=sys.stderr)
+            sys.exit(1)
+    elif sys.argv[1] == "11":
+        result = subprocess.run(command, check=True, capture_output=True, text=True)
+        snapshot = json.loads(result.stdout)
+        if not isinstance(snapshot, dict) or not isinstance(snapshot.get("summary"), str) or not snapshot["summary"]:
+            raise ValueError("power status summary unavailable")
+        subprocess.run(["notify-send", "--app-name=Power", "--icon=battery",
+                        "Power saving status", snapshot["summary"]], check=True)
+    elif sys.argv[1] == "12":
+        disable_error = None
+        refresh_error = None
+        completed = None
+        try:
+            completed = subprocess.run(command, check=True, capture_output=True, text=True)
+        except (OSError, subprocess.SubprocessError) as error:
+            disable_error = error
+        try:
+            invalidate_power()
+        except (OSError, ValueError, KeyError) as error:
+            print(f"Quiet Orbit power refresh unavailable: {error}", file=sys.stderr)
+            refresh_error = error
+        failure = disable_error or refresh_error
+        if failure is not None:
+            detail = failure.stderr.strip() if isinstance(failure, subprocess.CalledProcessError) and failure.stderr else str(failure)
+            message = ("Disable incomplete; some effects may remain. " if disable_error
+                       else "Power refresh failed; changes may have applied. ") + detail
+            print(f"Power saving: {message}", file=sys.stderr)
+            try:
+                subprocess.run(["notify-send", "--app-name=Power", "--urgency=critical",
+                                "Power saving", message], check=True, timeout=5)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"Power failure notification unavailable: {error}", file=sys.stderr)
+            raise failure
+        try:
+            observation = json.loads(completed.stdout)
+            if not isinstance(observation, dict):
+                raise ValueError("invalid post-action telemetry")
+            unavailable = [f"{key}: {observation[key]}" for key in
+                           ("battery_error", "profile_error", "brightness_error", "telemetry_error")
+                           if observation.get(key)]
+        except (ValueError, TypeError) as error:
+            unavailable = [str(error)]
+        if unavailable:
+            message = "Changes completed; some status readings are unavailable: " + "; ".join(unavailable)
+            print(f"Power saving: {message}", file=sys.stderr)
+            try:
+                subprocess.run(["notify-send", "--app-name=Power", "Power saving", message],
+                               check=True, timeout=5)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"Power status notification unavailable: {error}", file=sys.stderr)
+    else:
+        # Interactive applications outlive the bar: native UWSM application
+        # scopes, never children killed with Orbit's helper control group.
+        if sys.argv[1] in ("1", "2", "3", "7", "8", "9", "13"):
+            command = ["uwsm", "app", "--", *command]
+        os.execvp(command[0], command)
+except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+    print(f"Quiet Orbit action unavailable: {error}", file=sys.stderr)
+    sys.exit(1)

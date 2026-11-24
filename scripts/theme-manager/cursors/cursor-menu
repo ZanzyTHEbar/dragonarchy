@@ -1,80 +1,384 @@
-#!/usr/bin/env zsh
+#!/usr/bin/env python3
+"""Installed Xcursor selection; system assets belong to Ansible, not this UI."""
+from contextlib import contextmanager
+import ast
+import configparser
+import ctypes
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
 
-set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" &>/dev/null && pwd)"
+MARKER = '-- dragon-cursor-menu: managed preferences v1\n'
+EMPTY = '-- Personal cursor preferences, updated by cursor selection.\n'
+SCHEMA = 'org.gnome.desktop.interface'
 
-show_cursor_menu() {
-    local options=("Pick" "Install" "Remove" "Back")
-    local choice
-    choice=$(printf "%s\n" "${options[@]}" | gum choose --header="Cursor Theme")
-    
-    case "$choice" in
-        Pick)
-            pick_cursor
-            ;;
-        Install)
-            install_cursor
-            ;;
-        Remove)
-            remove_cursor
-            ;;
-        Back)
-            return
-            ;;
-    esac
-}
 
-pick_cursor() {
-    local installed_cursors
-    installed_cursors=($(find "$HOME/.local/share/icons" -mindepth 1 -maxdepth 1 -type d -exec basename {} \;))
-    
-    if [[ ${#installed_cursors[@]} -eq 0 ]]; then
-        gum confirm "No cursors installed. Install one?" && install_cursor
-        return
-    fi
-    
-    local selected_cursor
-    selected_cursor=$(printf "%s\n" "${installed_cursors[@]}" | gum choose --header="Select a cursor theme")
-    
-    if [[ -n "$selected_cursor" ]]; then
-        bash "$SCRIPT_DIR/set-cursor.sh" "$selected_cursor"
-        gum spin --spinner "dot" --title "Cursor set to $selected_cursor" -- sleep 1
-    fi
-    show_cursor_menu
-}
+def xdg(variable, default):
+    path = Path(os.environ.get(variable, str(default)))
+    if not path.is_absolute() or '..' in path.parts:
+        raise ValueError(f'{variable} must be absolute without parent traversal')
+    return path
 
-install_cursor() {
-    local available_cursors
-    available_cursors=($(find "$SCRIPT_DIR" -mindepth 1 -maxdepth 1 -type d -exec basename {} \;))
-    
-    local cursor_to_install
-    cursor_to_install=$(printf "%s\n" "${available_cursors[@]}" | gum choose --header="Select a cursor to install")
-    
-    if [[ -n "$cursor_to_install" ]]; then
-        bash "$SCRIPT_DIR/$cursor_to_install/install.sh"
-        gum spin --spinner "dot" --title "Installed $cursor_to_install" -- sleep 1
-    fi
-    show_cursor_menu
-}
 
-remove_cursor() {
-    local installed_cursors
-    installed_cursors=($(find "$HOME/.local/share/icons" -mindepth 1 -maxdepth 1 -type d -exec basename {} \;))
-    
-    if [[ ${#installed_cursors[@]} -eq 0 ]]; then
-        echo "No cursors to remove."
-        return
-    fi
-    
-    local cursor_to_remove
-    cursor_to_remove=$(printf "%s\n" "${installed_cursors[@]}" | gum choose --header="Select a cursor to remove")
-    
-    if [[ -n "$cursor_to_remove" ]]; then
-        rm -rf "$HOME/.local/share/icons/$cursor_to_remove"
-        gum spin --spinner "dot" --title "Removed $cursor_to_remove" -- sleep 1
-    fi
-    show_cursor_menu
-}
+CONFIG = xdg('XDG_CONFIG_HOME', Path.home() / '.config')
+DATA = xdg('XDG_DATA_HOME', Path.home() / '.local/share')
+STATE = xdg('XDG_STATE_HOME', Path.home() / '.local/state')
+LUA = CONFIG / 'hypr/local/cursor.lua'
+IMPORTS = STATE / 'dragon/cursor-imports.json'
 
-show_cursor_menu
+
+def name_valid(name):
+    return (bool(name) and name not in ('.', '..') and name == name.strip() and
+            all(char.isprintable() and char not in '/\\"' for char in name))
+
+
+def parents(path):
+    for parent in reversed(path.parents):
+        if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+            raise ValueError(f'Personal directory must not redirect writes: {parent}')
+
+
+def regular(path, absent=False):
+    parents(path)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        if absent:
+            return None
+        raise ValueError(f'Missing personal input; run managed theme initialization: {path}')
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or
+            info.st_nlink != 1):
+        raise ValueError(f'Expected a user-owned regular personal file: {path}')
+    return path.read_text()
+
+
+def publish(path, text, expected=...):
+    previous = regular(path, absent=True)
+    if expected is not ... and previous != expected:
+        raise ValueError(f'Personal input changed during selection; refusing overwrite: {path}')
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix='.cursor-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+@contextmanager
+def preferences_lock():
+    # Share the existing theme owner's lock, not a second preference writer.
+    path = CONFIG / 'current/.theme-bootstrap.lock'
+    regular(path, absent=True)
+    if not path.parent.is_dir():
+        raise ValueError('Initialize the managed theme before changing cursor preferences')
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'a') as lock:
+        info = os.fstat(lock.fileno())
+        if info.st_uid != os.getuid() or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError('Theme lock must be user-owned, regular and without hard links')
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def cursor_library():
+    lib = ctypes.CDLL('libXcursor.so.1')
+    lib.XcursorLibraryPath.restype = ctypes.c_char_p
+    lib.XcursorFilenameLoadImages.argtypes = [ctypes.c_char_p, ctypes.c_int]
+    lib.XcursorFilenameLoadImages.restype = ctypes.c_void_p
+    lib.XcursorImagesDestroy.argtypes = [ctypes.c_void_p]
+    return lib
+
+
+def roots(lib):
+    # Match the actual native Xcursor search path, including XCURSOR_PATH.
+    value = lib.XcursorLibraryPath()
+    if not value:
+        raise ValueError('The native Xcursor library reported no theme search path')
+    return [Path(os.path.expanduser(part)) for part in os.fsdecode(value).split(':') if part]
+
+
+def cursor_theme(lib, path):
+    try:
+        parser = configparser.RawConfigParser()
+        parser.read_string((path / 'index.theme').read_text())
+        if not parser.get('Icon Theme', 'Name').strip() or not (path / 'cursors').is_dir():
+            return False
+        pointer = path / 'cursors/left_ptr'
+        if not pointer.is_file():
+            return False
+        # Use the native format parser, not "any directory is a cursor theme".
+        images = lib.XcursorFilenameLoadImages(os.fsencode(pointer), 22)
+        if not images:
+            return False
+        lib.XcursorImagesDestroy(images)
+        return True
+    except (OSError, UnicodeError, configparser.Error):
+        return False
+
+
+def installed(lib):
+    result = {}
+    seen = set()
+    for root in roots(lib):
+        if not root.is_dir():
+            continue
+        for path in sorted(root.iterdir()):
+            if not name_valid(path.name) or path.name in seen or not path.is_dir():
+                continue
+            # Do not select a lower-priority valid copy shadowed by broken assets.
+            if (path / 'cursors').exists():
+                seen.add(path.name)
+            if cursor_theme(lib, path):
+                result[path.name] = path
+    return dict(sorted(result.items(), key=lambda pair: pair[0].casefold()))
+
+
+def declaration(name, size):
+    return MARKER + ''.join(
+        f'hl.env("{key}", {json.dumps(value, ensure_ascii=False)})\n'
+        for key, value in (('HYPRCURSOR_THEME', name), ('XCURSOR_THEME', name),
+                           ('HYPRCURSOR_SIZE', str(size)), ('XCURSOR_SIZE', str(size)),
+                           ('QT_CURSOR_SIZE', str(size))))
+
+
+def personal_cursor(text=None):
+    text = regular(LUA) if text is None else text
+    if text in (MARKER, EMPTY):
+        return None, 22
+    # A marker alone does not authorize discarding arbitrary personal Lua.
+    match = re.fullmatch(re.escape(MARKER) +
+                         r'hl.env\("HYPRCURSOR_THEME", "([^"\\\n]+)"\)\n.*',
+                         text, re.DOTALL)
+    if match and name_valid(match[1]):
+        size = re.search(r'hl.env\("XCURSOR_SIZE", "([0-9]+)"\)', text)
+        if size and text == declaration(match[1], int(size[1])):
+            return match[1], int(size[1])
+    raise ValueError(f'{LUA} contains personal Lua outside the cursor picker contract. '
+                     'Preserve custom code in local/user.lua, then explicitly replace '
+                     'cursor.lua with the shipped defaults/cursor.lua before using this picker. '
+                     'No personal Lua was changed.')
+
+
+def gtk_cursor(text, name, size):
+    parser = configparser.RawConfigParser(delimiters=('=',), empty_lines_in_values=False)
+    parser.optionxform = str
+    parser.read_string(text)
+    for key in ('gtk-cursor-theme-name', 'gtk-cursor-theme-size'):
+        if parser.has_option('Settings', key) and '\n' in parser.get('Settings', key):
+            raise ValueError('Multiline GTK cursor input is not supported; no preferences were changed')
+    # Preserve comments, unrelated sections/keys and personal settings byte-for-byte.
+    lines = []
+    in_settings = False
+    found = False
+    values = {'gtk-cursor-theme-name': name, 'gtk-cursor-theme-size': str(size)}
+    for line in text.splitlines(keepends=True):
+        section = re.match(r'^\s*\[([^]]+)\]', line)
+        if section:
+            in_settings = section[1] == 'Settings'
+            if in_settings:
+                found = True
+                lines.append(line.rstrip('\r\n') + '\n')
+                lines.extend(f'{key}={value}\n' for key, value in values.items())
+                continue
+        if in_settings and re.match(r'^\s*gtk-cursor-theme-(?:name|size)\s*=', line):
+            continue
+        lines.append(line)
+    if not found:
+        lines.append(('\n' if text and not text.endswith('\n') else '') +
+                     '[Settings]\n' + ''.join(f'{key}={value}\n' for key, value in values.items()))
+    return ''.join(lines)
+
+
+def gsettings(*args):
+    return subprocess.run(['gsettings', *args], check=True, text=True,
+                          capture_output=True).stdout.strip()
+
+
+def gtk_name():
+    # GSettings prints a quoted GVariant string, not the unquoted cursor name.
+    value = ast.literal_eval(gsettings('get', SCHEMA, 'cursor-theme'))
+    if not isinstance(value, str):
+        raise ValueError('GTK did not report a cursor theme string')
+    return value
+
+
+def set_cursor(lib, name, size=None):
+    if name not in installed(lib):
+        raise ValueError('Theme is not a usable installed Xcursor theme; use list')
+    with preferences_lock():
+        lua_text = regular(LUA)
+        _, previous_size = personal_cursor(lua_text)
+        size = previous_size if size is None else int(size)
+        if not 1 <= size <= 256:
+            raise ValueError('Cursor size must be between 1 and 256')
+        changes = [(LUA, declaration(name, size), lua_text)]
+        for version in ('3.0', '4.0'):
+            for filename in ('settings.base.ini', 'settings.ini'):
+                path = CONFIG / f'gtk-{version}' / filename
+                previous = regular(path)
+                changes.append((path, gtk_cursor(previous, name, size), previous))
+        for key in ('cursor-theme', 'cursor-size'):
+            if gsettings('writable', SCHEMA, key) != 'true':
+                raise ValueError(f'GTK {key} is not writable; no preference was published')
+        # Each file is atomically replaced; there is no whole-session transaction.
+        try:
+            for path, text, previous in changes:
+                publish(path, text, expected=previous)
+            gsettings('set', SCHEMA, 'cursor-theme', json.dumps(name, ensure_ascii=False))
+            gsettings('set', SCHEMA, 'cursor-size', str(size))
+            if gtk_name() != name or gsettings('get', SCHEMA, 'cursor-size') != str(size):
+                raise ValueError('GTK did not retain the requested cursor preferences')
+            if os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+                result = subprocess.run(['hyprctl', 'setcursor', name, str(size)], check=True,
+                                        capture_output=True, text=True)
+                if result.stdout.strip() != 'ok':
+                    raise ValueError(f'Hyprland did not confirm cursor application: {result.stdout.strip()}')
+        except (OSError, ValueError, SyntaxError, subprocess.CalledProcessError):
+            print('Cursor selection did not complete. Some preferences may already be saved; '
+                  'inspect the personal Lua/GTK inputs and retry. No rollback or live '
+                  'application is claimed.', file=sys.stderr)
+            raise
+    print(f'Cursor preferences saved: {name}, size {size}.')
+    if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+        print('No Hyprland session was detected; compositor application awaits the next session.')
+
+
+def import_records():
+    text = regular(IMPORTS, absent=True)
+    records = json.loads(text) if text is not None else {}
+    if (not isinstance(records, dict) or
+            any(not name_valid(name) or not isinstance(target, str) or
+                not Path(target).is_absolute() for name, target in records.items())):
+        raise ValueError('Invalid cursor import ownership record; refusing mutation')
+    return records
+
+
+def import_cursor(lib, source):
+    source = Path(source).expanduser().resolve(strict=True)
+    name = source.name
+    if not name_valid(name) or not cursor_theme(lib, source):
+        raise ValueError('Import requires a local directory with index.theme and real Xcursor assets')
+    with preferences_lock():
+        records = import_records()
+        destination = DATA / 'icons' / name
+        parents(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists() or destination.is_symlink() or name in records:
+            raise ValueError('Import destination/record already exists; no personal icons were replaced')
+        if destination.parent not in roots(lib):
+            raise ValueError('The personal icons directory is absent from the native Xcursor search path')
+        destination.symlink_to(source, target_is_directory=True)
+        identity = destination.lstat()
+        records[name] = str(source)
+        try:
+            publish(IMPORTS, json.dumps(records, indent=2) + '\n')
+        except (OSError, ValueError):
+            current = destination.lstat()
+            if (current.st_dev, current.st_ino) == (identity.st_dev, identity.st_ino):
+                destination.unlink()
+            raise
+    print(f'Imported local cursor link: {name}. Source assets remain at {source}.')
+
+
+def remove_cursor(name):
+    with preferences_lock():
+        records = import_records()
+        if name not in records:
+            raise ValueError('Only links created by cursor-menu import can be removed. '
+                             'System Bibata assets are Ansible-owned; existing personal icons '
+                             'and their symlinks are never adopted or deleted.')
+        selected, _ = personal_cursor()
+        if selected is None or selected == name or gtk_name() == name:
+            raise ValueError('Select another cursor before removing this import')
+        for version in ('3.0', '4.0'):
+            for filename in ('settings.base.ini', 'settings.ini'):
+                parser = configparser.RawConfigParser()
+                parser.read_string(regular(CONFIG / f'gtk-{version}' / filename))
+                if parser.get('Settings', 'gtk-cursor-theme-name', fallback='') == name:
+                    raise ValueError('GTK still references this import; select another cursor first')
+        destination = DATA / 'icons' / name
+        parents(destination)
+        if not destination.is_symlink() or str(destination.readlink()) != records[name]:
+            raise ValueError('Imported link was changed; refusing to remove personal data')
+        destination.unlink()
+        del records[name]
+        publish(IMPORTS, json.dumps(records, indent=2) + '\n')
+    print(f'Removed imported link: {name}. Original cursor assets were not deleted.')
+
+
+def choose(names):
+    if not names:
+        raise ValueError('No entries are available')
+    for number, name in enumerate(names, 1):
+        print(f'{number}. {name}')
+    answer = input('Number (Enter/q cancels): ').strip()
+    if answer in ('', 'q'):
+        return None
+    if not answer.isascii() or not answer.isdecimal() or not 1 <= int(answer) <= len(names):
+        raise ValueError('Choose a listed number')
+    return names[int(answer) - 1]
+
+
+def main(args):
+    if args in (['--help'], ['-h'], ['help']):
+        print('Usage: cursor-menu [list | set NAME [SIZE] | import LOCAL_DIRECTORY | remove NAME]\n'
+              'No arguments: terminal controls. Import links existing local Xcursor assets;\n'
+              'remove unlinks only unchanged tool-owned imports, never their source files.\n'
+              'Bibata installation/update is Ansible-owned, not a runtime package action.')
+        return 0
+    lib = cursor_library()
+    if args == ['list']:
+        for name, path in installed(lib).items():
+            print(f'{name}\t{path}')
+    elif len(args) in (2, 3) and args[0] == 'set':
+        set_cursor(lib, args[1], args[2] if len(args) == 3 else None)
+    elif len(args) == 2 and args[0] == 'import':
+        import_cursor(lib, args[1])
+    elif len(args) == 2 and args[0] == 'remove':
+        remove_cursor(args[1])
+    elif args:
+        raise ValueError('Use cursor-menu --help')
+    else:
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            raise ValueError('Cursor controls require a TTY; use an explicit command')
+        print('Bibata is provisioned by Ansible. No runtime installer is used.')
+        action = choose(['Pick installed cursor', 'Import local cursor directory', 'Remove imported link'])
+        if action == 'Pick installed cursor':
+            name = choose(list(installed(lib)))
+            if name:
+                set_cursor(lib, name)
+        elif action == 'Import local cursor directory':
+            source = input('Local cursor directory (Enter cancels): ').strip()
+            if source:
+                import_cursor(lib, source)
+        elif action == 'Remove imported link':
+            name = choose(sorted(import_records()))
+            if name:
+                remove_cursor(name)
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except EOFError:
+        sys.exit(0)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (OSError, ValueError, SyntaxError, configparser.Error, subprocess.CalledProcessError) as error:
+        print(f'cursor-menu: {error}', file=sys.stderr)
+        if isinstance(error, subprocess.CalledProcessError) and error.stderr:
+            print(error.stderr.strip(), file=sys.stderr)
+        sys.exit(2)

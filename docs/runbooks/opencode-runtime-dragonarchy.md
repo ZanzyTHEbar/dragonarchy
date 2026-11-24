@@ -14,7 +14,7 @@ Runtime install command:
 
 - `opencode-runtime` is a headless container host for the remote OpenCode workflow.
 - It should use the full Dragonarchy machine bootstrap inside the OpenCode container.
-- It should not inherit Raspberry Pi, NetBird routing peer, desktop, Hyprland, SDDM, laptop, or workstation assumptions.
+- It should not inherit Raspberry Pi, desktop, Hyprland, SDDM, laptop, or workstation assumptions; NetBird is retired.
 - System state is owned by Dragonarchy Ansible after the container image provides the minimal bootstrap prerequisites required to run Ansible and chezmoi.
 
 ## Issues Found
@@ -43,9 +43,9 @@ Runtime install command:
 
 ### Reusing `microdragon`
 
-- Symptom: the OpenCode runtime reported successful install as host `microdragon`, even though it is not a Raspberry Pi or NetBird routing peer.
+- Symptom: the OpenCode runtime reported successful install as host `microdragon`, even though it is not a Raspberry Pi or the formerly configured NetBird routing peer.
 - Cause: `microdragon` existed as a Debian/server host and was the closest available inventory entry during rollout.
-- Risk: future host-specific optional files or system-state assumptions could leak Raspberry Pi/NetBird behavior into the OpenCode container.
+- Risk: host-specific optional files or system-state assumptions could leak Raspberry Pi behavior into the OpenCode container.
 - Permanent fix: use the dedicated `opencode-runtime` host directory for this workflow.
 
 ## Deployment Notes

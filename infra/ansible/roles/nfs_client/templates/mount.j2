@@ -1,0 +1,15 @@
+# Ansible managed: Dragonarchy declared NFS client mount.
+[Unit]
+Description=Declared NFS client mount
+Wants=network-online.target nfs-client.target
+After=network-online.target nfs-client.target
+
+[Mount]
+What={{ nfs_mount.server }}:{{ nfs_mount.export }}
+Where={{ nfs_mount.destination }}
+Type=nfs4
+Options=rw,hard,proto=tcp,vers=4.1,nofail,_netdev{{ (',' ~ (nfs_mount.options | join(','))) if nfs_mount.options else '' }}
+TimeoutSec=45s
+DirectoryMode=0755
+ForceUnmount=no
+LazyUnmount=no

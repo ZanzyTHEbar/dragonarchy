@@ -4,11 +4,20 @@
     that:
       - host_platform_family is defined
       - host_platform_family in ['arch', 'debian']
+      - host_role is defined
+      - host_desktop_stack is defined
+      - display_manager is defined
       - host_profile_packages is defined
       - host_profile_packages | type_debug == 'list'
       - host_profile_packages | length > 0
       - host_profile_packages | select('string') | list | length == host_profile_packages | length
       - host_profile_packages | map('trim') | reject('equalto', '') | list | length == host_profile_packages | length
+      - host_capabilities is defined
+      - host_capabilities | type_debug == 'list'
+      - host_capabilities | select('match', '^[a-z][a-z0-9_-]*$') | list | length == host_capabilities | length
+      - host_gpu_stack is defined
+      - host_gpu_stack | type_debug == 'list'
+      - host_gpu_stack | select('match', '^[a-z][a-z0-9_-]*$') | list | length == host_gpu_stack | length
     fail_msg: >-
       Package role inputs are incomplete for host '{{ inventory_hostname }}', groups={{ host_profile_packages }}.
 
@@ -21,3 +30,54 @@
       Host '{{ inventory_hostname }}', groups={{ host_profile_packages }}: managed provisioning requires fail policies;
       paru={{ packages_pending_paru_policy }}, script={{ packages_pending_script_policy }}.
       report cannot authorize completion; use the read-only package plan exporter for reporting.
+
+- name: Reject unknown capability declarations before package actions
+  ansible.builtin.assert:
+    that:
+      - host_capabilities | difference((packages_capability_groups.keys() | list) + (dotfiles_group_capability_map.keys() | list) + ['battery', 'apple_keyboard', 'docker']) | length == 0
+    fail_msg: >-
+      Host '{{ inventory_hostname }}' declares unrecognized capabilities:
+      {{ host_capabilities | difference((packages_capability_groups.keys() | list) + (dotfiles_group_capability_map.keys() | list) + ['battery', 'apple_keyboard', 'docker']) | join(', ') }}.
+      No package or role owner has been selected for them.
+
+- name: Reject duplicate manual selectors for inventory-derived package groups
+  ansible.builtin.assert:
+    that:
+      - host_profile_packages | intersect((packages_capability_groups.values() | list) + ['hardware_amd_gpu', 'sddm']) | length == 0
+    fail_msg: "Select optional hardware and display-manager groups through inventory capabilities, GPU stack and display_manager, not host_profile_packages."
+
+- name: Reject contradictory hardware selections before package actions
+  ansible.builtin.assert:
+    that:
+      - (hyprlock_fingerprint | default(false)) is boolean
+      - not (hyprlock_fingerprint | default(false)) or (host_desktop_stack == 'hyprland' and 'fingerprint' in host_capabilities)
+      - (fingerprint_pam_services | default([])) | type_debug == 'list'
+      - (fingerprint_pam_services | default([])) | length == 0
+      - fingerprint_hyprlock_pam_source is not defined
+      - fingerprint_pam_line is not defined
+      - fingerprint_pam_targets_base is not defined
+      - fingerprint_pam_targets_by_display_manager is not defined
+      - fingerprint_pam_excluded_targets_by_display_manager is not defined
+      - "'power_profiles' not in host_capabilities or host_capabilities | intersect(['tlp', 'asus']) | length == 0"
+      - "'power_profiles' not in host_capabilities or host_desktop_stack == 'hyprland'"
+      - "('power_profiles' in host_capabilities) == ((thermal_control_backend | default('none')) == 'ppd')"
+      - sddm_enabled is not defined or ((sddm_enabled | bool) == (display_manager == 'sddm'))
+      - "'asus' not in host_capabilities or (host_role == 'laptop' and host_platform_family == 'arch')"
+      - "'asus' not in host_capabilities or (asus_laptop_managed_paths | default([]) | length > 0)"
+      - "'asus' not in host_capabilities or (asus_laptop_kernel_param_string | default('') | trim | length > 0)"
+      - "'amd-gpu' not in host_gpu_stack or (amd_gpu_managed_files | default({})).get('modprobe', []) | length > 0"
+      - "'amd-gpu' not in host_gpu_stack or (amd_gpu_host_payload_root | default('') | length > 0)"
+      - "'tlp' not in host_capabilities or (tlp_config_source | default('') | length > 0 and tlp_config_name | default('') is match('^[A-Za-z0-9][A-Za-z0-9_.-]*[.]conf$'))"
+      - "'laptop_hardware_tools' not in host_capabilities or host_role == 'laptop'"
+      - "'amd_gpu_tools' not in host_capabilities or 'amd-gpu' in host_gpu_stack"
+      - "'libinput_gestures' not in host_capabilities or host_desktop_stack == 'hyprland'"
+      - "'bluetooth_ui' not in host_capabilities or host_desktop_stack == 'hyprland'"
+      - "'apple_keyboard' not in host_capabilities or host_desktop_stack == 'hyprland'"
+      - host_gpu_stack | difference(dotfiles_group_gpu_map.keys() | list) | length == 0
+    fail_msg: >-
+      Hardware, graphics or power declarations conflict or are unsupported.
+      Fingerprint PAM service opt-ins and legacy PAM overrides have no safe
+      managed provider. No packages may be changed.
+
+- name: Admit only optional hardware with established provider and device ownership
+  ansible.builtin.import_tasks: optional-hardware-preflight.yml

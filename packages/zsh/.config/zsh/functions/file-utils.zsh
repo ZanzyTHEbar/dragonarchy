@@ -5,45 +5,17 @@
 # This file contains a collection of functions for file operations and utilities.
 #
 
-# Get dotfiles root and source logging utilities
-# ${(%):-%x} resolves to the current sourced file in zsh. Fall back to $0 for
-# linting or non-sourced execution contexts.
-SOURCE_PATH="${(%):-%x}"
-if [[ -z "$SOURCE_PATH" ]]; then
-    SOURCE_PATH="$0"
-fi
-if [[ -n "$SOURCE_PATH" && "$SOURCE_PATH" != -* ]]; then
-    DOTFILES_ROOT="${SOURCE_PATH:A:h:h:h:h:h:h}"  # Go up 6 levels from packages/zsh/.config/zsh/functions/ to repo root
-fi
-if [[ -z "${DOTFILES_ROOT:-}" || ! -f "${DOTFILES_ROOT}/scripts/lib/logging.sh" ]]; then
-    for candidate in "$HOME/.dotfiles-profile/current" "$HOME/dotfiles"; do
-        if [[ -f "$candidate/scripts/lib/logging.sh" ]]; then
-            DOTFILES_ROOT="$candidate"
-            break
-        fi
-    done
-fi
-if [[ -n "${DOTFILES_ROOT:-}" && -f "$DOTFILES_ROOT/scripts/lib/logging.sh" ]]; then
-    # shellcheck disable=SC1091  # Runtime-resolved path to logging library
-    source "$DOTFILES_ROOT/scripts/lib/logging.sh"
-else
-    log_error() { print -u2 -- "[ERROR] $*"; }
-    log_info() { print -- "[INFO] $*"; }
-    log_success() { print -- "[SUCCESS] $*"; }
-fi
-
-
 # Smart move that creates directories and moves files
 smv() {
     if [[ $# -ne 2 ]]; then
-        log_error "Usage: smv <source> <destination>"
+        print -u2 -- "[ERROR] Usage: smv <source> <destination>"
         return 1
     fi
     
     local dest_dir="$(dirname "$2")"
     
     if [[ ! -d "$dest_dir" ]]; then
-        log_info "Creating directory: $dest_dir"
+        print -- "[INFO] Creating directory: $dest_dir"
         mkdir -p "$dest_dir"
     fi
     
@@ -53,14 +25,14 @@ smv() {
 # Smart copy that creates directories and copies files  
 smartcp() {
     if [[ $# -ne 2 ]]; then
-        log_error "Usage: scp <source> <destination>"
+        print -u2 -- "[ERROR] Usage: scp <source> <destination>"
         return 1
     fi
     
     local dest_dir="$(dirname "$2")"
     
     if [[ ! -d "$dest_dir" ]]; then
-        log_info "Creating directory: $dest_dir"
+        print -- "[INFO] Creating directory: $dest_dir"
         mkdir -p "$dest_dir"
     fi
     
@@ -70,20 +42,20 @@ smartcp() {
 # Find and replace in files
 findreplace() {
     if [[ $# -ne 2 ]]; then
-        log_error "Usage: findreplace <search_pattern> <replace_pattern>"
+        print -u2 -- "[ERROR] Usage: findreplace <search_pattern> <replace_pattern>"
         echo "This will replace all occurrences in current directory recursively"
         return 1
     fi
     
-    log_info "Replacing '$1' with '$2' in all files recursively..."
+    print -- "[INFO] Replacing '$1' with '$2' in all files recursively..."
     find . -type f -not -path './.git/*' -exec sed -i "s/$1/$2/g" {} +
-    log_success "Replacement complete."
+    print -- "[SUCCESS] Replacement complete."
 }
 
 # Create directory and cd into it
 mkcd() {
     if [[ $# -ne 1 ]]; then
-        log_error "Usage: mkcd <directory_name>"
+        print -u2 -- "[ERROR] Usage: mkcd <directory_name>"
         return 1
     fi
     
@@ -93,12 +65,12 @@ mkcd() {
 # Extract archives based on extension
 extract() {
     if [[ $# -ne 1 ]]; then
-        log_error "Usage: extract <archive_file>"
+        print -u2 -- "[ERROR] Usage: extract <archive_file>"
         return 1
     fi
     
     if [[ ! -f "$1" ]]; then
-        log_error "Error: '$1' is not a valid file"
+        print -u2 -- "[ERROR] Error: '$1' is not a valid file"
         return 1
     fi
     
@@ -119,7 +91,7 @@ extract() {
         *.tar.Z)     tar xvZf "$1"    ;;
         *.lzma)      unlzma "$1"      ;;
         *.xz)        unxz "$1"        ;;
-        *)           log_error "Error: '$1' cannot be extracted via extract()" ;;
+        *)           print -u2 -- "[ERROR] Error: '$1' cannot be extracted via extract()" ;;
     esac
 }
 
@@ -131,7 +103,7 @@ dirsize() {
 # Quick backup function
 backup() {
     if [[ $# -ne 1 ]]; then
-        log_error "Usage: backup <file_or_directory>"
+        print -u2 -- "[ERROR] Usage: backup <file_or_directory>"
         return 1
     fi
     
@@ -139,13 +111,13 @@ backup() {
     local backup_name="${1}.backup_${timestamp}"
     
     cp -r "$1" "$backup_name"
-    log_success "Backup created: $backup_name"
+    print -- "[SUCCESS] Backup created: $backup_name"
 }
 
 # Find large files
 findlarge() {
     local size=${1:-100M}
-    log_info "Finding files larger than $size..."
+    print -- "[INFO] Finding files larger than $size..."
     find . -type f -size +$size -exec ls -lh {} \; | awk '{ print $9 ": " $5 }'
 }
 
@@ -167,9 +139,9 @@ trash() {
             local timestamp=$(date +%Y%m%d_%H%M%S)
             local basename=$(basename "$item")
             mv "$item" "$trash_dir/${basename}_${timestamp}"
-            log_success "Moved '$item' to trash"
+            print -- "[SUCCESS] Moved '$item' to trash"
         else
-            log_error "Error: '$item' does not exist"
+            print -u2 -- "[ERROR] Error: '$item' does not exist"
         fi
     done
 }
@@ -179,20 +151,20 @@ untrash() {
     local trash_dir="$HOME/.local/share/Trash/files"
     
     if [[ ! -d "$trash_dir" ]]; then
-        log_error "Trash directory does not exist"
+        print -u2 -- "[ERROR] Trash directory does not exist"
         return 1
     fi
     
-    log_info "Files in trash:"
+    print -- "[INFO] Files in trash:"
     ls -la "$trash_dir"
     
     if [[ $# -eq 1 ]]; then
         local file_to_restore="$1"
         if [[ -e "$trash_dir/$file_to_restore" ]]; then
             mv "$trash_dir/$file_to_restore" .
-            log_success "Restored '$file_to_restore' from trash"
+            print -- "[SUCCESS] Restored '$file_to_restore' from trash"
         else
-            log_error "Error: '$file_to_restore' not found in trash"
+            print -u2 -- "[ERROR] Error: '$file_to_restore' not found in trash"
         fi
     fi
 }
@@ -200,7 +172,7 @@ untrash() {
 # Open file/directory with appropriate application
 open_with() {
     if [[ $# -eq 0 ]]; then
-        log_error "Usage: open_with <file_or_directory> [application]"
+        print -u2 -- "[ERROR] Usage: open_with <file_or_directory> [application]"
         return 1
     fi
     
@@ -208,7 +180,7 @@ open_with() {
     local app="${2:-}"
     
     if [[ ! -e "$file" ]]; then
-        log_error "Error: '$file' does not exist"
+        print -u2 -- "[ERROR] Error: '$file' does not exist"
         return 1
     fi
     
@@ -228,7 +200,7 @@ open_with() {
             fi
             ;;
         *)
-            log_error "Unsupported platform"
+            print -u2 -- "[ERROR] Unsupported platform"
             return 1
             ;;
     esac
@@ -237,7 +209,7 @@ open_with() {
 # Quick file search
 qfind() {
     if [[ $# -eq 0 ]]; then
-        log_error "Usage: qfind <pattern> [directory]"
+        print -u2 -- "[ERROR] Usage: qfind <pattern> [directory]"
         return 1
     fi
     
@@ -250,7 +222,7 @@ qfind() {
 # Quick directory search
 qdir() {
     if [[ $# -eq 0 ]]; then
-        log_error "Usage: qdir <pattern> [directory]"
+        print -u2 -- "[ERROR] Usage: qdir <pattern> [directory]"
         return 1
     fi
     
@@ -338,7 +310,14 @@ ex() {
 
 # Find function for new files
 findFcn() {
-    find . -cnewer "${1}" | ag -v '.config|.cache|.mozilla|.local/share|.git' | cat -n | less
+    if [[ $# -ne 1 ]]; then
+        print -u2 -- "Usage: findnew <reference-file>"
+        return 2
+    fi
+    setopt localoptions pipefail
+    find . -cnewer "$1" |
+        command rg --no-config --text --smart-case --invert-match '.config|.cache|.mozilla|.local/share|.git' |
+        cat -n | less
 }
 
 #######################################################

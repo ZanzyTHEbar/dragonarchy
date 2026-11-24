@@ -1,6 +1,7 @@
 """Validate manifests and plan native chezmoi source entries without mutation."""
 
 import fnmatch
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -41,6 +42,11 @@ def source_root(value):
 SCRIPT_PAYLOADS = frozenset({
     'scripts/theme-manager/screenshot',
     'scripts/theme-manager/screenrecord',
+    'scripts/theme-manager/font-menu',
+    'scripts/theme-manager/cursors/cursor-menu',
+    'scripts/hardware/thermal-profile-cycle',
+    'scripts/hardware/battery-monitor',
+    'scripts/hardware/power-saving-mode',
     'scripts/theme-manager/toggle-idle',
     'scripts/theme-manager/idle-status',
     'scripts/theme-manager/power-menu',
@@ -48,7 +54,6 @@ SCRIPT_PAYLOADS = frozenset({
     'scripts/theme-manager/lib/wallpaper-utils.sh',
     'scripts/theme-manager/wallpaper-run',
     'scripts/theme-manager/wallpaper-apply',
-    'scripts/theme-manager/wayle-theme-apply',
     'scripts/theme-manager/theme-apply',
     'scripts/theme-manager/theme-preview',
     'scripts/theme-manager/theme-preview-revert',
@@ -66,9 +71,9 @@ SCRIPT_PAYLOADS = frozenset({
     'scripts/theme-manager/generate-kitty-themes',
     'scripts/theme-manager/generate-gtk-themes',
     'scripts/theme-manager/generate-btop-themes',
-    'scripts/theme-manager/generate-swaync-themes',
     'scripts/theme-manager/generate-clipse-themes',
     'scripts/theme-manager/generate-walker-themes',
+    'scripts/theme-manager/generate-pleamar-themes',
     'scripts/theme-manager/keybindings-menu',
     'scripts/theme-manager/lib/theme-utils.sh',
     'scripts/walker/walker-clipboard',
@@ -78,10 +83,112 @@ SCRIPT_PAYLOADS = frozenset({
     'scripts/utilities/clipse-wrapper',
     'scripts/utilities/launch-clipse.sh',
     'scripts/utilities/keyboard-layout',
+    'scripts/utilities/web-apps',
+    'scripts/utilities/moonlight-media',
     'scripts/hardware/disk-usage',
     'scripts/hardware/thermals',
     'scripts/theme-manager/dynamic-monitors',
 })
+
+# Remote entrypoint import closure. Keep this explicit: unrelated local Python
+# files, including untracked files and symlinks, are never transport inputs.
+REMOTE_COMPONENTS = (
+    'infra/chezmoi/bin/chezmoi-sync',
+    'infra/chezmoi/lib/sync_manifest.py', 'infra/chezmoi/lib/sync_engine.py',
+    'infra/chezmoi/lib/host_selection.py', 'infra/chezmoi/lib/guarded_apply.py',
+    'infra/chezmoi/lib/target_exchange.py', 'infra/chezmoi/lib/target_recovery.py',
+    'infra/chezmoi/lib/cutover_plan.py', 'infra/chezmoi/lib/cutover_review.py',
+    'infra/chezmoi/lib/source_recovery.py', 'scripts/lib/target-tuple.py',
+)
+REVIEW_COMPONENTS = (
+    'infra/chezmoi/bin/chezmoi-cutover-plan', 'infra/chezmoi/bin/chezmoi-cutover-review',
+    'infra/chezmoi/bin/chezmoi-source-recovery', 'infra/chezmoi/bin/chezmoi-source-render',
+    'infra/chezmoi/bin/chezmoi-source-candidate', 'infra/chezmoi/bin/chezmoi-source-merge',
+    'infra/chezmoi/bin/chezmoi-source-transition', 'infra/chezmoi/bin/chezmoi-target-recovery',
+    'infra/chezmoi/bin/chezmoi-target-exchange',
+    'infra/chezmoi/lib/review_bundle.py', 'infra/chezmoi/lib/source_render.py',
+    'infra/chezmoi/lib/source_candidate.py', 'infra/chezmoi/lib/source_merge.py',
+    'infra/chezmoi/lib/source_transition.py',
+)
+
+
+def bundle_paths(repo, manifests, entries, reviewed):
+    paths = {str(path.relative_to(repo)) for path in manifests}
+    paths.update(str(path.relative_to(repo)) for path, _ in entries.values())
+    paths.update(REMOTE_COMPONENTS)
+    if reviewed:
+        paths.update(REVIEW_COMPONENTS)
+    paths.add('infra/chezmoi/host-selection.json')
+    for path in tuple(paths):
+        parts = path.split('/')
+        paths.update('/'.join(parts[:index]) for index in range(1, len(parts)))
+    return paths
+
+
+def capture_bundle_inventory(repo, expected, *, allow_receipt=False):
+    """Inspect exactly the allowlisted names without following bundle links."""
+    found = set()
+    records = []
+
+    def signature(info):
+        return tuple(getattr(info, 'st_' + field) for field in
+                     ('dev', 'ino', 'mode', 'uid', 'gid', 'nlink', 'size', 'mtime_ns', 'ctime_ns'))
+
+    def walk(fd, prefix=''):
+        with os.scandir(fd) as scan:
+            names = sorted((item.name for item in scan), key=os.fsencode)
+        for name in names:
+            rel = prefix + '/' + name if prefix else name
+            if allow_receipt and rel == 'infra/chezmoi/review-bundle.json':
+                continue
+            require(rel in expected, 'Unknown bundle artifact; retain and inspect')
+            before = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            item = {'path': rel, 'mode': stat.S_IMODE(before.st_mode)}
+            if stat.S_ISLNK(before.st_mode):
+                require(not os.listxattr(repo / rel, follow_symlinks=False),
+                        'Bundle symlink ACLs/xattrs unsupported')
+                item.update(kind='symlink', link=os.readlink(name, dir_fd=fd))
+            else:
+                require(stat.S_ISDIR(before.st_mode) or stat.S_ISREG(before.st_mode),
+                        'Unsupported bundle artifact')
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME
+                if stat.S_ISDIR(before.st_mode):
+                    flags |= os.O_DIRECTORY
+                child = os.open(name, flags, dir_fd=fd)
+                try:
+                    require(signature(before) == signature(os.fstat(child)) and not os.listxattr(child),
+                            'Bundle artifact metadata changed or is unsupported')
+                    if stat.S_ISDIR(before.st_mode):
+                        item['kind'] = 'directory'
+                    else:
+                        require(stat.S_ISREG(before.st_mode), 'Unsupported bundle artifact')
+                        checksum = hashlib.sha256()
+                        while block := os.read(child, 1024 * 1024):
+                            checksum.update(block)
+                        item.update(kind='regular', sha256=checksum.hexdigest())
+                    found.add(rel)
+                    records.append(item)
+                    if stat.S_ISDIR(before.st_mode):
+                        walk(child, rel)
+                    require(signature(before) == signature(os.fstat(child)),
+                            'Bundle artifact changed during inspection')
+                finally:
+                    os.close(child)
+                require(signature(before) == signature(os.stat(name, dir_fd=fd, follow_symlinks=False)),
+                        'Bundle artifact changed during inspection')
+                continue
+            require(signature(before) == signature(os.stat(name, dir_fd=fd, follow_symlinks=False)),
+                    'Bundle link changed during inspection')
+            found.add(rel)
+            records.append(item)
+
+    root = os.open(repo, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        walk(root)
+    finally:
+        os.close(root)
+    require(found == expected, 'Missing bundle artifact')
+    return records
 
 
 def allowed_source(source, host):
@@ -240,22 +347,23 @@ def plan(repo, manifests, host, root):
 
     entries = {}
 
-    def walk(path, target, logical, include=True):
+    def walk(path, target, logical):
         entry_kind = kind(path)
         destination(root, target)
         if normalized(target) in excludes:
             return
         safe_entry(path, entry_kind, target, root)
-        if include:
-            require(target not in entries, f'Duplicate rendered destination: {target}')
-            entries[target] = (path, entry_kind)
+        require(target not in entries, f'Duplicate rendered destination: {target}')
+        entries[target] = (path, entry_kind)
         if entry_kind == 'directory':
             require(os.access(path, os.R_OK | os.X_OK), f'Directory is not readable/searchable: {path}')
             for child in sorted(path.iterdir()):
-                child_kind = kind(child)
                 child_logical = logical + '/' + child.name
+                if child_logical in overrides:
+                    continue
+                child_kind = kind(child)
                 walk(child, target + '/' + prefix(child, child_kind) + encode(child.name),
-                     child_logical, include and child_logical not in overrides)
+                     child_logical)
 
     for _, source, target, entry_kind in records:
         if entry_kind is None:

@@ -1,0 +1,25 @@
+---
+# These declarations currently dispatch roles whose hardware-specific providers
+# are not established. Reject only the selected unsupported capabilities.
+- name: Require an established Intel GPU generation and provider
+  ansible.builtin.assert:
+    that: "'intel' not in (host_gpu_stack | default([]))"
+    fail_msg: >-
+      The Intel GPU role assumes i915, but no generation-specific native
+      package and device contract is selected. Do not change packages or boot
+      configuration until the target's driver and provider are established.
+
+- name: Require an established NVIDIA driver and payload provider
+  ansible.builtin.assert:
+    that: "'nvidia' not in (host_gpu_stack | default([]))"
+    fail_msg: >-
+      The NVIDIA role assumes a proprietary driver and host-specific modprobe
+      files; no compatible device, kernel and package provider is established.
+      Arch's current nvidia-dkms provider is not that assumed proprietary stack.
+
+- name: Require an established AIO device and service owner
+  ansible.builtin.assert:
+    that: "'aio-cooler' not in (host_capabilities | default([]))"
+    fail_msg: >-
+      The AIO role only has archived device-specific services and no admitted
+      device, payload and cooling-policy owner. Preserve existing cooling state.

@@ -1,0 +1,5 @@
+---
+# Selecting nemo_share in host_profile_packages opts into the usershare service.
+# This permits the Nemo guest checkbox; it does not create or expose a share.
+# Authentication, guest mapping and individual share definitions remain personal.
+samba_usershare_allow_guests: true

@@ -34,7 +34,6 @@ MANIFEST_FILE="${SCRIPT_DIR}/deps.manifest.toml"
 FORCE_CURSOR_INSTALL=false
 SKIP_CURSOR_INSTALL=false
 KEEP_GIT_HYPRLAND=false
-RUN_SETUP_SCRIPTS=true
 BUNDLE_NAME=""
 PKGSOLVE_MODE="strict"
 ENABLE_VENDOR_CREATIVE=false
@@ -54,7 +53,7 @@ declare -A PACKAGE_MANAGER_INSTALLER=(
 )
 
 declare -A PACKAGE_MANAGER_SELECTOR=(
-    [pacman]="core_cli,dev,fonts,host_,laptop_power_tlp,hyprland_,sddm,fingerprint,openfortivpn"
+    [pacman]="core_cli,dev,fonts,host_,laptop_power_tlp,hyprland_,sddm,fingerprint"
     [paru]="gui,fonts,host_,hyprland_"
     [apt]="*"
     [script]="*"
@@ -65,7 +64,11 @@ manifest_validate() {
         log_error "Deps manifest not found: $MANIFEST_FILE"
         return 1
     fi
-    return 0
+    if ! command -v jq >/dev/null 2>&1; then
+        log_error "jq is required on PATH; install it on the controller before continuing"
+        return 1
+    fi
+    manifest_yq_resolve_bin >/dev/null
 }
 
 feature_csv_for_host() {
@@ -86,7 +89,7 @@ feature_csv_for_host() {
 
     local platform_features=()
     local platform_feature_csv
-    platform_feature_csv="$(platform_feature_csv)"
+    platform_feature_csv="$(platform_feature_csv)" || return 1
     if [[ -n "$platform_feature_csv" ]]; then
         local IFS=','
         read -r -a platform_features <<< "$platform_feature_csv"
@@ -113,29 +116,6 @@ current_platform_provider_track() {
     platform_provider_track "$(detect_platform)"
 }
 
-ensure_ubuntu_universe_enabled() {
-    local platform_id="${1:-$(detect_platform)}"
-    local track="${2:-$(platform_provider_track "$platform_id")}"
-
-    if [[ "$track" != "ubuntu_hyprland_archive" ]]; then
-        return 0
-    fi
-
-    if [[ "$platform_id" != "ubuntu" ]]; then
-        log_info "Ubuntu-family Hyprland archive track detected on derivative '${platform_id}'; assuming required archive components are already configured"
-        return 0
-    fi
-
-    log_info "Ensuring Ubuntu universe repository is enabled for Hyprland archive packages..."
-    if ! command_exists add-apt-repository; then
-        sudo env DEBIAN_FRONTEND=noninteractive apt-get update
-        sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common
-    fi
-
-    sudo add-apt-repository -y universe >/dev/null
-    APT_UPDATED=false
-}
-
 pkgsolve_artifact_dir() {
     local host_label="${1:-generic}"
     local bundle_label="${BUNDLE_NAME:-all}"
@@ -144,69 +124,6 @@ pkgsolve_artifact_dir() {
         return 0
     fi
     printf '%s\n' "${REPO_ROOT}/.artifacts/pkgsolve/debian/${host_label}-${bundle_label}"
-}
-
-pkgsolve_cargo_available() {
-    if [[ -n "${PKGSOLVE_CARGO:-}" && -x "${PKGSOLVE_CARGO}" ]]; then
-        return 0
-    fi
-
-    if command_exists cargo; then
-        return 0
-    fi
-
-    pkgsolve_user_cargo_available
-}
-
-pkgsolve_user_cargo_available() {
-    if [[ -n "${PKGSOLVE_CARGO:-}" && -x "${PKGSOLVE_CARGO}" ]]; then
-        return 0
-    fi
-
-    local user_cargo="${HOME}/.cargo/bin/cargo"
-    if [[ -x "$user_cargo" ]]; then
-        export PATH="${HOME}/.cargo/bin:${PATH}"
-        return 0
-    fi
-
-    return 1
-}
-
-bootstrap_pkgsolve_build_toolchain() {
-    local platform_id
-    platform_id="$(detect_platform)"
-    if ! platform_is_debian_family "$platform_id"; then
-        if pkgsolve_cargo_available; then
-            return 0
-        fi
-        return 1
-    fi
-
-    # Debian stable can ship a Cargo too old for this repo's lockfile, so prefer
-    # rustup/user Cargo unless the caller explicitly supplied PKGSOLVE_CARGO.
-    if pkgsolve_user_cargo_available; then
-        return 0
-    fi
-
-    log_info "Bootstrapping Rust toolchain for pkgsolve..." >&2
-    ensure_apt_repositories_updated >&2 || return 1
-    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
-        build-essential \
-        ca-certificates \
-        curl \
-        pkg-config >&2 || return 1
-
-    export PATH="${HOME}/.cargo/bin:${PATH}"
-
-    if command_exists rustup; then
-        rustup toolchain install stable --profile minimal --no-self-update >&2 || return 1
-        rustup default stable >&2 || return 1
-    else
-        curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
-            | sh -s -- -y --profile minimal --default-toolchain stable >&2 || return 1
-    fi
-
-    pkgsolve_cargo_available || return 1
 }
 
 resolve_pkgsolve_bin() {
@@ -227,16 +144,6 @@ resolve_pkgsolve_bin() {
         return 0
     fi
 
-    local build_script="${REPO_ROOT}/scripts/tools/build-pkgsolve.sh"
-    if [[ -f "$build_script" ]]; then
-        if ! bootstrap_pkgsolve_build_toolchain; then
-            log_error "cargo is not available and automatic pkgsolve toolchain bootstrap failed" >&2
-            return 1
-        fi
-        bash "$build_script" || return 1
-        return 0
-    fi
-
     return 1
 }
 
@@ -246,7 +153,7 @@ ensure_apt_repositories_updated() {
     fi
 
     log_info "Updating apt repositories..."
-    sudo env DEBIAN_FRONTEND=noninteractive apt-get update
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get update || return 1
     APT_UPDATED=true
 }
 
@@ -260,14 +167,16 @@ install_apt_from_plan() {
         return 1
     fi
 
-    local plan_items=()
-    mapfile -t plan_items < <(awk 'NF { print $0 }' "$apt_plan_file")
+    local plan_items=() plan_content
+    if ! plan_content=$(awk 'NF { print $0 }' "$apt_plan_file"); then
+        log_error "Unable to read verified APT plan: $apt_plan_file"
+        return 1
+    fi
+    [[ -z "$plan_content" ]] || mapfile -t plan_items <<< "$plan_content"
     if [[ ${#plan_items[@]} -eq 0 ]]; then
         log_info "Verified APT plan is empty (nothing to install)"
         return 0
     fi
-
-    ensure_apt_repositories_updated
 
     local apt_cmd=(
         sudo env DEBIAN_FRONTEND=noninteractive
@@ -295,13 +204,44 @@ pkgsolve_resolve_and_verify_debian_plan() {
         return 1
     fi
 
+    if [[ "$PKGSOLVE_MODE" != "strict" ]]; then
+        log_error "Debian --best-effort cannot install a partial selected plan; use strict resolution"
+        return 1
+    fi
+    # The shell's SDDM host override is not understood by pkgsolve's bundle
+    # selection. Refuse an active extra APT group rather than omit it.
+    if [[ -n "$BUNDLE_NAME" && -n "$host" && -z "${BUNDLE_GROUP_SET[sddm]:-}" ]] \
+        && is_sddm_host "$HOSTS_DIR" "$host"; then
+        local sddm_packages
+        sddm_packages=$(manifest_group_packages "$MANIFEST_FILE" debian apt sddm "$host" "$feature_csv") || return 1
+        if [[ -n "$sddm_packages" ]]; then
+            log_error "Selected SDDM host override is not in bundle '$BUNDLE_NAME'; pkgsolve cannot resolve that extra APT group"
+            return 1
+        fi
+    fi
+    if ! command_exists apt-cache || ! command_exists apt-get; then
+        log_error "Debian plan resolution requires apt-cache and apt-get on PATH"
+        return 1
+    fi
+    # This legacy path supports the standard APT lists location only. A package
+    # index is necessary, but does not prove all selected repositories are present.
+    local index found_index=false
+    for index in /var/lib/apt/lists/*_Packages /var/lib/apt/lists/*_Packages.{lz4,gz,xz}; do
+        if [[ -f "$index" && -r "$index" && -s "$index" ]]; then
+            found_index=true
+            break
+        fi
+    done
+    if [[ "$found_index" != "true" ]]; then
+        log_error "No readable package index in /var/lib/apt/lists; configure repositories and metadata through the managed owner before retrying (custom lists paths are not supported by this prerequisite)"
+        return 1
+    fi
+
     local artifact_root resolve_dir verify_dir
     artifact_root="$(pkgsolve_artifact_dir "${host:-generic}")"
     resolve_dir="${artifact_root}/resolve"
     verify_dir="${artifact_root}/verify"
     mkdir -p "$resolve_dir" "$verify_dir"
-
-    ensure_apt_repositories_updated
 
     local resolve_args=(
         "$pkgsolve_bin" resolve
@@ -316,10 +256,6 @@ pkgsolve_resolve_and_verify_debian_plan() {
     if [[ -n "$BUNDLE_NAME" ]]; then
         resolve_args+=(--bundle "$BUNDLE_NAME")
     fi
-    if [[ "$PKGSOLVE_MODE" == "best-effort" ]]; then
-        resolve_args+=(--best-effort)
-    fi
-
     local feature
     local IFS=','
     read -r -a feature_list <<< "$feature_csv"
@@ -329,7 +265,7 @@ pkgsolve_resolve_and_verify_debian_plan() {
 
     log_info "Resolving Debian package plan with pkgsolve..."
     if ! "${resolve_args[@]}"; then
-        log_error "pkgsolve resolve failed; inspect artifacts under $resolve_dir"
+        log_error "pkgsolve resolve failed; selected packages or versions may be absent from configured metadata; inspect $resolve_dir"
         return 1
     fi
 
@@ -351,9 +287,6 @@ _bundle_allows_group() {
     if [[ "$group" == "sddm" ]] && [[ -n "$host" ]] && is_sddm_host "$HOSTS_DIR" "$host" >/dev/null 2>&1; then
         return 0
     fi
-    if [[ ${#BUNDLE_GROUP_SET[@]} -eq 0 ]]; then
-        load_bundle_group_set "$BUNDLE_NAME"
-    fi
     [[ -n "${BUNDLE_GROUP_SET[$group]:-}" ]] && return 0
     return 1
 }
@@ -368,8 +301,9 @@ load_bundle_group_set() {
         return 0
     fi
 
-    local groups=()
-    mapfile -t groups < <(manifest_bundle_groups "$MANIFEST_FILE" "$bundle")
+    local groups=() values
+    values=$(manifest_bundle_groups "$MANIFEST_FILE" "$bundle") || return 1
+    mapfile -t groups <<< "$values"
     local group
     for group in "${groups[@]}"; do
         [[ -z "$group" ]] && continue
@@ -391,8 +325,9 @@ install_manifest_group() {
         return 0
     fi
 
-    local pkgs=()
-    mapfile -t pkgs < <(manifest_group_packages "$MANIFEST_FILE" "$platform" "$manager" "$group" "$host" "$feature_csv")
+    local pkgs=() values
+    values=$(manifest_group_packages "$MANIFEST_FILE" "$platform" "$manager" "$group" "$host" "$feature_csv") || return 1
+    [[ -z "$values" ]] || mapfile -t pkgs <<< "$values"
 
     if [[ ${#pkgs[@]} -eq 0 ]]; then
         log_info "No packages for ${platform}/${manager}/${group} (skipping)"
@@ -435,7 +370,6 @@ install_manifest_group() {
     fi
 
     "$installer_fn" "${pkgs[@]}"
-    return 0
 }
 
 install_manifest_groups_by_prefix() {
@@ -447,14 +381,15 @@ install_manifest_groups_by_prefix() {
     local host="${5:-}"
     local feature_csv="${6:-}"
 
-    local groups=()
-    mapfile -t groups < <(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform}.${manager} | keys | .[]" | sort)
+    local groups=() values
+    values=$(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform}.${manager} | keys | .[]" | sort) || return 1
+    mapfile -t groups <<< "$values"
 
     local group
     for group in "${groups[@]}"; do
         [[ -z "$group" || "$group" == "null" ]] && continue
         [[ "$group" != "${prefix}"* ]] && continue
-        install_manifest_group "$platform" "$manager" "$group" "$installer_fn" "$host" "$feature_csv"
+        install_manifest_group "$platform" "$manager" "$group" "$installer_fn" "$host" "$feature_csv" || return 1
     done
 }
 
@@ -467,8 +402,8 @@ install_manager_group_batches() {
 
     local installer_fn="${PACKAGE_MANAGER_INSTALLER[$manager]:-}"
     if [[ -z "$installer_fn" ]]; then
-        log_warning "No package manager adapter configured for '$manager', skipping"
-        return 0
+        log_error "No package manager adapter configured for '$manager'"
+        return 1
     fi
 
     local selector="${PACKAGE_MANAGER_SELECTOR[$manager]:-*}"
@@ -476,13 +411,14 @@ install_manager_group_batches() {
         selector="*"
     fi
     if [[ -z "$selector" || "$selector" == "*" ]]; then
-        local groups=()
-        mapfile -t groups < <(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform}.${manager} | keys | .[]" | sort)
+        local groups=() values
+        values=$(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform}.${manager} | keys | .[]" | sort) || return 1
+        mapfile -t groups <<< "$values"
 
         local group
         for group in "${groups[@]}"; do
             [[ -z "$group" || "$group" == "null" ]] && continue
-            install_manifest_group "$platform" "$manager" "$group" "$installer_fn" "$host" "$feature_csv"
+            install_manifest_group "$platform" "$manager" "$group" "$installer_fn" "$host" "$feature_csv" || return 1
         done
         return 0
     fi
@@ -494,7 +430,7 @@ install_manager_group_batches() {
     local selected_prefix
     for selected_prefix in "${selectors[@]}"; do
         [[ -z "$selected_prefix" ]] && continue
-        install_manifest_groups_by_prefix "$platform" "$manager" "$selected_prefix" "$installer_fn" "$host" "$feature_csv"
+        install_manifest_groups_by_prefix "$platform" "$manager" "$selected_prefix" "$installer_fn" "$host" "$feature_csv" || return 1
     done
 }
 
@@ -509,8 +445,9 @@ install_platform_manager_batches() {
     local manager_args=("$@")
 
     if [[ "${#manager_args[@]}" -eq 0 ]]; then
-        local discovered_managers=()
-        mapfile -t discovered_managers < <(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform} | keys | .[]" | sort)
+        local discovered_managers=() values
+        values=$(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform} | keys | .[]" | sort) || return 1
+        mapfile -t discovered_managers <<< "$values"
         manager_args=()
         local discovered_manager
         for discovered_manager in "${discovered_managers[@]}"; do
@@ -528,41 +465,103 @@ install_platform_manager_batches() {
 
     local manager
     for manager in "${manager_args[@]}"; do
-        install_manager_group_batches "$platform" "$manager" "$host" "$feature_csv"
+        install_manager_group_batches "$platform" "$manager" "$host" "$feature_csv" || return 1
     done
 }
 
-validate_manifest_managers_for_platform() {
-    # Args: platform
-    local platform="$1"
-
-    local manifest_managers=()
-    mapfile -t manifest_managers < <(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform} | keys | .[]" | sort)
-
-    local configured_count=0
-    local missing_adapter=0
-    local manager
-
-    for manager in "${manifest_managers[@]}"; do
-        [[ -z "$manager" || "$manager" == "null" ]] && continue
-
-        if [[ -z "${PACKAGE_MANAGER_INSTALLER[$manager]:-}" ]]; then
-            log_warning "No adapter registered for manager '$manager' on platform '$platform'; skipping."
-            missing_adapter=1
-            continue
-        fi
-        configured_count=$((configured_count + 1))
+# Mirror the manager's no-bundle prefix policy and the shared bundle filter.
+manager_selects_group() {
+    local manager="$1" group="$2" host="$3"
+    _bundle_allows_group "$group" "$host" || return 1
+    [[ -n "$BUNDLE_NAME" ]] && return 0
+    local selector="${PACKAGE_MANAGER_SELECTOR[$manager]:-*}" prefix
+    [[ "$selector" == "*" || -z "$selector" ]] && return 0
+    local prefixes=()
+    local IFS=','
+    read -r -a prefixes <<< "$selector"
+    for prefix in "${prefixes[@]}"; do
+        [[ -n "$prefix" && "$group" == "$prefix"* ]] && return 0
     done
+    return 1
+}
 
-    if [[ "$configured_count" -eq 0 ]]; then
-        log_error "No supported package manager adapters found for platform '$platform'."
+# Check every selected tier before repositories, packages, or bootstrap actions.
+# Script providers use the same dispatch table as installation, not installed bytes.
+preflight_selected_providers() {
+    local platform="$1" host="$2" feature_csv="$3"
+    local kind values manager group package field field_type element_type missing=0
+    local managers=() groups=()
+    kind=$(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform} | type") || return 1
+    if [[ "$kind" != "!!map" ]]; then
+        log_error "Manifest platform '${platform}' is missing or not a map"
         return 1
     fi
-
-    if [[ "$missing_adapter" -eq 1 ]]; then
-        log_warning "One or more managers in '$platform' manifest do not have adapters yet."
-    fi
-    return 0
+    values=$(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform} | keys | .[]") || return 1
+    mapfile -t managers <<< "$values"
+    for manager in "${managers[@]}"; do
+        if [[ ! "$manager" =~ ^[A-Za-z0-9_]+$ ]]; then
+            log_error "Invalid manifest manager '${manager}'"
+            return 1
+        fi
+        kind=$(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform}.${manager} | type") || return 1
+        [[ "$kind" == "!!map" ]] || { log_error "Manifest manager '${manager}' is not a map"; return 1; }
+        values=$(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform}.${manager} | keys | .[]") || return 1
+        groups=()
+        [[ -z "$values" ]] || mapfile -t groups <<< "$values"
+        for group in "${groups[@]}"; do
+            if [[ ! "$group" =~ ^[A-Za-z0-9_]+$ ]]; then
+                log_error "Invalid manifest group '${group}'"
+                return 1
+            fi
+            manager_selects_group "$manager" "$group" "$host" || continue
+            kind=$(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform}.${manager}.${group} | type") || return 1
+            [[ "$kind" == "!!map" ]] || { log_error "Manifest group '${manager}/${group}' is not a map"; return 1; }
+            for field in packages requires_hosts exclude_hosts requires_features; do
+                field_type=$(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform}.${manager}.${group}.${field} | type") || return 1
+                if [[ "$field_type" != "!!seq" && ( "$field" == "packages" || "$field_type" != "!!null" ) ]]; then
+                    log_error "Manifest field '${manager}/${group}/${field}' must be a list"
+                    return 1
+                fi
+                if [[ "$field_type" == "!!seq" ]]; then
+                    values=$(manifest_yq_query "$MANIFEST_FILE" ".platforms.${platform}.${manager}.${group}.${field}[] | type") || return 1
+                    while IFS= read -r element_type; do
+                        [[ -z "$element_type" || "$element_type" == "!!str" ]] || {
+                            log_error "Manifest field '${manager}/${group}/${field}' contains a non-string"
+                            return 1
+                        }
+                    done <<< "$values"
+                fi
+            done
+            values=$(manifest_group_packages "$MANIFEST_FILE" "$platform" "$manager" "$group" "$host" "$feature_csv") || return 1
+            [[ -n "$values" ]] || continue
+            case "${platform}:${manager}" in
+                arch:pacman|arch:paru|arch:script|debian:apt|debian:script) ;;
+                *)
+                    log_error "No legacy adapter for selected ${platform}/${manager}/${group}: ${values//$'\n'/, }"
+                    missing=1
+                    continue
+                    ;;
+            esac
+            [[ -n "${PACKAGE_MANAGER_INSTALLER[$manager]:-}" ]] && declare -F "${PACKAGE_MANAGER_INSTALLER[$manager]}" >/dev/null || {
+                log_error "Missing legacy adapter for selected ${platform}/${manager}/${group}"
+                missing=1
+                continue
+            }
+            if [[ "$manager" == "script" ]]; then
+                while IFS= read -r package; do
+                    [[ -n "$package" ]] || continue
+                    if ! script_package_provider "$package"; then
+                        log_error "No legacy script provider for required ${platform}/${group}: ${package}"
+                        missing=1
+                    elif [[ "$package" == "passage" ]] && ! run_passage_provider preflight; then
+                        log_error "Passage platform or ownership preflight failed"
+                        missing=1
+                    fi
+                done <<< "$values"
+            fi
+        done
+    done
+    [[ "$missing" == 0 ]]
 }
 
 # Detect if system has -git versions of Hyprland packages installed
@@ -1148,6 +1147,21 @@ install_reaper_app() {
     log_success "REAPER installed successfully"
 }
 
+run_passage_provider() {
+    local action="$1" arch
+    arch="$(uname -m)" || return 1
+    local provider="$REPO_ROOT/infra/ansible/roles/packages/files/passage-provider.py"
+    if [[ "$(id -u)" == 0 ]]; then
+        /usr/bin/python3 "$provider" "$action" "$arch"
+    else
+        sudo /usr/bin/python3 "$provider" "$action" "$arch"
+    fi
+}
+
+install_passage() {
+    run_passage_provider install
+}
+
 script_package_installed() {
     local package_name="$1"
 
@@ -1169,26 +1183,24 @@ script_package_installed() {
     esac
 }
 
-install_script_package() {
-    local package_name="$1"
-
-    case "$package_name" in
-        gum) install_gum_binary ;;
-        gh) install_github_cli_app ;;
-        lazygit) install_lazygit_binary ;;
-        difftastic) install_difftastic_binary ;;
-        mise) install_mise_tool ;;
-        joplin-desktop) install_joplin_app ;;
-        localsend) install_localsend_app ;;
-        vivaldi) install_vivaldi_app ;;
-        visual-studio-code-bin) install_vscode_app stable ;;
-        visual-studio-code-insiders-bin) install_vscode_app insiders ;;
-        reaper) install_reaper_app ;;
-        *)
-            log_error "No script installer is defined for package '${package_name}'"
-            return 1
-            ;;
+script_package_provider() {
+    SCRIPT_PROVIDER=()
+    case "$1" in
+        passage) SCRIPT_PROVIDER=(install_passage) ;;
+        gum) SCRIPT_PROVIDER=(install_gum_binary) ;;
+        gh) SCRIPT_PROVIDER=(install_github_cli_app) ;;
+        lazygit) SCRIPT_PROVIDER=(install_lazygit_binary) ;;
+        difftastic) SCRIPT_PROVIDER=(install_difftastic_binary) ;;
+        mise) SCRIPT_PROVIDER=(install_mise_tool) ;;
+        joplin-desktop) SCRIPT_PROVIDER=(install_joplin_app) ;;
+        localsend) SCRIPT_PROVIDER=(install_localsend_app) ;;
+        vivaldi) SCRIPT_PROVIDER=(install_vivaldi_app) ;;
+        visual-studio-code-bin) SCRIPT_PROVIDER=(install_vscode_app stable) ;;
+        visual-studio-code-insiders-bin) SCRIPT_PROVIDER=(install_vscode_app insiders) ;;
+        reaper) SCRIPT_PROVIDER=(install_reaper_app) ;;
+        *) return 1 ;;
     esac
+    declare -F "${SCRIPT_PROVIDER[0]}" >/dev/null
 }
 
 install_script() {
@@ -1199,165 +1211,23 @@ install_script() {
     for package_name in "$@"; do
         [[ -z "$package_name" ]] && continue
 
+        if ! script_package_provider "$package_name"; then
+            log_error "No script installer is defined for package '${package_name}'"
+            failed_packages+=("$package_name")
+            continue
+        fi
         if script_package_installed "$package_name"; then
             log_info "${package_name} is already installed."
             continue
         fi
 
-        if ! install_script_package "$package_name"; then
+        if ! "${SCRIPT_PROVIDER[@]}"; then
             failed_packages+=("$package_name")
         fi
     done
 
     if [[ ${#failed_packages[@]} -gt 0 ]]; then
         log_error "Script-installed packages failed: ${failed_packages[*]}"
-        return 1
-    fi
-}
-
-# --- Go Installation ---
-get_latest_go_version() {
-    log_info "Checking latest Go version from go.dev..." >&2
-    local latest_version
-    latest_version=$(curl -s https://go.dev/VERSION?m=text | head -n1)
-    
-    if [[ -z "$latest_version" ]]; then
-        log_error "Failed to fetch latest Go version" >&2
-        return 1
-    fi
-    
-    # Remove 'go' prefix if present
-    latest_version=${latest_version#go}
-    echo "$latest_version"
-}
-
-# Compare two version strings (e.g., "1.25.3" vs "1.24.5")
-# Returns 0 if version1 < version2, 1 if version1 >= version2
-version_less_than() {
-    local version1="$1"
-    local version2="$2"
-    
-    # Use sort -V for version comparison
-    # If version1 < version2, version1 will be first in sorted order
-    if [[ "$(printf '%s\n' "$version1" "$version2" | sort -V | head -n1)" == "$version1" ]] && [[ "$version1" != "$version2" ]]; then
-        return 0  # version1 < version2
-    else
-        return 1  # version1 >= version2
-    fi
-}
-
-install_go_from_source() {
-    local platform="$1"
-    local latest_version
-    
-    # Get latest Go version
-    local version_output
-    if ! version_output=$(get_latest_go_version 2>/dev/null) || [[ -z "$version_output" ]]; then
-        log_error "Failed to get latest Go version, falling back to package manager installation"
-        return 1
-    fi
-    latest_version="$version_output"
-    
-    log_info "Latest Go version available: $latest_version"
-    
-    # Check if Go is already installed and compare versions
-    if command_exists go; then
-        local current_version
-        current_version=$(go version | grep -oP 'go\d+\.\d+(?:\.\d+)?' | sed 's/go//')
-        log_info "Found existing Go installation (version: $current_version)"
-        
-        # Compare versions - only upgrade if current version is less than latest
-        if version_less_than "$current_version" "$latest_version"; then
-            log_info "Current version ($current_version) is older than latest ($latest_version). Upgrading..."
-        else
-            log_info "Go is already at the latest version ($current_version). Skipping installation."
-            return 0
-        fi
-        
-        # Remove existing installation
-        if [[ -d "/usr/local/go" ]]; then
-            log_info "Removing existing Go installation from /usr/local/go..."
-            sudo rm -rf /usr/local/go
-        fi
-        
-        # Also remove package manager installed Go if it exists
-        case "$platform" in
-            "arch" | "cachyos" | "manjaro")
-                if pacman -Qi go &>/dev/null; then
-                    log_info "Removing Go from pacman..."
-                    sudo pacman -Rns --noconfirm go
-                fi
-            ;;
-            "ubuntu" | "debian")
-                if dpkg -l | grep -q "^ii.*golang-go"; then
-                    log_info "Removing golang-go from apt..."
-                    sudo apt-get remove --purge -y golang-go
-                fi
-            ;;
-        esac
-    fi
-    
-    # Determine OS and architecture
-    local os_type arch filename download_url
-    case "$(uname -s)" in
-        Linux*) os_type="linux" ;;
-        Darwin*) os_type="darwin" ;;
-        *)
-            log_error "Unsupported OS: $(uname -s)"
-            return 1
-        ;;
-    esac
-    
-    case "$(uname -m)" in
-        x86_64) arch="amd64" ;;
-        aarch64) arch="arm64" ;;
-        arm64) arch="arm64" ;;
-        *)
-            log_error "Unsupported architecture: $(uname -m)"
-            return 1
-        ;;
-    esac
-    
-    filename="go${latest_version}.${os_type}-${arch}.tar.gz"
-    download_url="https://go.dev/dl/${filename}"
-    
-    log_info "Downloading Go $latest_version for ${os_type}-${arch}..."
-    
-    # Try wget first, fallback to curl
-    if command_exists wget; then
-        if ! wget -q "$download_url" -O "/tmp/${filename}"; then
-            log_error "Failed to download Go from $download_url using wget"
-            return 1
-        fi
-        elif command_exists curl; then
-        if ! curl -sL "$download_url" -o "/tmp/${filename}"; then
-            log_error "Failed to download Go from $download_url using curl"
-            return 1
-        fi
-    else
-        log_error "Neither wget nor curl is available for downloading"
-        return 1
-    fi
-    
-    log_info "Extracting Go to /usr/local..."
-    if ! sudo tar -C /usr/local -xzf "/tmp/${filename}"; then
-        log_error "Failed to extract Go archive"
-        rm -f "/tmp/${filename}"
-        return 1
-    fi
-    
-    # Clean up
-    rm -f "/tmp/${filename}"
-    
-    # Verify installation
-    if command_exists /usr/local/go/bin/go; then
-        local installed_version
-        installed_version=$(/usr/local/go/bin/go version | grep -oP 'go\d+\.\d+(?:\.\d+)?' | sed 's/go//')
-        log_success "Go $installed_version installed successfully!"
-        log_info "Go binary location: /usr/local/go/bin/go"
-        return 0
-    else
-        log_error "Go installation verification failed"
         return 1
     fi
 }
@@ -1380,84 +1250,17 @@ install_cursor_app() {
     return 0
 }
 
-# --- Additional Tool Installation (for Debian/source) ---
-install_additional_tools() {
-    log_info "Installing additional tools from source or binary..."
-    local install_dir="$HOME/.local/bin"
-    mkdir -p "$install_dir"
-    
-    # Go tools
-    command_exists go && {
-        log_info "Installing Go tools..."
-        go install github.com/jesseduffield/lazygit@latest
-    }
-    
-    # Binaries
-    command_exists age || {
-        log_info "Installing age binary..."
-        local age_tmp
-        age_tmp=$(mktemp -d)
-        local age_version
-        age_version=$(curl -fsSL "https://api.github.com/repos/FiloSottile/age/releases/latest" | grep '"tag_name"' | head -1 | cut -d'"' -f4)
-        age_version="${age_version:-v1.2.0}"
-        if curl -fsSL "https://github.com/FiloSottile/age/releases/download/${age_version}/age-${age_version}-linux-amd64.tar.gz" | tar -xz -C "$age_tmp" --strip-components=1; then
-            sudo mv "$age_tmp/age" /usr/local/bin/
-            sudo mv "$age_tmp/age-keygen" /usr/local/bin/
-        else
-            log_warning "Failed to download age ${age_version}"
-        fi
-        rm -rf "$age_tmp"
-    }
-    command_exists sops || {
-        log_info "Installing sops binary..."
-        local sops_tmp
-        sops_tmp=$(mktemp)
-        local sops_version
-        sops_version=$(curl -fsSL "https://api.github.com/repos/getsops/sops/releases/latest" | grep '"tag_name"' | head -1 | cut -d'"' -f4)
-        sops_version="${sops_version:-v3.9.4}"
-        if curl -fsSL "https://github.com/getsops/sops/releases/download/${sops_version}/sops-${sops_version}.linux.amd64" -o "$sops_tmp"; then
-            sudo mv "$sops_tmp" /usr/local/bin/sops
-            sudo chmod +x /usr/local/bin/sops
-        else
-            log_warning "Failed to download sops ${sops_version}"
-            rm -f "$sops_tmp"
-        fi
-    }
-}
-
-install_rust_tools() {
-    if command_exists rustup; then
-        log_info "Installing Rust stable toolchain..."
-        rustup toolchain install stable || log_warning "Failed to install Rust toolchain (continuing)"
-        rustup default stable || log_warning "Failed to set default Rust toolchain (continuing)"
-    fi
-    
-    if command_exists cargo; then
-        log_info "Installing Rust tools..."
-        cargo install lsd bat ripgrep zoxide eza dua-cli git-delta || log_warning "Some Rust tools failed to install (continuing)"
-    fi
-}
-
 # --- OS-Specific Installation Functions ---
 install_for_arch() {
     local host="$1"
+    local feature_csv="$2"
     local platform_key="arch"
 
-    manifest_validate
-    manifest_ensure_yq "$platform_key"
-
-    local feature_csv
-    feature_csv=$(feature_csv_for_host "$host")
-    
-    log_info "Updating pacman repositories..." && sudo pacman -Sy
+    log_info "Updating pacman repositories..."
+    sudo pacman -Sy || return 1
 
     # Run package manager adapters with platform policy for non-bundle installs.
-    install_platform_manager_batches "$platform_key" "$host" "$feature_csv"
-    
-    # Install Go from source (latest version; function is idempotent)
-    if ! install_go_from_source "arch"; then
-        log_warning "Failed to install Go from source; continuing without Go"
-    fi
+    install_platform_manager_batches "$platform_key" "$host" "$feature_csv" || return 1
     
     # Automatically detect if this host needs Hyprland packages
     if is_hyprland_host "$HOSTS_DIR" "$host"; then
@@ -1521,14 +1324,6 @@ install_for_arch() {
         fi
 
         if [[ "$skip_hyprland_installs" != "true" ]]; then
-            # Configure rustup BEFORE building AUR packages (some require Rust)
-            if command_exists rustup; then
-                log_info "Configuring Rust toolchain..."
-                rustup toolchain install stable --profile minimal --no-self-update 2>/dev/null || true
-                rustup default stable 2>/dev/null || true
-                log_success "Rust toolchain configured"
-            fi
-
             if command_exists paru && paru -Qi walker-bin &>/dev/null; then
                 log_info "Removing legacy walker-bin package in favour of walker"
                 paru -Rns --noconfirm walker-bin || true
@@ -1565,8 +1360,6 @@ install_for_arch() {
                 paru -Rns --noconfirm "${to_remove[@]}" || true
             fi
 
-            log_info "Installing Rust tools..."
-            install_rust_tools || log_warning "Rust tools installation had issues (continuing)"
         else
             log_warning "Skipping Hyprland stable installs due to --keep-git-hyprland"
         fi
@@ -1597,38 +1390,25 @@ install_for_arch() {
 
 install_for_debian() {
     local host="${1:-}"
+    local feature_csv="$2"
     local platform_key="debian"
     local platform_id
     platform_id="$(detect_platform)"
     local provider_track
     provider_track="$(platform_provider_track "$platform_id")"
 
-    manifest_validate
-    manifest_ensure_yq "$platform_key"
-
-    local feature_csv
-    feature_csv=$(feature_csv_for_host "$host")
-
     log_info "Debian-family support track: ${provider_track}"
     log_info "Platform context: $(platform_summary "$platform_id")"
 
-    ensure_ubuntu_universe_enabled "$platform_id" "$provider_track" || return 1
     if [[ -n "$host" ]] && is_hyprland_host "$HOSTS_DIR" "$host" && ! platform_track_supports_hyprland_archive "$provider_track"; then
         log_warning "Hyprland host '${host}' is on deferred track '${provider_track}'; installer will keep base desktop parity and leave unsupported core components explicit"
     fi
 
-    # Resolve and verify the apt plan before mutating the host.
+    # Resolve and verify against existing APT metadata without refreshing it.
     pkgsolve_resolve_and_verify_debian_plan "$host" "$feature_csv" || return 1
 
     # Script-backed Debian groups still use the existing shell adapter flow.
     install_platform_manager_batches "$platform_key" "$host" "$feature_csv" "script" || return 1
-
-    # Install Go from source (latest version; function is idempotent)
-    if ! install_go_from_source "debian"; then
-        log_warning "Failed to install Go from source; continuing without Go"
-    fi
-
-    install_additional_tools
 
     local should_install_cursor="false"
     if [[ "$SKIP_CURSOR_INSTALL" == "true" ]]; then
@@ -1647,58 +1427,6 @@ install_for_debian() {
 }
 
 # --- Post-Install Setup ---
-setup_development_environments() {
-    log_info "Setting up development environments..."
-
-    local platform
-    platform=$(detect_platform)
-    local platform_key
-    platform_key=$(canonical_platform_key "$platform")
-    
-    # Node.js via fnm
-    command_exists node || {
-        log_info "Installing Node.js via fnm..."
-        if ! command_exists fnm; then
-            if ! curl -fsSL https://fnm.vercel.app/install | bash; then
-                log_warning "fnm installation failed; skipping Node.js bootstrap"
-                return 0
-            fi
-        fi
-        export PATH="$HOME/.local/share/fnm:$PATH"
-        if ! command_exists fnm; then
-            log_warning "fnm is unavailable after installation attempt; skipping Node.js bootstrap"
-            return 0
-        fi
-        eval "$(fnm env)"
-        fnm install --lts || log_warning "fnm failed to install the latest LTS Node.js"
-        fnm use lts-latest || log_warning "fnm failed to activate the latest LTS Node.js"
-    }
-    
-    # Python tools via pipx
-    if command_exists pipx; then
-        log_info "Installing or upgrading Python tools via pipx..."
-        local pipx_pkgs=()
-        mapfile -t pipx_pkgs < <(manifest_tool_list "$MANIFEST_FILE" "tools.pipx.packages")
-
-        local pkg
-        for pkg in "${pipx_pkgs[@]}"; do
-            if pipx list --json | jq -e ".venvs.\"$pkg\"" >/dev/null; then
-                log_info "Upgrading $pkg..."
-                pipx upgrade "$pkg"
-            else
-                log_info "Installing $pkg..."
-                pipx install "$pkg"
-            fi
-        done
-    fi
-    
-    # Ruby tools
-    if command_exists gem; then
-        log_info "Installing Ruby bundler..."
-        gem install bundler
-    fi
-}
-
 finalize_setup() {
     local platform
     platform=$(detect_platform)
@@ -1724,12 +1452,6 @@ finalize_setup() {
         fi
     fi
     
-    if [[ "$RUN_SETUP_SCRIPTS" == "true" ]]; then
-        log_info "Running setup scripts..."
-        bash "$SCRIPT_DIR/setup.sh"
-    else
-        log_info "Skipping setup scripts (--no-setup)"
-    fi
 }
 
 # --- Main Function ---
@@ -1764,10 +1486,6 @@ main() {
                 KEEP_GIT_HYPRLAND=true
                 shift
             ;;
-            --no-setup)
-                RUN_SETUP_SCRIPTS=false
-                shift
-            ;;
             --bundle)
                 if [[ $# -gt 1 && -n "${2:-}" && ! "${2:-}" =~ ^-- ]]; then
                     BUNDLE_NAME="$2"
@@ -1775,7 +1493,7 @@ main() {
                 else
                     log_error "Missing bundle name for --bundle"
                     log_info "Available bundles (from manifest):"
-                    manifest_validate && manifest_ensure_yq "$(canonical_platform_key "$(detect_platform)")" && \
+                    manifest_validate && \
                         manifest_list_bundles "$MANIFEST_FILE" | while read -r b; do echo "  $b"; done
                     exit 1
                 fi
@@ -1790,7 +1508,7 @@ main() {
             ;;
             *)
                 log_error "Unknown argument: $1"
-                log_info "Usage: $0 [--host <host>] [--cursor|--no-cursor] [--keep-git-hyprland] [--no-setup] [--bundle NAME] [--best-effort] [--vendor-creative]"
+                log_info "Usage: $0 [--host <host>] [--cursor|--no-cursor] [--keep-git-hyprland] [--bundle NAME] [--best-effort] [--vendor-creative]"
                 exit 1
             ;;
         esac
@@ -1801,26 +1519,37 @@ main() {
         host=$(detect_host "$HOSTS_DIR")
     fi
 
-    local platform_key
-    platform_key=$(canonical_platform_key "$platform")
-
-    manifest_validate
-    manifest_ensure_yq "$platform_key"
-
-    local yq_bin yq_version
-    if ! yq_bin=$(manifest_yq_resolve_bin 2>/dev/null); then
-        log_error "Manifest parser yq v4 not available after bootstrap"
-        log_error "Expected: $HOME/.local/bin/yq (mikefarah/yq v4)"
-        exit 1
+    # Temporary retirement blocker: the legacy bundle/pkgsolve path cannot
+    # represent inventory-derived hardware groups. Do not silently omit them.
+    if [[ -n "$host" ]]; then
+        if [[ ! "$host" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+            log_error "Invalid host name"
+            return 1
+        fi
+        if [[ -e "$REPO_ROOT/infra/ansible/inventory/host_vars/$host" || -e "$REPO_ROOT/infra/ansible/inventory/host_vars/$host.yml" ]]; then
+            log_error "Legacy package selection for managed host '$host' is temporarily blocked: it cannot represent inventory capabilities. Use the inventory-driven packages role; legacy retirement is incomplete."
+            return 1
+        fi
     fi
-    yq_version=$($yq_bin --version 2>/dev/null || true)
-    log_info "Manifest parser: ${yq_bin} (${yq_version})"
-    
+
+    local platform_key
+    platform_key=$(canonical_platform_key "$platform") || return 1
+    case "$platform_key" in
+        arch|debian) ;;
+        *) log_error "Unsupported platform: $platform"; return 1 ;;
+    esac
+
+    manifest_validate || return 1
+
     # Validate bundle if specified
     if [[ -n "$BUNDLE_NAME" ]]; then
+        if [[ ! "$BUNDLE_NAME" =~ ^[A-Za-z0-9_]+$ ]]; then
+            log_error "Invalid bundle name: $BUNDLE_NAME"
+            return 1
+        fi
         local bundle_exists
-        bundle_exists=$(manifest_yq_query "$MANIFEST_FILE" ".bundles.${BUNDLE_NAME} | type")
-        if [[ -z "$bundle_exists" || "$bundle_exists" == "null" ]]; then
+        bundle_exists=$(manifest_yq_query "$MANIFEST_FILE" ".bundles.${BUNDLE_NAME} | type") || return 1
+        if [[ "$bundle_exists" != "!!map" ]]; then
             log_error "Unknown bundle: $BUNDLE_NAME"
             log_info "Available bundles:"
             manifest_list_bundles "$MANIFEST_FILE" | while read -r b; do echo "  $b"; done
@@ -1828,12 +1557,18 @@ main() {
         fi
         log_info "Bundle mode: installing groups from bundle '$BUNDLE_NAME'"
     fi
-    load_bundle_group_set "$BUNDLE_NAME"
+    load_bundle_group_set "$BUNDLE_NAME" || return 1
 
-    validate_manifest_managers_for_platform "$platform_key" || {
-        log_error "Manifest manager configuration invalid for platform '$platform_key'"
-        exit 1
+    local feature_csv
+    feature_csv=$(feature_csv_for_host "$host") || return 1
+    preflight_selected_providers "$platform_key" "$host" "$feature_csv" || {
+        log_error "Selected package plan has missing providers or invalid manifest data; no package actions started"
+        return 1
     }
+    if [[ "$platform_key" == "debian" ]] && ! resolve_pkgsolve_bin >/dev/null; then
+        log_error "pkgsolve binary not found; build it separately or set PKGSOLVE_BIN before package actions"
+        return 1
+    fi
 
     log_info "Starting package installation on $platform (Host: ${host:-generic})..."
     log_info "Platform summary: $(platform_summary "$platform")"
@@ -1843,13 +1578,13 @@ main() {
     
     case "$platform_key" in
         "arch")
-            install_for_arch "$host" || {
+            install_for_arch "$host" "$feature_csv" || {
                 log_error "Failed to install packages for Arch platform"
                 exit 1
             }
             ;;
         "debian")
-            install_for_debian "$host" || {
+            install_for_debian "$host" "$feature_csv" || {
                 log_error "Failed to install packages for Debian platform"
                 exit 1
             }
@@ -1859,9 +1594,6 @@ main() {
             exit 1
             ;;
     esac
-    
-    log_info "Setting up development environments..."
-    setup_development_environments || log_warning "Development environment setup had issues (continuing)"
     
     log_info "Finalizing setup..."
     finalize_setup || log_warning "Finalization had issues (continuing)"

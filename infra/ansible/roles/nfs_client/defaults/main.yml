@@ -1,0 +1,13 @@
+---
+# Opt in with the nfs_client capability, native provider name, and a nonempty
+# explicit mount list. Package and role selectors are derived from capability.
+# No fleet endpoint or desktop assumption is supplied.
+nfs_client_provider: ""
+# Each entry requires server, export, destination, options (list), state.
+# Destinations are direct /mnt children, never homes or nested automounts.
+# Add/update/replace are edits to declarations; remove/clean require explicit
+# state: absent entries before dropping declarations. Omission never prunes.
+nfs_client_mounts: []
+# The mandatory NFS4.1/TCP hard/nofail policy is in the mount template.
+# options can retain async, rsize=1048576, wsize=1048576, nconnect=4,
+# noatime, actimeo=60, cto, timeo=600, retrans=2, lookupcache=all.

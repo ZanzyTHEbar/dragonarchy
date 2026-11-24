@@ -3,12 +3,12 @@
 #
 # Microdragon Host-Specific Setup
 #
-# This script configures the Raspberry Pi as a NetBird routing peer.
+# Host-specific setup reference for the Raspberry Pi.
 #
 # ⚠️  DEPRECATED: This script is reference-only. Do not execute.
 #
 # System configuration for this host is now owned by Ansible roles:
-#   - common, base, packages, users, netbird
+#   - common, base, packages, users
 #
 # User configuration is owned by chezmoi manifests.
 #
@@ -40,26 +40,5 @@ if [[ "${1:-}" == "--reset" ]]; then
     log_info "Installation state reset. All steps will be re-run."
     echo
 fi
-
-# NetBird is owned by the Ansible netbird role on managed hosts.
-if ! is_step_completed "microdragon-install-netbird"; then
-    log_warning "NetBird is now managed by the Ansible netbird role; legacy setup skips it."
-    mark_step_completed "microdragon-install-netbird"
-else
-    log_info "✓ NetBird legacy setup step already skipped"
-fi
-echo
-
-# Enable IP forwarding
-if ! is_step_completed "microdragon-enable-ip-forwarding"; then
-    log_step "Enabling IP forwarding..."
-    sudo sysctl -w net.ipv4.ip_forward=1 >/dev/null
-    echo "net.ipv4.ip_forward=1" | sudo tee /etc/sysctl.d/99-netbird.conf >/dev/null
-    log_success "IP forwarding enabled"
-    mark_step_completed "microdragon-enable-ip-forwarding"
-else
-    log_info "✓ IP forwarding already enabled (skipped)"
-fi
-echo
 
 log_success "Microdragon setup complete!"

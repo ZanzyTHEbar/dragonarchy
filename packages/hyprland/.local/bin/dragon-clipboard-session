@@ -80,11 +80,43 @@ def check_processes(states):
             continue
 
 
+def config_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            fail(f'Clipse config.json has duplicate key {key!r}; approved repair required')
+        result[key] = value
+    return result
+
+
+def invalid_constant(value):
+    fail(f'Clipse config.json contains non-JSON number {value}; approved repair required')
+
+
+def check_config_fields(value, fields, name):
+    # Go's encoding/json also matches struct fields case-insensitively. Refuse
+    # alternate spellings rather than validate one field while Clipse uses another.
+    canonical = {key.casefold(): key for key in fields}
+    for key, item in value.items():
+        expected_key = canonical.get(key.casefold())
+        if expected_key is not None and key != expected_key:
+            fail(f'Clipse config.json has ambiguous {name}{key}; use {expected_key} after review')
+        if key not in fields:
+            continue
+        expected = fields[key]
+        if type(item) is not expected:
+            fail(f'Clipse config.json has incompatible {name}{key}; approved repair required')
+        # Clipse uses Go int on both selected 64-bit architectures. Python
+        # otherwise accepts integers that Go rejects after partially decoding.
+        if expected is int and not -(1 << 63) <= item < (1 << 63):
+            fail(f'Clipse config.json has out-of-range {name}{key}; approved repair required')
+
+
 def require_config():
-    config = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config'))) / 'clipse/config.json'
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or str(Path.home() / '.config')) / 'clipse/config.json'
     # Do not invoke Clipse's default-creating Init on absent/broken preferences.
     with config.open() as stream:
-        value = json.load(stream)
+        value = json.load(stream, object_pairs_hook=config_object, parse_constant=invalid_constant)
     if not isinstance(value, dict) or not value:
         fail('existing Clipse config.json must be a nonempty JSON object; no preferences were changed')
     types = {
@@ -93,17 +125,13 @@ def require_config():
         'themeFile': str, 'tempDir': str, 'keyBindings': dict, 'imageDisplay': dict,
         'excludedApps': list, 'autoPaste': dict, 'enableMouse': bool, 'enableDescription': bool,
     }
-    for key, expected in types.items():
-        if key in value and type(value[key]) is not expected:
-            fail(f'Clipse config.json has incompatible {key}; preserve preferences for approved repair')
+    check_config_fields(value, types, '')
     nested = {
         'imageDisplay': {'type': str, 'scaleX': int, 'scaleY': int, 'heightCut': int},
         'autoPaste': {'enabled': bool, 'keybind': str, 'buffer': int},
     }
     for group, fields in nested.items():
-        for key, expected in fields.items():
-            if key in value.get(group, {}) and type(value[group][key]) is not expected:
-                fail(f'Clipse config.json has incompatible {group}.{key}; approved repair required')
+        check_config_fields(value.get(group, {}), fields, group + '.')
     if (any(type(item) is not str for item in value.get('excludedApps', []))
             or any(type(item) is not str for item in value.get('keyBindings', {}).values())):
         fail('Clipse config.json has incompatible app exclusions/key bindings; approved repair required')

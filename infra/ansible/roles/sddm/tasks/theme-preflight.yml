@@ -1,0 +1,111 @@
+---
+# A pre-existing public theme is not ownership evidence. The theme publisher
+# validates its own anchored identities under its lock before publication.
+- name: Inspect the controller SDDM theme source root
+  ansible.builtin.stat:
+    path: "{{ sddm_theme_source_dir | regex_replace('/+$', '') }}"
+    follow: false
+  delegate_to: localhost
+  become: false
+  register: sddm_theme_source
+
+- name: Require a real controller theme source directory
+  ansible.builtin.assert:
+    that:
+      - sddm_theme_source.stat.isdir | default(false)
+      - not (sddm_theme_source.stat.islnk | default(false))
+    fail_msg: "SDDM theme source must be a real directory: {{ sddm_theme_source_dir }}"
+
+- name: Enumerate controller theme roots
+  ansible.builtin.find:
+    paths: "{{ sddm_theme_source_dir }}"
+    file_type: any
+    hidden: true
+    recurse: false
+  delegate_to: localhost
+  become: false
+  register: sddm_theme_sources
+
+- name: Require the selected theme and only real theme directories
+  ansible.builtin.assert:
+    that:
+      - sddm_theme_sources.matched | int > 0
+      - sddm_theme_sources.skipped_paths | default({}) | length == 0
+      - sddm_theme in (sddm_theme_sources.files | map(attribute='path') | map('basename') | list)
+      - sddm_theme_sources.files | selectattr('isdir', 'equalto', false) | list | length == 0
+      - >-
+        (sddm_theme_sources.files | map(attribute='path') | map('basename') | sort | list) ==
+        (['catppuccin-mocha-sky-sddm', 'chili', 'darkevil', 'flateos', 'sugar-dark', 'sugar-light'] | sort)
+    fail_msg: "SDDM theme source must contain only real theme directories, including {{ sddm_theme }}."
+
+- name: Enumerate controller theme inputs without following links
+  ansible.builtin.find:
+    paths: "{{ sddm_theme_source_dir }}"
+    file_type: any
+    hidden: true
+    recurse: true
+    follow: false
+  delegate_to: localhost
+  become: false
+  register: sddm_theme_inputs
+
+- name: Require complete controller source enumeration
+  ansible.builtin.assert:
+    that:
+      - sddm_theme_inputs.skipped_paths | default({}) | length == 0
+    fail_msg: "SDDM theme source could not be fully inspected."
+
+- name: Refuse symlinked or special theme inputs
+  ansible.builtin.assert:
+    that:
+      - item.isdir or item.isreg
+    fail_msg: "SDDM theme input is not a regular file or real directory: {{ item.path }}"
+  loop: "{{ sddm_theme_inputs.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Inspect selected controller theme entry point
+  ansible.builtin.stat:
+    path: "{{ sddm_theme_source_dir }}/{{ sddm_theme }}/Main.qml"
+    follow: false
+  delegate_to: localhost
+  become: false
+  register: sddm_theme_main_qml_source
+
+- name: Require a regular selected theme entry point
+  ansible.builtin.assert:
+    that:
+      - sddm_theme_main_qml_source.stat.isreg | default(false)
+      - not (sddm_theme_main_qml_source.stat.islnk | default(false))
+    fail_msg: "Selected SDDM theme is missing a regular Main.qml: {{ sddm_theme }}"
+
+- name: Inspect SDDM destination parents without following their leaf
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    follow: false
+  loop:
+    - {path: /usr, required: true}
+    - {path: /usr/share, required: true}
+    - {path: /usr/share/sddm, required: false}
+    - {path: /usr/share/sddm/themes, required: false}
+    - {path: /etc, required: true}
+    - {path: /etc/sddm.conf.d, required: false}
+  register: sddm_theme_parents
+
+- name: Refuse redirected or non-directory SDDM parents
+  ansible.builtin.assert:
+    that:
+      - not item.item.required or (item.stat.exists | default(false))
+      - not (item.stat.islnk | default(false))
+      - >-
+        not (item.stat.exists | default(false)) or
+        (item.stat.isdir | default(false))
+    fail_msg: "SDDM destination parent is missing or unsafe: {{ item.item.path }}"
+  loop: "{{ sddm_theme_parents.results }}"
+
+- name: Preserve administrator configuration and refuse foreign theme selection
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/check-admin-config.py preflight"
+    executable: python3
+  register: sddm_config_preflight
+  changed_when: (sddm_config_preflight.stdout | from_json).recovered | bool

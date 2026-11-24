@@ -1,0 +1,82 @@
+---
+# Official v0.7.1 release API asset digests. The upstream musl release recipe
+# rejects INTERP/NEEDED and statically links FreeType/Fontconfig/Expat.
+# No upstream installer, service activation, config writer or updater runs here.
+- name: Select the pinned official workspace indicator artifact
+  ansible.builtin.set_fact:
+    packages_workspace_indicator_sha256: "{{ {'x86_64':'5807c9d0725af8c347c28cb244013e641d26f88c971a6e6d755fa7275b7ca88a', 'aarch64':'0f4f38d03c89f12875433435ea3187f6fb5a80e1553d08aecfa31bc5da0597f6'}[ansible_architecture] }}"
+
+- name: Ensure root-owned workspace indicator artifact directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /var/cache/dragonarchy
+    - /var/cache/dragonarchy/workspace-indicator-0.7.1
+    - /usr/local/bin
+    - /usr/local/share/dragon-workspace-indicator
+    - /usr/local/share/doc/workspace-indicator
+    - /usr/local/share/doc/workspace-indicator/fonts
+
+- name: Download the checksum-pinned official static workspace indicator
+  ansible.builtin.get_url:
+    url: "https://github.com/ZanzyTHEbar/workspace-indicator/releases/download/v0.7.1/workspace-indicator-linux-{{ ansible_architecture }}.tar.gz"
+    checksum: "sha256:{{ packages_workspace_indicator_sha256 }}"
+    dest: /var/cache/dragonarchy/workspace-indicator-0.7.1/release.tar.gz
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Extract only executable and required redistribution licenses
+  ansible.builtin.unarchive:
+    src: /var/cache/dragonarchy/workspace-indicator-0.7.1/release.tar.gz
+    dest: /var/cache/dragonarchy/workspace-indicator-0.7.1
+    remote_src: true
+    owner: root
+    group: root
+    include:
+      - workspace-indicator
+      - LICENSE
+      - assets/fonts/LICENSE
+      - native/licenses
+
+- name: Install the native executable without upstream integration writers
+  ansible.builtin.copy:
+    src: /var/cache/dragonarchy/workspace-indicator-0.7.1/workspace-indicator
+    dest: /usr/local/bin/workspace-indicator
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Retain upstream MIT and bundled font licenses
+  ansible.builtin.copy:
+    src: "/var/cache/dragonarchy/workspace-indicator-0.7.1/{{ item.src }}"
+    dest: "/usr/local/share/doc/workspace-indicator/{{ item.dest }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - {src: LICENSE, dest: LICENSE}
+    - {src: assets/fonts/LICENSE, dest: fonts/LICENSE}
+
+- name: Retain statically linked library license notices
+  ansible.builtin.copy:
+    src: /var/cache/dragonarchy/workspace-indicator-0.7.1/native/licenses/
+    dest: /usr/local/share/doc/workspace-indicator/native/
+    remote_src: true
+    owner: root
+    group: root
+    mode: preserve
+
+- name: Install the single managed native indicator configuration
+  ansible.builtin.copy:
+    src: workspace-indicator.toml
+    dest: /usr/local/share/dragon-workspace-indicator/config.toml
+    owner: root
+    group: root
+    mode: '0644'

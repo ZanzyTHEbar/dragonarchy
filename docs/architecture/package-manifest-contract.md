@@ -14,8 +14,8 @@ AUR (`paru`), vendor tarballs, and `script`-channel installs remain **explicit t
 |-------|--------|--------|
 | **platform** | `host_platform_family` | `arch` → manifest `arch`; `debian` → manifest `debian`. |
 | **host** | `inventory_hostname` | Matches `requires_hosts` / `exclude_hosts` and `host_*` groups. |
-| **features** | Derived in Ansible | e.g. `hyprland` when `host_desktop_stack == 'hyprland'`. Maps to `requires_features` in manifest groups. |
-| **groups** | `host_profile_packages` + aliases | Logical “profiles” (e.g. `core_cli`, `host_dragon_workstation`) must name manifest **group keys** under some `platforms.<platform>.<manager>.<group>`. Aliases translate short names (e.g. `firedragon_laptop` → `host_firedragon_laptop`). |
+| **features** | Derived in Ansible | Desktop, display manager, declared capabilities and the AMD GPU selection feed manifest `requires_features`. |
+| **groups** | `host_profile_packages` plus derived selections | Profiles name manifest group keys. The role derives hardware, GPU, NFS and display-manager groups from inventory declarations; those groups must not be duplicated in profiles. |
 
 Bundles (`[bundles.*]` in the manifest) are used by `install-deps.sh --bundle`; Ansible convergence uses **explicit group lists** per host so inventory stays explicit. You can still align a host’s list with a bundle’s group set when desired.
 
@@ -32,11 +32,46 @@ The packages role exposes pending-tier policy knobs:
 - `packages_pending_paru_policy: report|fail`
 - `packages_pending_script_policy: report|fail`
 
-Defaults are `report` so normal managed-host convergence remains non-invasive. Strict disposable validation lanes can set either policy to `fail` to turn unresolved pending tiers into a hard parity failure.
+Managed convergence requires `fail`: selected unprovided AUR or script tiers
+stop before package actions. Concrete script providers are dispatched by the
+packages role.
 
 ## Capability-backed groups
 
-Hardware or policy stacks that used to duplicate package lists in roles (AMD GPU, NVIDIA, TLP) are represented as **manifest groups** gated by `requires_hosts` (and optional features). Roles keep **configuration, kernel params, and verification**; they do not re-define package names.
+`core_cli` does not select the Kitty graphical terminal or Arch's `feh`
+viewer. Both are retained in the Arch `hyprland_session`; the Debian
+`hyprland_session` retains Kitty. Headless package selection does not remove
+previously installed packages or prune user configuration. Existing Kitty
+configuration remains in the shared user manifest pending a separate
+user-data-safe migration. Both native core groups select `kitty-terminfo` for
+remote `xterm-kitty` sessions without selecting the GUI terminal. Existing
+`xterm-kitty` entries in the native `/usr/share/terminfo/{x,78}` candidate
+paths must pass ownership checks before package changes; personal home
+terminfo is not managed. Debian's exact binary file list and maintainer-script
+effects remain unqualified, as does native terminal behavior.
+
+Active laptop, AMD GPU, microcode, fingerprint and power stacks use neutral
+manifest groups selected by explicit capabilities or GPU metadata. Playbooks
+select roles directly from the same declarations. Host-specific
+configuration payload paths remain host inventory data; their contents are not
+generalized. The opt-in Arch `hardware_v4l2loopback` group selects the native
+Extra DKMS source; explicit matching installed headers, firmware policy and
+ownership preflight are mandatory. It does not automatically load the module.
+Intel/NVIDIA GPU and AIO selections currently fail before package mutation
+because their device-specific provider and payload contracts are not admitted.
+`bluetooth` selects `bluetooth_service` (BlueZ and explicit service policy);
+`bluetooth_ui` selects `desktop_bluetooth_support` (manager, BlueZ and Debian
+PipeWire Bluetooth integration); `brightness_control` selects
+`desktop_brightness_support` (brightnessctl and Debian brightness-udev).
+Support capabilities do not assert hardware or select the Bluetooth service
+role action. The generic Hyprland groups no longer imply those packages.
+Native package scripts and service presets for UI-only installations remain
+unqualified.
+Archived host groups remain unchanged. The legacy package path is
+temporarily blocked for canonical managed hosts because its bundle/pkgsolve
+selection cannot express all inventory-derived groups. Retiring that legacy
+entrypoint and its callers, or establishing one safe owner for its selection,
+remains open; the refusal is not a completed retirement.
 
 ## Provenance
 

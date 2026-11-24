@@ -1,0 +1,6 @@
+# Selected only for a declared desktop battery capability; no timer enablement
+# symlink or runtime journal is a static user payload.
+# The selected monitor power drop-in uses the shared policy delivered by session-core.
+required|scripts/hardware/battery-monitor|dot_local/bin/battery-monitor
+required|packages/hardware/.config/systemd/user/battery-monitor.service|dot_config/systemd/user/battery-monitor.service
+required|packages/hardware/.config/systemd/user/battery-monitor.timer|dot_config/systemd/user/battery-monitor.timer

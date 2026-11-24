@@ -3,6 +3,7 @@ Description=Dynamic Hyprland monitor layout helper
 After=graphical-session.target
 PartOf=graphical-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
+ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
 
 [Service]
 Type=exec
@@ -11,5 +12,8 @@ ExecStart=%h/.local/bin/dynamic-monitors --watch
 Environment=MONITOR_LAYOUT_POLL_SECONDS=5
 UMask=0077
 TimeoutStopSec=10
+KillMode=control-group
+Restart=on-failure
+RestartSec=2
 
 # The existing graphical environment importer requests this owner.

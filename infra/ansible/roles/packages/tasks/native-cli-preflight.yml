@@ -1,0 +1,143 @@
+---
+# Native package ownership is distinct from personal PATH and home state.
+- name: Require supported Debian-family native CLI platform
+  ansible.builtin.assert:
+    that:
+      - ansible_system == 'Linux'
+      - ansible_os_family == 'Debian'
+      - ansible_architecture in ['x86_64', 'aarch64']
+      - >-
+        (ansible_distribution == 'Debian' and ansible_distribution_major_version == '13')
+        or (ansible_distribution == 'Ubuntu' and ansible_distribution_version == '26.04')
+    fail_msg: "Native lazygit requires Linux x86_64 or aarch64 on Debian 13 or Ubuntu 26.04."
+
+- name: Select the declared native command paths
+  ansible.builtin.set_fact:
+    packages_native_cli_paths: >-
+      {{
+        [{'package': 'lazygit', 'name': 'lazygit'}]
+        if 'lazygit' in resolved_package_list_apt else []
+      }}
+
+- name: Read native package ownership facts
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Inspect system CLI parent directories without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: [/usr, /usr/bin, /usr/local, /usr/local/bin]
+  register: packages_native_cli_parents
+
+- name: Require safe native CLI parent directories
+  ansible.builtin.assert:
+    that:
+      - item.stat.isdir | default(false)
+      - not (item.stat.islnk | default(false))
+      - item.stat.uid == 0
+      - not (item.stat.wgrp | default(false))
+      - not (item.stat.woth | default(false))
+    fail_msg: "Preserve redirected or unsafe CLI parent {{ item.item }}; explicit reconciliation is required."
+  loop: "{{ packages_native_cli_parents.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Inspect competing local CLI commands without following links
+  ansible.builtin.stat:
+    path: "/usr/local/bin/{{ item.name }}"
+    follow: false
+  loop: "{{ packages_native_cli_paths }}"
+  register: packages_native_cli_local
+
+- name: Refuse shadowing existing local CLI owners
+  ansible.builtin.assert:
+    that: not item.stat.exists and not (item.stat.islnk | default(false))
+    fail_msg: >-
+      Preserve /usr/local/bin/{{ item.item.name }}; an existing local owner requires
+      separately approved cutover before the native package can be selected.
+  loop: "{{ packages_native_cli_local.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Inspect native CLI paths without following links
+  ansible.builtin.stat:
+    path: "/usr/bin/{{ item.name }}"
+    follow: false
+  loop: "{{ packages_native_cli_paths }}"
+  register: packages_native_cli_existing
+
+- name: Refuse foreign, redirected or missing native package payloads
+  ansible.builtin.assert:
+    that: >-
+      ((not item.stat.exists and not (item.stat.islnk | default(false)))
+       and item.item.package not in ansible_facts.packages)
+      or
+      ((item.stat.isreg | default(false)) and not (item.stat.islnk | default(false))
+       and item.stat.uid == 0 and item.stat.nlink == 1 and not (item.stat.wgrp | default(false))
+       and not (item.stat.woth | default(false))
+       and item.item.package in ansible_facts.packages)
+    fail_msg: >-
+      /usr/bin/{{ item.item.name }} is foreign, redirected or missing from an
+      installed package; preserve it and resolve ownership before package mutation.
+  loop: "{{ packages_native_cli_existing.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Check the registered native owner of each existing command
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg-query, --search, "/usr/bin/{{ item.item.name }}"]
+  register: packages_native_cli_owners
+  changed_when: false
+  check_mode: false
+  loop: "{{ packages_native_cli_existing.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.stat.exists
+
+- name: Require the expected package to own each existing command
+  ansible.builtin.assert:
+    that: item.stdout == (item.item.item.package ~ ': /usr/bin/' ~ item.item.item.name)
+    fail_msg: "Existing /usr/bin/{{ item.item.item.name }} has another package owner; no adoption is authorized."
+  loop: "{{ packages_native_cli_owners.results }}"
+  loop_control:
+    label: "{{ item.item.item.name }}"
+  when: not (item.skipped | default(false))
+
+- name: Read native package checksum declarations for existing commands
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg-query, --control-show, "{{ item.item.package }}", md5sums]
+  register: packages_native_cli_checksums
+  changed_when: false
+  check_mode: false
+  loop: "{{ packages_native_cli_existing.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.stat.exists
+
+- name: Require each existing command to be covered by dpkg verification
+  ansible.builtin.assert:
+    that: item.stdout is search('(?m)^[0-9a-f]{32}  usr/bin/' ~ item.item.item.name ~ '$')
+    fail_msg: "Native {{ item.item.item.package }} has no checksum for /usr/bin/{{ item.item.item.name }}."
+  loop: "{{ packages_native_cli_checksums.results }}"
+  loop_control:
+    label: "{{ item.item.item.name }}"
+  when: not (item.skipped | default(false))
+
+- name: Verify installed native CLI package files against dpkg metadata
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg, --verify, "{{ item }}"]
+  register: packages_native_cli_verify
+  changed_when: false
+  check_mode: false
+  loop: "{{ packages_native_cli_paths | map(attribute='package') | unique | list }}"
+  when: item in ansible_facts.packages
+
+- name: Refuse modified native package files
+  ansible.builtin.assert:
+    that: item.rc == 0 and item.stdout | trim | length == 0
+    fail_msg: "Installed {{ item.item }} differs from dpkg metadata; preserve it for explicit reconciliation."
+  loop: "{{ packages_native_cli_verify.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not (item.skipped | default(false))

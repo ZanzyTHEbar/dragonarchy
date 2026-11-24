@@ -1,5 +1,7 @@
 # mode|source|dest
 required|packages/git/.gitconfig|dot_gitconfig
+# Preserve private identity/trust preferences without importing or inspecting them.
+exclude||dot_gitconfig.local
 required|packages/git/.config/git|dot_config/git
 required|packages/git/.local/bin/dragon-git-pager|dot_local/bin/dragon-git-pager
 required|packages/gpg/dirmngr.conf|dot_gnupg/dirmngr.conf

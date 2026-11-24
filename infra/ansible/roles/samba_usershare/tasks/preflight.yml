@@ -1,0 +1,76 @@
+---
+# Also called by packages before native package postinst can activate Samba.
+- name: Require explicit usershare selection and supported native providers
+  ansible.builtin.assert:
+    that:
+      - packages_manifest_resolved_groups is defined
+      - "'nemo_share' in packages_manifest_resolved_groups"
+      - host_desktop_stack == 'hyprland'
+      - host_platform_family in samba_usershare_platforms
+      - ansible_system == 'Linux'
+      - ansible_service_mgr == 'systemd'
+      - ansible_os_family == {'arch':'Archlinux', 'debian':'Debian'}[host_platform_family]
+      - ansible_distribution in ['Archlinux', 'CachyOS', 'Debian', 'Ubuntu']
+      - samba_usershare_platform.packages | difference(resolved_package_list_pacman + resolved_package_list_apt) | length == 0
+      - samba_usershare_allow_guests | type_debug == 'bool'
+      - managed_users | selectattr('name', 'equalto', dotfiles_target_user | default('')) | list | length == 1
+    fail_msg: >-
+      Samba usershare requires explicit nemo_share selection, its complete native
+      package group, a supported systemd desktop and one explicitly selected managed
+      account. Guest permission must be a declared boolean; no account is inferred.
+
+- name: Inspect usershare configuration and definition directory without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - /etc/samba
+    - /etc/samba/smb.conf
+    - /var/lib/samba
+    - /var/lib/samba/usershares
+    - /etc/samba/dragonarchy-usershare.conf
+  register: samba_usershare_paths
+
+- name: Refuse indirect or incompatible usershare configuration owners
+  ansible.builtin.assert:
+    that:
+      - >-
+        not item.stat.exists or
+        (item.stat.isreg | default(false) if item.item in ['/etc/samba/smb.conf', '/etc/samba/dragonarchy-usershare.conf']
+         else item.stat.isdir | default(false))
+      - not item.stat.islnk | default(false)
+    fail_msg: >-
+      {{ item.item }} is not a native regular configuration file/directory.
+      Preserve existing state and obtain explicit cutover disposition.
+  loop: "{{ samba_usershare_paths.results }}"
+
+- name: Inspect the declared native SMB unit before package or service actions
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - --no-pager
+      - --property=LoadState,FragmentPath,DropInPaths,UnitFileState
+      - "{{ samba_usershare_platform.unit }}"
+  register: samba_usershare_unit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Refuse unknown or overridden SMB service ownership
+  ansible.builtin.assert:
+    that:
+      - samba_usershare_unit.rc == 0 or (samba_usershare_unit.rc in [1, 4] and 'LoadState=not-found' in samba_usershare_unit.stdout_lines)
+      - >-
+        ('LoadState=not-found' in samba_usershare_unit.stdout_lines and
+         'FragmentPath=' in samba_usershare_unit.stdout_lines)
+        or
+        ('LoadState=loaded' in samba_usershare_unit.stdout_lines and
+         ('FragmentPath=/usr/lib/systemd/system/' ~ samba_usershare_platform.unit in samba_usershare_unit.stdout_lines or
+          'FragmentPath=/lib/systemd/system/' ~ samba_usershare_platform.unit in samba_usershare_unit.stdout_lines))
+      - "'DropInPaths=' in samba_usershare_unit.stdout_lines"
+      - samba_usershare_unit.stdout is not regex('(?m)^UnitFileState=(masked|linked|bad|alias)')
+    fail_msg: >-
+      Only the platform's native SMB unit without overrides is admitted.
+      An absent unit is allowed before package convergence, never for activation;
+      no alternate service, unmasking or incumbent override deletion is performed.

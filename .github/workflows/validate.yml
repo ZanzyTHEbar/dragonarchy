@@ -241,24 +241,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install yq
+      - name: Check manifest dependencies on PATH
         run: |
-          YQ_VERSION="v4.44.6"
-          sudo wget -qO /usr/local/bin/yq "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
-          sudo chmod +x /usr/local/bin/yq
+          source scripts/lib/manifest-toml.sh
+          yq_bin=$(manifest_yq_resolve_bin) || exit 1
+          if ! command -v jq >/dev/null 2>&1; then
+            echo "ERROR: jq is required on PATH" >&2
+            exit 1
+          fi
+          echo "YQ_BIN=$yq_bin" >> "$GITHUB_ENV"
 
       - name: Validate manifest TOML syntax
-        run: yq -p=toml -o=yaml eval '.' scripts/install/deps.manifest.toml > /dev/null
+        run: |
+          "$YQ_BIN" -p=toml -o=yaml eval '.' scripts/install/deps.manifest.toml > /dev/null
 
       - name: Check bundle references resolve to valid groups
         run: |
           manifest="scripts/install/deps.manifest.toml"
           exit_code=0
 
-          for bundle in $(yq -p=toml -o=yaml '.bundles | keys | .[]' "$manifest"); do
-            for group in $(yq -p=toml -o=yaml ".bundles.${bundle}.groups[]" "$manifest"); do
+          bundles=$("$YQ_BIN" -p=toml -o=yaml '.bundles | keys | .[]' "$manifest") || exit 1
+          for bundle in $bundles; do
+            groups=$("$YQ_BIN" -p=toml -o=yaml ".bundles.${bundle}.groups[]" "$manifest") || exit 1
+            for group in $groups; do
               # Check if group exists under any platform/manager
-              found=$(yq -p=toml -o=yaml ".. | select(has(\"${group}\")) | path | .[0]" "$manifest" 2>/dev/null | head -1)
+              found=$("$YQ_BIN" -p=toml -o=yaml ".. | select(has(\"${group}\")) | path | .[0]" "$manifest") || exit 1
+              found=${found%%$'\n'*}
               if [[ -z "$found" ]]; then
                 echo "ERROR: Bundle '$bundle' references unknown group '$group'"
                 exit_code=1

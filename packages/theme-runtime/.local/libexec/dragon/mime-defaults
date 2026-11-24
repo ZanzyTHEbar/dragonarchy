@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Initialize only absent MIME preferences; never launch/query a desktop app."""
 import configparser
+import ctypes
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shlex
+import secrets
 import shutil
 import stat
+import struct
 import sys
-import tempfile
 
 
 def directory(path):
@@ -24,19 +26,31 @@ def directory(path):
 def personal(path):
     directory(path.parent)
     try:
-        info = path.lstat()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME)
     except FileNotFoundError:
         return None
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
-        raise ValueError(f'Preserve conflicting preference/lock; inspect: {path}')
-    return info, path.read_bytes()
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+            raise ValueError(f'Preserve conflicting preference: {path}')
+        chunks = []
+        while block := os.read(fd, 1024 * 1024):
+            chunks.append(block)
+        if identity(info) != identity(os.fstat(fd)) or identity(info) != identity(path.lstat()):
+            raise ValueError(f'Preference changed while reading: {path}')
+        return info, b''.join(chunks)
+    finally:
+        os.close(fd)
 
 
 def parse(data, path):
     parser = configparser.ConfigParser(interpolation=None, delimiters=('=',),
                                        comment_prefixes=('#',), strict=True)
     parser.optionxform = str
-    parser.read_string(data.decode('utf-8'), source=str(path))
+    try:
+        parser.read_string(data.decode('utf-8'), source=str(path))
+    except (UnicodeError, configparser.Error) as error:
+        raise ValueError(f'Invalid preference syntax: {path}') from error
     if parser.defaults():
         raise ValueError(f'Unsupported DEFAULT section; inspect: {path}')
     return parser
@@ -48,7 +62,498 @@ def unchanged(before, after):
     fields = ('st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_gid', 'st_nlink',
               'st_size', 'st_mtime_ns', 'st_ctime_ns')
     return before[1] == after[1] and all(getattr(before[0], key) == getattr(after[0], key)
-                                        for key in fields)
+                                         for key in fields)
+
+
+def identity(info):
+    # ctime changes on exchange; inode, metadata and bytes still bind the leaf.
+    return {field: getattr(info, 'st_' + field) for field in
+            ('dev', 'ino', 'mode', 'uid', 'gid', 'nlink', 'size', 'mtime_ns')}
+
+
+def directory_identity(path):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        raise ValueError('MIME directory is not user-owned')
+    return [info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid]
+
+
+def fingerprint(path):
+    snapshot = personal(path)
+    if snapshot is None:
+        return None
+    info, content = snapshot
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME)
+    try:
+        if (identity(os.fstat(fd)) != identity(info) or identity(path.lstat()) != identity(info)
+                or os.listxattr(fd)
+                or stat.S_IMODE(info.st_mode) & 0o7000):
+            raise ValueError('Unsupported or changed MIME file metadata')
+        # Same ABI and filesystem contract as sync_engine.supported_inode_flags.
+        if (sys.platform != 'linux' or os.uname().machine not in ('x86_64', 'aarch64')
+                or struct.calcsize('l') != 8):
+            raise ValueError('Unsupported MIME metadata inspection ABI')
+        flags = struct.unpack('I', fcntl.ioctl(fd, 0x80086601, bytes(4)))[0]
+        xflags, extsize, _, projid, cowextsize, _ = struct.unpack(
+            '=IIIII8s', fcntl.ioctl(fd, 0x801c581f, bytes(28)))
+        if flags & ~0x80000 or xflags or extsize or projid or cowextsize:
+            raise ValueError('Unsupported MIME inode flags or extended attributes')
+        if identity(os.fstat(fd)) != identity(info) or identity(path.lstat()) != identity(info):
+            raise ValueError('MIME file changed during metadata inspection')
+    finally:
+        os.close(fd)
+    return {'identity': identity(info), 'sha256': hashlib.sha256(content).hexdigest()}
+
+
+def private_dir(path, create=False):
+    directory(path)
+    if not os.path.lexists(path):
+        if not create:
+            raise ValueError('State parent is missing')
+        if not os.path.lexists(path.parent):
+            private_dir(path.parent, create=True)
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError:
+            raise ValueError('State parent appeared; retain and inspect') from None
+        os.chmod(path, 0o700)
+        sync_dir(path)
+        sync_dir(path.parent)
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o022 or os.listxattr(path, follow_symlinks=False)):
+        raise ValueError(f'Unsafe state directory: {path}')
+
+
+def state_root(state, create=False):
+    root = state / 'dragon' / 'mime-defaults'
+    directory(root)
+    if not os.path.lexists(root):
+        if not create:
+            return None
+        private_dir(root.parent, create=True)
+        try:
+            root.mkdir(mode=0o700)
+            os.chmod(root, 0o700)
+        except FileExistsError:
+            raise ValueError('State directory appeared; retain and inspect') from None
+        fd = os.open(root / 'FORMAT', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(b'dragonarchy-mime-defaults-v1\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        sync_dir(root)
+        sync_dir(root.parent)
+    info = root.lstat()
+    private_dir(root.parent)
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700 or os.listxattr(root, follow_symlinks=False)):
+        raise ValueError('MIME state directory is not private')
+    if read_control(root / 'FORMAT') != b'dragonarchy-mime-defaults-v1\n':
+        raise ValueError('Unknown MIME state directory')
+    return root
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_file(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def read_control(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_size > 65536 or os.listxattr(fd)):
+            raise ValueError('Invalid MIME transaction control')
+        raw = b''
+        while block := os.read(fd, 65537 - len(raw)):
+            raw += block
+            if len(raw) > 65536:
+                raise ValueError('Oversized MIME transaction control')
+        if identity(info) != identity(os.fstat(fd)) or identity(info) != identity(path.lstat()):
+            raise ValueError('MIME transaction control changed')
+        return raw
+    finally:
+        os.close(fd)
+
+
+def write_control(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'wb') as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def rename(source, target, flags):
+    libc = ctypes.CDLL(None, use_errno=True)
+    try:
+        call = libc.renameat2
+    except AttributeError as error:
+        raise ValueError('renameat2 is required') from error
+    call.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    call.restype = ctypes.c_int
+    if call(-100, os.fsencode(source), -100, os.fsencode(target), flags):
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def transaction(root, name, config, data, state, *, retained=False):
+    if not re.fullmatch(r'tx-[0-9a-f]{32}', name):
+        raise ValueError('Invalid MIME transaction name')
+    path = root / name
+    directory(path)
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700 or os.listxattr(path, follow_symlinks=False)):
+        raise ValueError('Unknown or unsafe MIME transaction')
+    raw = read_control(path / 'intent.json')
+    record = json.loads(raw)
+    current_config = directory_identity(config)
+    recorded_config = record.get('config_directory') if isinstance(record, dict) else None
+    # Completed history is not authority to mutate the current target. Keep
+    # its directory inode and owner binding, but allow later chmod/chgrp.
+    if retained:
+        config_matches = (isinstance(recorded_config, list) and len(recorded_config) == 5
+                          and all(type(value) is int for value in recorded_config)
+                          and stat.S_ISDIR(recorded_config[2])
+                          and [recorded_config[i] for i in (0, 1, 3)]
+                          == [current_config[i] for i in (0, 1, 3)])
+    else:
+        config_matches = recorded_config == current_config
+    if (not isinstance(record, dict) or record.get('schema') != 'dragonarchy-mime-update-v1'
+            or record.get('transaction') != name or record.get('uid') != os.geteuid()
+            or record.get('home') != os.environ.get('HOME')
+            or record.get('config') != str(config) or record.get('data') != str(data)
+            or record.get('state') != str(state)
+            or not config_matches
+            or record.get('state_root') != directory_identity(root)
+            or record.get('transaction_inode') != [info.st_dev, info.st_ino]):
+        raise ValueError('MIME transaction identity differs')
+    return path, record, hashlib.sha256(raw).hexdigest()
+
+
+def pending_data(name, digest, phase):
+    return (json.dumps({'transaction': name, 'intent_sha256': digest, 'phase': phase},
+                       sort_keys=True) + '\n').encode()
+
+
+def topology(target, tx, record):
+    try:
+        current = fingerprint(target)
+        stage = fingerprint(tx / 'stage')
+    except (OSError, ValueError):
+        return 'changed'
+    if current == record['old'] and stage == record['new']:
+        return 'prior'
+    if current == record['new'] and stage == record['old']:
+        return 'published'
+    return 'changed'
+
+
+def end_pending(root, tx, name):
+    rename(root / 'pending', tx / name, 1)  # RENAME_NOREPLACE
+    sync_dir(tx)
+    sync_dir(root)
+
+
+def check_retained(root, config, data, state, skip=None):
+    """Do not ignore uncompleted or unknown transactions before a mutation."""
+    for name in os.listdir(root):
+        if name in ('FORMAT', 'pending') or name == skip:
+            continue
+        tx, record, digest = transaction(root, name, config, data, state, retained=True)
+        names = set(os.listdir(tx))
+        publish_marker = pending_data(name, digest, 'publish')
+        rollback_marker = pending_data(name, digest, 'rollback')
+        if 'rolled-back' in names:
+            expected = {'intent.json', 'stage', 'rolled-back'}
+            if 'published' in names:
+                expected.add('published')
+                if read_control(tx / 'published') != publish_marker:
+                    raise ValueError('Invalid retained MIME publication marker')
+            if read_control(tx / 'rolled-back') != rollback_marker:
+                raise ValueError('Invalid retained MIME rollback marker')
+            retained = record['new']
+        elif 'cancelled' in names:
+            expected = {'intent.json', 'stage', 'cancelled'}
+            if read_control(tx / 'cancelled') != publish_marker:
+                raise ValueError('Invalid retained MIME cancellation marker')
+            retained = record['new']
+        elif 'published' in names:
+            expected = {'intent.json', 'published'}
+            if record['old'] is not None:
+                expected.add('stage')
+            if read_control(tx / 'published') != publish_marker:
+                raise ValueError('Invalid retained MIME publication marker')
+            retained = record['old']
+        else:
+            raise ValueError('Incomplete MIME transaction; retain and inspect')
+        if names != expected or fingerprint(tx / 'stage') != retained:
+            raise ValueError('Unknown or changed retained MIME transaction')
+
+
+def publish(config, data, state, previous, result, snapshots, paths):
+    target = config / 'mimeapps.list'
+    root = state_root(state, create=True)
+    if os.path.lexists(root / 'pending'):
+        raise ValueError('Pending MIME transaction requires inspection')
+    check_retained(root, config, data, state)
+    if root.stat().st_dev != config.stat().st_dev:
+        raise ValueError('MIME state and config must be on the same filesystem')
+    old = fingerprint(target)
+    if not unchanged(previous, personal(target)):
+        raise ValueError('MIME target changed before staging')
+    if old is not None:
+        sync_file(target)
+        if fingerprint(target) != old:
+            raise ValueError('MIME target changed during prior-state sync')
+    name = 'tx-' + secrets.token_hex(16)
+    tx = root / name
+    tx.mkdir(mode=0o700)
+    os.chmod(tx, 0o700)
+    sync_dir(root)
+    print(f'mime-defaults: transaction {name}', flush=True)
+    info = tx.lstat()
+    if info.st_uid != os.geteuid() or os.listxattr(tx, follow_symlinks=False):
+        raise ValueError('Unsupported transaction directory metadata')
+    config_info = config.stat()
+    config_binding = directory_identity(config)
+    root_binding = directory_identity(root)
+    gid = (previous[0].st_gid if previous else
+           config_info.st_gid if config_info.st_mode & stat.S_ISGID else os.getegid())
+    mode = stat.S_IMODE(previous[0].st_mode) if previous else 0o600
+    fd = os.open(tx / 'stage', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'wb') as stream:
+        os.fchown(stream.fileno(), -1, gid)
+        os.fchmod(stream.fileno(), mode)
+        stream.write(result)
+        stream.flush()
+        os.fsync(stream.fileno())
+    new = fingerprint(tx / 'stage')
+    if (new['identity']['uid'] != os.geteuid() or new['identity']['gid'] != gid
+            or stat.S_IMODE(new['identity']['mode']) != mode):
+        raise ValueError('Cannot preserve MIME file ownership or mode')
+    record = {'schema': 'dragonarchy-mime-update-v1', 'transaction': name,
+              'transaction_inode': [info.st_dev, info.st_ino], 'uid': os.geteuid(),
+              'home': os.environ.get('HOME'), 'config': str(config), 'data': str(data),
+              'state': str(state), 'config_directory': config_binding, 'state_root': root_binding,
+              'old': old, 'new': new}
+    raw = (json.dumps(record, sort_keys=True) + '\n').encode()
+    write_control(tx / 'intent.json', raw)
+    sync_dir(tx)
+    digest = hashlib.sha256(raw).hexdigest()
+    write_control(root / 'pending', pending_data(name, digest, 'publish'))
+    sync_dir(root)
+    # Detect other desktop-specific preference files and ordinary edits before
+    # publication. Noncooperating editors must remain quiescent.
+    for directory_path in (config, data / 'applications'):
+        if not set(directory_path.glob('*-mimeapps.list')) <= paths:
+            raise ValueError('New desktop preferences appeared')
+    for path, snapshot in snapshots.items():
+        if not unchanged(snapshot, personal(path)):
+            raise ValueError('Preferences changed before publication')
+    if (directory_identity(config) != config_binding or directory_identity(root) != root_binding
+            or topology(target, tx, record) != 'prior'):
+        raise ValueError('MIME transaction topology changed')
+    if (set(os.listdir(tx)) != {'intent.json', 'stage'}
+            or read_control(root / 'pending') != pending_data(name, digest, 'publish')):
+        raise ValueError('Unexpected MIME publication artifacts')
+    rename(tx / 'stage', target, 1 if old is None else 2)  # NOREPLACE or EXCHANGE
+    sync_dir(config)
+    sync_dir(tx)
+    if topology(target, tx, record) != 'published':
+        raise ValueError('MIME publication outcome requires inspection')
+    end_pending(root, tx, 'published')
+    return name
+
+
+def recover(command, name, config, data, state):
+    root = state_root(state)
+    if root is None:
+        raise ValueError('No MIME transaction state')
+    try:
+        tx, record, digest = transaction(root, name, config, data, state)
+    except (OSError, ValueError, KeyError, TypeError):
+        if command != 'inspect':
+            raise
+        print(json.dumps({'transaction': name, 'topology': 'unverified-incomplete',
+                          'instruction': 'Retain all artifacts for inspection'}))
+        return
+    target = config / 'mimeapps.list'
+    observed = topology(target, tx, record)
+    pending = root / 'pending'
+    try:
+        marker = read_control(pending)
+    except FileNotFoundError:
+        marker = None
+    publish_marker = pending_data(name, digest, 'publish')
+    rollback_marker = pending_data(name, digest, 'rollback')
+    if command == 'inspect':
+        print(json.dumps({'transaction': name, 'topology': observed,
+                          'pending': ('publish' if marker == publish_marker else
+                                      'rollback' if marker == rollback_marker else
+                                      'other-or-incomplete' if marker is not None else None),
+                          'published_marker': os.path.lexists(tx / 'published'),
+                          'rolled_back_marker': os.path.lexists(tx / 'rolled-back'),
+                          'unexpected_artifacts': bool(set(os.listdir(tx)) -
+                              {'intent.json', 'stage', 'published', 'rolled-back', 'cancelled'})}))
+        return
+    if marker is not None and marker not in (publish_marker, rollback_marker):
+        raise ValueError('Another or incomplete MIME transaction is pending')
+    if observed == 'changed':
+        raise ValueError('MIME preference or retained inode changed; preserve both')
+    check_retained(root, config, data, state, skip=name)
+    names = set(os.listdir(tx))
+    base = {'intent.json'}
+    if observed == 'prior' or record['old'] is not None:
+        base.add('stage')
+    if marker == publish_marker:
+        if names != base:
+            raise ValueError('Unexpected MIME publication artifacts')
+    elif marker == rollback_marker:
+        if names not in (base, base | {'published'}):
+            raise ValueError('Unexpected MIME rollback artifacts')
+        if 'published' in names:
+            if read_control(tx / 'published') != publish_marker:
+                raise ValueError('Invalid MIME publication marker')
+        elif observed != 'prior':
+            raise ValueError('Unpublished MIME transaction has unexpected topology')
+    elif names == base | {'published'}:
+        if read_control(tx / 'published') != publish_marker or observed != 'published':
+            raise ValueError('No completed unchanged MIME publication')
+    elif names != base or observed != 'prior':
+        raise ValueError('Unexpected or incomplete MIME transaction artifacts')
+    if command == 'resume':
+        if marker != publish_marker or observed != 'published':
+            raise ValueError('Only an already-published pending update can be resumed')
+        end_pending(root, tx, 'published')
+        return
+    if command != 'rollback':
+        raise ValueError('Unknown MIME recovery operation')
+    if marker is None:
+        # A complete pre-pending intent in the prior orientation can also be
+        # explicitly cancelled, without publishing or deleting its stage.
+        write_control(pending, rollback_marker)
+        sync_dir(root)
+        marker = rollback_marker
+    if observed == 'published':
+        if topology(target, tx, record) != 'published':
+            raise ValueError('MIME preference changed before rollback')
+        if record['old'] is None:
+            rename(target, tx / 'stage', 1)
+        else:
+            rename(tx / 'stage', target, 2)
+        sync_dir(config)
+        sync_dir(tx)
+        if topology(target, tx, record) != 'prior':
+            raise ValueError('MIME rollback outcome requires inspection')
+    end_pending(root, tx, 'rolled-back' if marker == rollback_marker else 'cancelled')
+
+
+def desktop_string(value):
+    decoded = []
+    index = 0
+    escapes = {'s': ' ', 'n': '\n', 't': '\t', 'r': '\r', '\\': '\\'}
+    while index < len(value):
+        if value[index] == '\\':
+            index += 1
+            if index == len(value) or value[index] not in escapes:
+                raise ValueError('Unsupported desktop string escape')
+            decoded.append(escapes[value[index]])
+        else:
+            decoded.append(value[index])
+        index += 1
+    return ''.join(decoded)
+
+
+def exec_arguments(value):
+    # Desktop Entry string escaping is applied before its double-quote grammar.
+    value = desktop_string(value)
+    args = []
+    index = 0
+    reserved = "'\\><~|&;$*?#()`"
+    while index < len(value):
+        while index < len(value) and value[index] in ' \t':
+            index += 1
+        if index == len(value):
+            break
+        arg = []
+        quoted = value[index] == '"'
+        if quoted:
+            index += 1
+            while index < len(value) and value[index] != '"':
+                char = value[index]
+                if char == '\\':
+                    index += 1
+                    if index == len(value) or value[index] not in '"`$\\':
+                        raise ValueError('Invalid quoted desktop argument')
+                    char = value[index]
+                elif char in '`$%':
+                    raise ValueError('Unsupported quoted desktop argument')
+                arg.append(char)
+                index += 1
+            if index == len(value):
+                raise ValueError('Unclosed desktop argument')
+            index += 1
+            if index < len(value) and value[index] not in ' \t':
+                raise ValueError('Desktop argument is not wholly quoted')
+        else:
+            while index < len(value) and value[index] not in ' \t':
+                char = value[index]
+                if char in reserved or char in '"\n\r':
+                    raise ValueError('Unsupported unquoted desktop argument')
+                if char == '%':
+                    index += 1
+                    if index == len(value) or value[index] not in '%fFuUdDnNickvm':
+                        raise ValueError('Unknown desktop field code')
+                    arg.append('%')
+                    char = value[index]
+                arg.append(char)
+                index += 1
+        if not arg:
+            raise ValueError('Empty desktop argument')
+        args.append(''.join(arg))
+    codes = []
+    for arg in args:
+        index = 0
+        while index < len(arg):
+            if arg[index] == '%':
+                code = arg[index + 1]
+                if code in 'FUi' and arg != '%' + code:
+                    raise ValueError('Invalid desktop field-code placement')
+                if code in 'fFuU':
+                    codes.append(code)
+                index += 1
+            index += 1
+    if len(codes) > 1:
+        raise ValueError('Multiple desktop file field codes')
+    return args
+
+
+def executable(command, *, literal=False):
+    if (not command or (not literal and ('%' in command or '=' in command))
+            or ('/' in command and not command.startswith('/'))):
+        return False
+    try:
+        return bool(shutil.which(command))
+    except (OSError, ValueError):
+        return False
 
 
 def available(desktop_id, types, data_dirs):
@@ -64,16 +569,52 @@ def available(desktop_id, types, data_dirs):
         entry = parser['Desktop Entry']
         if entry.get('Type') != 'Application' or entry.get('Hidden', 'false').lower() == 'true':
             return False
-        command = shlex.split(entry.get('Exec', ''))
-        if not command or not shutil.which(command[0]):
+        if entry.get('DBusActivatable', 'false').lower() == 'true':
             return False
-        if entry.get('TryExec') and not shutil.which(entry['TryExec']):
+        try:
+            command = exec_arguments(entry.get('Exec', ''))
+            try_exec = desktop_string(entry.get('TryExec', ''))
+        except ValueError:
+            return False
+        if not command or not executable(command[0]):
+            return False
+        if entry.get('TryExec') and not executable(try_exec, literal=True):
+            return False
+        program = command[0]
+        if os.path.basename(program) == 'env':
+            index = 1
+            if index < len(command) and command[index] == '--':
+                index += 1
+            while index < len(command) and '=' in command[index]:
+                key, value = command[index].split('=', 1)
+                if (not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key)
+                        or key == 'PATH' or '%' in value):
+                    return False
+                index += 1
+            if index >= len(command) or not executable(command[index]):
+                return False
+            program = command[index]
+        if os.path.basename(program) in ('env', 'sh', 'bash', 'dash', 'zsh', 'fish',
+                                         'flatpak', 'snap', 'gtk-launch', 'xdg-open'):
             return False
         return set(types) <= set(entry.get('MimeType', '').split(';'))
     return False
 
 
-def initialize(config, data):
+class MissingProvider(ValueError):
+    def __init__(self, category, candidates):
+        # The policy file is user-visible input; never echo arbitrary values.
+        known = {'imv.desktop', 'org.gnome.Evince.desktop', 'mpv.desktop',
+                 'vivaldi-stable.desktop', 'firefox.desktop', 'chromium.desktop'}
+        self.category = category if category in ('image', 'pdf', 'video', 'browser') else 'other'
+        self.candidates = list(dict.fromkeys(
+            item for item in candidates if isinstance(item, str) and item in known))
+
+
+def initialize(config, data, state):
+    root = state_root(state)
+    if root is not None and os.path.lexists(root / 'pending'):
+        raise ValueError('Pending MIME transaction requires inspection')
     policy = json.loads((config / 'dragon/mime-defaults.json').read_bytes())
     # Inspect all desktop-specific user files, even at non-graphical apply
     # where XDG_CURRENT_DESKTOP is absent. Never shadow a user's other session.
@@ -110,9 +651,7 @@ def initialize(config, data):
                          if re.fullmatch(r'[A-Za-z0-9_.-]+\.desktop', entry)
                          and available(entry, types, data_dirs)), None)
         if selected is None:
-            raise ValueError(f'Unresolved {name} defaults: no compatible installed desktop ID '
-                             f'in {group["desktop_ids"]}; install the selected provider or '
-                             'explicitly choose personal defaults, then retry')
+            raise MissingProvider(name, group['desktop_ids'])
         additions.extend(f'{mime}={selected};\n' for mime in types)
     if not additions:
         return
@@ -143,54 +682,53 @@ def initialize(config, data):
     lines[insertion:insertion] = additions
     result = ''.join(lines).encode('utf-8')
     parse(result, target)
-    fd, temporary = tempfile.mkstemp(prefix='.mime-defaults-', dir=config)
-    try:
-        with os.fdopen(fd, 'wb') as output:
-            os.fchmod(output.fileno(), stat.S_IMODE(previous[0].st_mode) if previous else 0o600)
-            output.write(result)
-            output.flush()
-            os.fsync(output.fileno())
-        # Detect ordinary concurrent preference edits before publication. GUI
-        # editors do not share this advisory lock: apply requires quiescence.
-        for root in (config, data / 'applications'):
-            if not set(root.glob('*-mimeapps.list')) <= paths:
-                raise ValueError(f'New desktop preferences appeared; preserve and retry: {root}')
-        for path, snapshot in snapshots.items():
-            if not unchanged(snapshot, personal(path)):
-                raise ValueError(f'Preferences changed during initialization; preserve and retry: {path}')
-        if previous is None:
-            os.link(temporary, target)  # No replacement of a newly created file.
-        else:
-            os.replace(temporary, target)
-        print(f'mime-defaults: initialized {count} missing entries')
-    finally:
-        Path(temporary).unlink(missing_ok=True)
+    publish(config, data, state, previous, result, snapshots, paths)
+    print(f'mime-defaults: initialized {count} missing entries')
 
 
 def main():
-    if os.getuid() == 0:
+    if os.getuid() == 0 or os.geteuid() != os.getuid():
         raise ValueError('Run as the selected desktop user, never root/sudo')
+    args = sys.argv[1:]
+    if args and (len(args) != 2 or args[0] not in ('inspect', 'resume', 'rollback')
+                 or not re.fullmatch(r'tx-[0-9a-f]{32}', args[1])):
+        raise ValueError('Use no arguments, or inspect/resume/rollback followed by a transaction ID')
     config = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
     data = Path(os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local/share')))
+    state = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state')))
     directory(config)
     directory(data)
+    directory(state)
     # Static policy is installed into this directory by chezmoi. Do not create
     # or adopt a redirected personal configuration tree to make apply succeed.
     lock = config / 'dragon/mime-defaults.lock'
     directory(lock.parent)
-    personal(lock)
-    fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+    if not args:
+        flags |= os.O_CREAT
+    fd = os.open(lock, flags, 0o600)
     with os.fdopen(fd, 'r+') as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
             raise ValueError(f'Preserve conflicting lock: {lock}')
         fcntl.flock(stream, fcntl.LOCK_EX)
-        initialize(config, data)
+        if not os.path.samestat(info, lock.lstat()):
+            raise ValueError('MIME lock changed')
+        if args:
+            recover(args[0], args[1], config, data, state)
+        else:
+            initialize(config, data, state)
 
 
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, configparser.Error) as error:
-        print(f'mime-defaults: {error}', file=sys.stderr)
+    except MissingProvider as error:
+        ids = ', '.join(error.candidates) or '(no recognized candidate IDs)'
+        print(f'mime-defaults: no compatible {error.category} provider; candidates: {ids}. '
+              'Install a provider or set personal defaults, then retry.', file=sys.stderr)
+        sys.exit(1)
+    except (OSError, ValueError, KeyError, TypeError, configparser.Error):
+        print('mime-defaults: refused or incomplete; retain preferences and transaction state for inspection.',
+              file=sys.stderr)
         sys.exit(1)

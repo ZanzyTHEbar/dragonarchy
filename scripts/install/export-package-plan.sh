@@ -4,7 +4,7 @@
 #
 # Usage:
 #   export-package-plan.sh --platform arch --host firedragon --feature-csv hyprland \
-#     --groups core_cli,dev,host_firedragon_laptop [--format json]
+#     --groups core_cli,dev,hardware_amd_gpu [--format json]
 #
 # Requires: yq v4 (mikefarah), jq (for --format json).
 
@@ -27,7 +27,6 @@ HOST_NAME=""
 FEATURE_CSV=""
 GROUPS_CSV=""
 FORMAT="json"
-ALLOW_BOOTSTRAP=1
 
 tier_for_manager() {
 	case "$1" in
@@ -49,10 +48,9 @@ normalize_arch_pkg() {
 usage() {
 	cat <<'EOF'
 Usage: export-package-plan.sh --platform <arch|debian> --groups <comma-separated> \
-  [--host <name>] [--feature-csv <csv>] [--manifest <path>] [--format json] \
-  [--no-bootstrap]
+  [--host <name>] [--feature-csv <csv>] [--manifest <path>] [--format json]
 
---no-bootstrap refuses to download yq; the caller must provide yq v4.
+Requires controller-provided mikefarah yq v4 and jq on PATH.
 
 Outputs JSON with resolved groups, flat lists by manager tier, and ansible_install hints.
 EOF
@@ -83,10 +81,6 @@ while [[ $# -gt 0 ]]; do
 	--format)
 		FORMAT="${2:-}"
 		shift 2
-		;;
-	--no-bootstrap)
-		ALLOW_BOOTSTRAP=0
-		shift
 		;;
 	-h | --help)
 		usage
@@ -121,18 +115,13 @@ if ! command -v jq >/dev/null 2>&1; then
 	exit 1
 fi
 
-if [[ "$ALLOW_BOOTSTRAP" == "1" ]]; then
-	manifest_ensure_yq "$PLATFORM" >/dev/null 2>&1 || true
-fi
-if ! manifest_yq_resolve_bin >/dev/null 2>&1; then
-	log_error "yq v4 (mikefarah) is required"
-	exit 1
-fi
+manifest_yq_resolve_bin >/dev/null || exit 1
 
 IFS=',' read -r -a REQUESTED_GROUPS <<<"${GROUPS_CSV//[[:space:]]/}"
 
 # Discover managers defined for this platform in the manifest.
-mapfile -t MANAGERS < <(manifest_yq_query "$MANIFEST_FILE" ".platforms.${PLATFORM} | keys | .[]" | sort)
+manager_values=$(manifest_yq_query "$MANIFEST_FILE" ".platforms.${PLATFORM} | keys | .[]")
+mapfile -t MANAGERS < <(printf '%s\n' "$manager_values" | sort)
 if [[ ${#MANAGERS[@]} -eq 0 ]]; then
 	log_error "No managers found for platform '$PLATFORM' in manifest"
 	exit 1
@@ -154,13 +143,18 @@ for logical_group in "${REQUESTED_GROUPS[@]}"; do
 		exists=$(manifest_yq_query "$MANIFEST_FILE" ".platforms.${PLATFORM}.${manager}.${logical_group} | type")
 		[[ -z "$exists" || "$exists" == "null" || "$exists" == "!!null" ]] && continue
 
-		if ! manifest_group_enabled "$MANIFEST_FILE" "$PLATFORM" "$manager" "$logical_group" "$HOST_NAME" "$FEATURE_CSV"; then
+		group_status=0
+		manifest_group_enabled "$MANIFEST_FILE" "$PLATFORM" "$manager" "$logical_group" "$HOST_NAME" "$FEATURE_CSV" || group_status=$?
+		if [[ "$group_status" == 1 ]]; then
 			continue
+		elif [[ "$group_status" != 0 ]]; then
+			exit "$group_status"
 		fi
 
 		found_any="true"
 		tier=$(tier_for_manager "$manager")
-		mapfile -t pkgs < <(manifest_group_packages "$MANIFEST_FILE" "$PLATFORM" "$manager" "$logical_group" "$HOST_NAME" "$FEATURE_CSV")
+		package_values=$(manifest_group_packages "$MANIFEST_FILE" "$PLATFORM" "$manager" "$logical_group" "$HOST_NAME" "$FEATURE_CSV")
+		mapfile -t pkgs <<< "$package_values"
 		normalized=()
 		for p in "${pkgs[@]}"; do
 			[[ -z "$p" || "$p" == "null" ]] && continue

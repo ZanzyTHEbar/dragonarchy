@@ -1,0 +1,115 @@
+---
+- name: Load selected Pleamar provider metadata before any package mutation
+  ansible.builtin.include_vars: "{{ role_path }}/vars/pleamar.yml"
+
+- name: Require the selected native Pleamar and Hokum desktop composition
+  ansible.builtin.assert:
+    that:
+      - ansible_system == 'Linux'
+      - ansible_architecture in packages_pleamar_architectures
+      - host_desktop_stack | default('none') == 'hyprland'
+      - "'hyprland_session' in packages_manifest_resolved_groups"
+      - "'hokum' in packages_pending_script"
+      - ansible_os_family == {'arch':'Archlinux', 'debian':'Debian'}[host_platform_family]
+      - >-
+        host_platform_family == 'arch'
+        or (ansible_distribution == 'Ubuntu' and ansible_distribution_version == '26.04')
+    fail_msg: >-
+      Quiet Orbit's Pleamar 0.7.31 / Hokum composition requires native Arch-family
+      or Ubuntu 26.04 Hyprland desktops on x86_64/aarch64. Rust >=1.89 and Hyprland
+      >=0.57.2 are required. Debian 13's default Rust 1.85 is not an admitted
+      provider, and no alternate release/compiler/notification backend is guessed.
+
+- name: Inspect the native repository compiler candidate without installing
+  ansible.builtin.command:
+    argv: "{{ ['pacman', '-Si', 'rust'] if host_platform_family == 'arch' else ['apt-cache', 'policy', 'rustc'] }}"
+  environment:
+    LC_ALL: C
+  register: packages_pleamar_rust_candidate
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Extract the admitted native compiler candidate
+  ansible.builtin.set_fact:
+    packages_pleamar_rust_versions: >-
+      {{ packages_pleamar_rust_candidate.stdout | default('') | regex_findall(
+         '(?m)^' + ('Version[ \t]*:' if host_platform_family == 'arch' else '[ \t]*Candidate:') +
+         '[ \t]*(?:[0-9]+:)?([0-9]+\.[0-9]+\.[0-9]+)(?:[^0-9]|$)') }}
+
+- name: Refuse missing or insufficient native compiler candidates before mutation
+  ansible.builtin.assert:
+    that:
+      - packages_pleamar_rust_candidate.rc == 0
+      - packages_pleamar_rust_versions | length == 1
+      - packages_pleamar_rust_versions[0] is version(packages_pleamar_rust_minimum, '>=')
+    fail_msg: >-
+      Pleamar's locked cosmic-text 0.19.0 requires native Rust >=1.89.
+      Supply an approved native package candidate; no rustup bootstrap or older
+      dependency/release fallback is an admitted provider.
+
+- name: Inspect Pleamar publication and cache parents without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - /usr/local/lib
+    - /usr/local/lib/dragon-pleamar
+    - /usr/local/bin
+    - /usr/local/share
+    - /usr/local/share/doc
+    - /usr/local/share/doc/pleamar
+    - /var/cache/dragonarchy
+  register: packages_pleamar_directories
+
+- name: Refuse redirected or foreign Pleamar publication directories
+  ansible.builtin.assert:
+    that: >-
+      not item.stat.exists or
+      (item.stat.isdir | default(false) and not (item.stat.islnk | default(false))
+       and item.stat.uid == 0 and not (item.stat.wgrp | default(false))
+       and not (item.stat.woth | default(false)))
+    fail_msg: "Pleamar provider directory {{ item.item }} must be root-owned, unredirected and non-writable by other users."
+  loop: "{{ packages_pleamar_directories.results }}"
+
+- name: Inspect the dedicated Pleamar ownership declaration
+  ansible.builtin.stat:
+    path: /usr/local/lib/dragon-pleamar/.dragonarchy-owner
+    follow: false
+  register: packages_pleamar_marker
+
+- name: Refuse implicit adoption of an unknown Pleamar installation
+  ansible.builtin.assert:
+    that: >-
+      not packages_pleamar_directories.results[1].stat.exists or
+      (packages_pleamar_marker.stat.isreg | default(false)
+       and not (packages_pleamar_marker.stat.islnk | default(false))
+       and packages_pleamar_marker.stat.uid == 0)
+    fail_msg: "Existing dragon-pleamar has no managed owner; explicit reconciliation is required."
+
+- name: Read the existing dedicated Pleamar owner
+  ansible.builtin.slurp:
+    src: /usr/local/lib/dragon-pleamar/.dragonarchy-owner
+  register: packages_pleamar_owner
+  when: packages_pleamar_directories.results[1].stat.exists
+
+- name: Require the exact Pleamar installation owner
+  ansible.builtin.assert:
+    that: (packages_pleamar_owner.content | b64decode) == 'dragonarchy-pleamar-source-v1\n'
+    fail_msg: "The existing Pleamar installation has another owner; no overwrite is authorized."
+  when: packages_pleamar_directories.results[1].stat.exists
+
+- name: Inspect the public Pleamar entry point without following a link
+  ansible.builtin.stat:
+    path: /usr/local/bin/pleamar
+    follow: false
+  register: packages_pleamar_entry
+
+- name: Refuse replacement of an unknown public Pleamar executable
+  ansible.builtin.assert:
+    that: >-
+      not packages_pleamar_entry.stat.exists or
+      (packages_pleamar_entry.stat.islnk | default(false)
+       and packages_pleamar_entry.stat.uid == 0
+       and packages_pleamar_entry.stat.lnk_source == '/usr/local/lib/dragon-pleamar/pleamar')
+    fail_msg: "An unmanaged /usr/local/bin/pleamar needs an explicit cutover; it will not be replaced."

@@ -32,8 +32,6 @@ First expected roles:
 - `nvidia`
 - `amd_gpu`
 - `resolved`
-- `netbird`
-- `openfortivpn`
 
 ## Edge cases
 

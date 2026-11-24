@@ -1,5 +1,0 @@
----
-- name: Restart netbird
-  ansible.builtin.service:
-    name: "{{ netbird_service_name }}"
-    state: restarted
