@@ -49,6 +49,7 @@ packages/hyprland/.config/elephant/providers/*.so
 # Artifacts
 *.log
 .artifacts/
+/infra/chezmoi/lib/__pycache__/*.pyc
 infra/packer/.packer/
 infra/packer/.packer.d/
 infra/packer/*.auto.pkrvars.hcl
