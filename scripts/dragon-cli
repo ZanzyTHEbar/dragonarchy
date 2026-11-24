@@ -396,7 +396,7 @@ theme_menu() {
 
 main_menu() {
     ensure_tty || exit 2
-    local options=("Theme" "Cursors" "Utilities" "Update" "Setup" "Power Menu" "Keybindings" "Font Menu" "Exit")
+    local options=("Theme" "Cursors" "Utilities" "Update" "Power Menu" "Keybindings" "Font Menu" "Exit")
     choice=$(printf "%s\n" "${options[@]}" | gum choose --header="") || exit 0
     case "$choice" in
         Theme) theme_menu ;;
@@ -407,11 +407,6 @@ main_menu() {
         Utilities) utilities_menu ;;
         Update)
             update_prompt "$SCRIPT_DIR/install/update.sh"
-            main_menu
-        ;;
-        Setup)
-            "$SCRIPT_DIR/../setup.sh"
-            ack_command
             main_menu
         ;;
         "Power Menu")

@@ -354,6 +354,7 @@ Batch-12 progress:
 - retired `hosts/firedragon/fix-acpi-boot.sh` because ASUS ACPI boot parameters are already owned by `roles/asus_laptop`
 - retired `hosts/firedragon/fix-lid-close-freeze.sh` because its mutation surface is now split across `roles/amd_gpu`, `roles/asus_laptop`, `roles/tlp`, and `roles/hibernation`
 - ported `hosts/firedragon/verify-suspend-fix.sh` into the disposable validation lane as `tests/vm/proxmox-validation/firedragon-suspend-verify.sh`
+- the two retired mutator stubs and the old verification shim were subsequently removed; the disposable validation probe remains canonical
 
 #### Stage 3. Close capability gaps
 
@@ -501,9 +502,6 @@ Host-specific sources:
 - `hosts/firedragon/README.md`
 - `hosts/firedragon/setup.sh`
 - `hosts/firedragon/enable-sleep-hibernate.sh` (retired by `roles/hibernation`)
-- `hosts/firedragon/fix-acpi-boot.sh` (retired stub; boot parameters owned by `roles/asus_laptop`)
-- `hosts/firedragon/fix-lid-close-freeze.sh` (retired stub; behavior split across Ansible roles)
-- `hosts/firedragon/verify-suspend-fix.sh` (compatibility shim to disposable validation probe)
 - `hosts/firedragon/dotfiles/.config/zsh/hosts/firedragon.zsh`
 - `hosts/firedragon/dotfiles/.config/zsh/functions/firedragon.zsh`
 - `hosts/firedragon/etc/limine-entry-tool.d/10-amdgpu.conf`

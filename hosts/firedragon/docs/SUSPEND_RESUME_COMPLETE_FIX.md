@@ -46,7 +46,7 @@ The fix addresses **all three layers** of the problem:
 
 This document is retained as historical context.
 
-The legacy `fix-lid-close-freeze.sh` mutator is retired.
+The legacy `fix-lid-close-freeze.sh` mutator was removed.
 
 ## Current Convergence Path
 

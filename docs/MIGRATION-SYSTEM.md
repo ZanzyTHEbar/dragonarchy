@@ -2,7 +2,7 @@
 
 ## Overview
 
-This repository includes a lightweight migration system for managing one-time setup tasks, configuration updates, or any other sequential operations that should be executed once and tracked.
+This reference describes the migration system retained for the guarded `install.sh` legacy flow. The managed Ansible + chezmoi installer and updater do not run these migrations. Do not use this system for new managed changes or managed-host cutover.
 
 ## Purpose
 
@@ -158,10 +158,7 @@ The primary tool for managing migrations:
 
 ### Automatic Integration
 
-Migrations run automatically in two places:
-
-1. **During installation** (`./install.sh`) — runs after host config setup
-2. **During updates** (`./scripts/install/update.sh`) — runs after git pull
+The guarded legacy `./install.sh` invokes the runner after host configuration when the runner is executable and the request is neither package-only nor secrets-only. Canonical `./install` does not invoke it in install or `--update` mode. The public `scripts/install/update.sh` and `dragon-cli update` delegate to `install --update` without running migrations.
 
 ### Manual Execution
 
@@ -336,8 +333,8 @@ Don't use migrations for:
 - `scripts/utilities/add-migration.sh` - Migration creator tool (with rollback + dependency support)
 - `scripts/lib/install-state.sh` - State tracking library
 - `scripts/lib/logging.sh` - Centralized logging for migrations
-- `install.sh` - Main install script (runs migrations automatically)
-- `scripts/install/update.sh` - Update script (runs migrations automatically)
+- `install.sh` - Guarded legacy installer (conditionally runs migrations)
+- `scripts/install/update.sh` - Public managed updater (does not run migrations)
 
 ## See Also
 

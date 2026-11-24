@@ -92,41 +92,6 @@ dirs_differ() {
     fi
 }
 
-# DEPRECATED: Use sysmod_install_file from system-mods.sh instead.
-# Kept for backward compatibility; will be removed in a future release.
-copy_if_changed() {
-    log_warning "DEPRECATED: copy_if_changed() — use sysmod_install_file() instead"
-    local src="$1"
-    local dest="$2"
-    local owner="${3:-}"
-    
-    if files_differ "$src" "$dest"; then
-        mkdir -p "$(dirname "$dest")"
-        sudo cp "$src" "$dest"
-        [[ -n "$owner" ]] && sudo chown "$owner" "$dest"
-        return 0
-    else
-        return 1
-    fi
-}
-
-# DEPRECATED: Use sysmod_install_dir from system-mods.sh instead.
-# Kept for backward compatibility; will be removed in a future release.
-copy_dir_if_changed() {
-    log_warning "DEPRECATED: copy_dir_if_changed() — use sysmod_install_dir() instead"
-    local src="$1"
-    local dest="$2"
-    local owner="${3:-}"
-    
-    if dirs_differ "$src" "$dest"; then
-        sudo cp -rT "$src" "$dest"
-        [[ -n "$owner" ]] && sudo chown -R "$owner" "$dest"
-        return 0
-    else
-        return 1
-    fi
-}
-
 # Check if a systemd service is installed and enabled
 # Args: service_name
 # Returns: 0 if installed and enabled, 1 otherwise
@@ -138,48 +103,6 @@ is_service_installed() {
     
     # Check if service is enabled
     systemctl is-enabled "$service" &>/dev/null
-}
-
-# DEPRECATED: Use sysmod_ensure_service from system-mods.sh instead.
-# Kept for backward compatibility; will be removed in a future release.
-install_service() {
-    log_warning "DEPRECATED: install_service() — use sysmod_ensure_service() instead"
-    local src="$1"
-    local service_name="$2"
-    local needs_restart=false
-    
-    if copy_if_changed "$src" "/etc/systemd/system/${service_name}"; then
-        needs_restart=true
-    fi
-    
-    if [[ "$needs_restart" == "true" ]]; then
-        sudo systemctl daemon-reload
-    fi
-    
-    if ! systemctl is-enabled "$service_name" &>/dev/null; then
-        sudo systemctl enable "$service_name"
-        needs_restart=true
-    fi
-    
-    if ! systemctl is-active "$service_name" &>/dev/null; then
-        sudo systemctl start "$service_name"
-        elif [[ "$needs_restart" == "true" ]]; then
-        sudo systemctl restart "$service_name"
-    fi
-}
-
-# DEPRECATED: Use sysmod_restart_if_running from system-mods.sh instead.
-# Kept for backward compatibility; will be removed in a future release.
-restart_if_running() {
-    log_warning "DEPRECATED: restart_if_running() — use sysmod_restart_if_running() instead"
-    local service="$1"
-    
-    if systemctl is-active "$service" &>/dev/null; then
-        sudo systemctl restart "$service"
-        return 0
-    else
-        return 1
-    fi
 }
 
 # Check if a package is installed
@@ -248,11 +171,7 @@ export -f reset_step
 export -f reset_all_steps
 export -f files_differ
 export -f dirs_differ
-export -f copy_if_changed
-export -f copy_dir_if_changed
 export -f is_service_installed
-export -f install_service
-export -f restart_if_running
 export -f is_package_installed
 export -f install_package_if_needed
 export -f show_state_info

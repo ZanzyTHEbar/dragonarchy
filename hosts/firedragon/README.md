@@ -204,7 +204,7 @@ After running setup, complete these steps:
    cat /sys/power/mem_sleep
    ```
 
-   - If `deep` is available (e.g. `s2idle [deep]`), treat that as a follow-on platform decision and manage the boot parameter through the canonical ASUS laptop Ansible role rather than the retired `fix-acpi-boot.sh` helper.
+   - If `deep` is available (e.g. `s2idle [deep]`), treat that as a follow-on platform decision and manage the boot parameter through the canonical ASUS laptop Ansible role.
    - If only `s2idle` is exposed (current default), keep it and rely on the runtime-PM override script (`/etc/systemd/system-sleep/99-runtime-pm.sh`) that forces NVMe/Wi-Fi/USB controllers to `power/control=on` before the system enters Modern Standby.
 
 9. **Verify Hardware Acceleration**:
@@ -347,7 +347,7 @@ Repeated `HTTP error (500)` entries there usually point to a Vivaldi service-sid
   --limit firedragon
 ```
 
-The legacy `fix-lid-close-freeze.sh` mutator is retired because this surface is now owned by the Ansible roles.
+The Ansible roles `amd_gpu`, `asus_laptop`, `tlp`, and `hibernation` own this configuration. The legacy lid-close mutator was removed.
 
 **After convergence, verify:**
 ```bash

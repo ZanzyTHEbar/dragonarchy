@@ -86,7 +86,7 @@ KERNEL_CMDLINE[default]+=" amdgpu.modeset=1"
 
 The fix scripts call `limine-update` or `limine-mkinitcpio` so the regenerated `limine.conf` picks up the drop-in without manual edits.
 
-### 3. **Automated Fix Script** (NEW)
+### 3. Historical automated fix script
 
 Created `fix-lid-close-freeze.sh` to:
 - Install all three AMD GPU services (suspend, resume, console-restore)
@@ -98,9 +98,7 @@ Created `fix-lid-close-freeze.sh` to:
 
 ## Status
 
-This document is retained as historical context.
-
-The legacy `fix-lid-close-freeze.sh` helper is retired.
+This document is retained as historical context. The legacy `fix-lid-close-freeze.sh` helper was removed.
 
 Current ownership is split across:
 

@@ -230,16 +230,7 @@ Unknown and archived hosts are rejected. Success checks static coverage only, no
 
 ## Legacy Migration System
 
-The legacy migration framework is retained for historical `install.sh` flows only. It is not part of the canonical Ansible + chezmoi managed-host path.
-
-```bash
-# Create a new migration
-./scripts/utilities/add-migration.sh
-
-# Migrations are stored in migrations/ (created on demand)
-# Run them (tracked via install-state):
-./scripts/install/run-migrations.sh
-```
+The legacy migration framework remains for guarded `install.sh` flows only. Managed installs and updates do not run legacy migrations.
 
 ## Managed updater usage
 
