@@ -41,13 +41,17 @@
   ansible.builtin.shell: |
     set -euo pipefail
     supplies=()
+    supply_count=0
     for supply in /sys/class/power_supply/*; do
       [[ -r "$supply/type" ]] || continue
       read -r supply_type < "$supply/type"
-      [[ "$supply_type" != Mains ]] || supplies+=("$supply")
+      if [[ "$supply_type" == Mains ]]; then
+        supplies+=("$supply")
+        ((supply_count+=1))
+      fi
     done
-    if [[ "${#supplies[@]}" != 1 ]]; then
-      echo "Expected exactly one Mains power supply; found ${#supplies[@]}." >&2
+    if [[ "$supply_count" != 1 ]]; then
+      echo "Expected exactly one Mains power supply; found $supply_count." >&2
       exit 1
     fi
     if ! read -r online < "${supplies[0]}/online"; then

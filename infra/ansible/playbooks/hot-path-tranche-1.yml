@@ -21,6 +21,11 @@
       ansible.builtin.import_role:
         name: packages
         tasks_from: tiers-preflight
+    - name: Admit coherent Arch upgrades before base package actions
+      ansible.builtin.import_role:
+        name: packages
+        tasks_from: arch-upgrade-admission
+      when: host_platform_family == 'arch'
     - name: Preserve existing system Kitty terminfo before base package actions
       ansible.builtin.import_role:
         name: packages

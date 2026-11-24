@@ -88,6 +88,104 @@ remaining blockers and next action when work advances.
 | 14 | **Source change only; acceptance open.** `.github/workflows/validate.yml` manifest-check no longer downloads or installs yq: it uses `scripts/lib/manifest-toml.sh` to require the first PATH-selected mikefarah yq v4, checks jq on PATH, and passes the resolved yq path to both subsequent checks. Bundle enumeration, group enumeration and group lookup now propagate parser errors instead of silently swallowing them; existing manifest and bundle assertions and job dependencies remain. Source inspection only; the job and checks were not run. Runner-image metadata listing these tools is not a future availability guarantee: missing or incompatible tools fail the job without bootstrap. `tests/docker/debian-headless/Dockerfile` remains a stale CI risk: it exercises legacy `install.sh` and does not explicitly install jq or mikefarah yq before `scripts/install/install-deps.sh`'s `manifest_validate` requires both; this is not a test failure or authorization to remove the lane or assertions. Next, replace legacy-dependent CI acceptance with meaningful managed clean-home, Stow-seeded cutover, repeat-convergence and recovery checks while preserving assertions; separately approved native package, boot and session qualification and final post-deletion qualification remain open. |
 | 15 | After retained outcomes and recovery are proven, trace and remove obsolete legacy execution, fallback dispatch, Stow ownership, migrations, fixtures, CI dependencies and instructions. A guarded legacy installer is not the permanent recovery path. Qualify the final revision after deletion. |
 
+Row 5 offline syntax follow-up: `infra/ansible/roles/packages/tasks/native-cli-preflight.yml`
+and `infra/ansible/roles/packages/tasks/yazi.yml` now use folded YAML scalars
+for the existing package-owner and ELF-machine assertions; their expressions
+are unchanged. With Ansible core 2.20.1 and the checkout's `ansible.cfg`, from
+`infra/ansible`, `ansible-playbook -i inventory/hosts.yml playbooks/update.yml
+--syntax-check` passed; the equivalent `playbooks/site.yml` check failed while
+loading the shell task at `roles/asus_laptop/tasks/verify.yml:40` with an
+unbalanced Jinja block or quotes error. Independent PyYAML loading and Jinja
+parsing confirmed both edited expressions match their original text.
+The subsequent fix in `infra/ansible/roles/asus_laptop/tasks/verify.yml`
+replaces Bash array-length expansions, which Ansible parsed as Jinja comment
+starts, with an explicit count of the same Mains entries. The one-supply guard,
+diagnostic and online-state checks remain. With the same Ansible configuration
+and version, both `ansible-playbook -i inventory/hosts.yml playbooks/site.yml
+--syntax-check` and `ansible-playbook -i inventory/hosts.yml
+playbooks/update.yml --syntax-check` passed from `infra/ansible`. An extracted
+shell `bash -n` check and six private fixture cases passed: zero, one offline,
+one online and multiple Mains supplies, plus invalid and missing online state.
+Another worker was editing package upgrade paths during this work, so the
+playbook checks do not establish a stable final combined snapshot; rerun them
+after those edits finish. No host operations ran. These offline checks do not
+qualify real hardware, cutover or fleet acceptance; those remain open.
+
+### Rows 4–8, 10, 13–15: combined offline checkpoint
+
+On `main` at parent `89dfa194d0e2fe5371058d8a7f7f629a9063b7f8`, the
+combined changes in this checkpoint comprise these exact paths:
+
+* `.github/workflows/validate.yml`, `docs/architecture/managed-lifecycle.md`,
+  `infra/ansible/playbooks/hot-path-tranche-1.yml`,
+  `infra/ansible/roles/asus_laptop/tasks/verify.yml`,
+  `infra/ansible/roles/packages/tasks/arch-native.yml`,
+  `infra/ansible/roles/packages/tasks/arch-upgrade-admission.yml`,
+  `infra/ansible/roles/packages/tasks/arch-upgrade.yml`,
+  `infra/ansible/roles/packages/tasks/native-cli-preflight.yml`,
+  `infra/ansible/roles/packages/tasks/upgrade.yml`, and
+  `infra/ansible/roles/packages/tasks/yazi.yml`.
+* `infra/chezmoi/README.md`, `infra/chezmoi/lib/review_bundle.py`,
+  `infra/chezmoi/lib/source_render.py`, `infra/chezmoi/lib/sync_engine.py`,
+  `infra/chezmoi/lib/sync_manifest.py`, `install.sh`,
+  `packages/hyprland/.local/bin/dragon-desktop-session`,
+  `scripts/hardware/power-saving-mode`, `scripts/lib/remote-sync.py`, and
+  `scripts/theme-manager/cursors/cursor-menu`.
+* `tests/docker/debian-headless/Dockerfile`,
+  `tests/shell/battery-profile-check.py`, `tests/shell/checkout-acl-check.py`,
+  `tests/shell/package-closure-check.py`, `tests/shell/power-menu.bats`,
+  `tests/shell/public-update.bats`, `tests/shell/remote-sync-check.py`,
+  `tests/shell/session-cursor-safety-check.py`, and `tests/shell/update.bats`.
+
+The shared Arch upgrade admission is invoked before base package actions and
+again by both native convergence and `--update`; it refuses pacman-only
+upgrades when foreign packages exist without paru. Its checks are structural,
+not evidence of live package behavior. Checkout POSIX ACLs may be stripped
+only without widening owning-group access; unsupported xattrs and incumbent
+personal source ACLs remain refused. Checkout writers must be trusted and
+quiescent. Battery profile reconciliation now relinquishes completed receipts
+on a known source transition without a cross-source restore; pending or
+otherwise ambiguous writes remain blocked. This supersedes the earlier
+source-only description below that retained every completed transition receipt.
+Cursor initialization preserves existing preferences, and the retired
+`--secrets-only` flag is rejected before installer state initialization.
+The Docker change only makes a validation pipeline propagate failure; it does
+not convert the legacy smoke driver into managed acceptance.
+
+Worker-reported offline results, not rerun in this checkpoint: six checkout
+ACL cases and 11 remote-sync cases passed as full suites before two subsequent
+targeted refinements; two targeted cases passed after those refinements.
+Eight isolated battery cases, eight package-closure cases, nine power-menu
+cases, 15 selected public-update cases, eight target-binding cases and five
+cursor/secrets/session cases passed. The preceding syntax follow-up records
+the worker's YAML/ASUS findings and six shell fixtures. These are isolated,
+mocked or structural checks, not live acceptance.
+
+Fresh combined-snapshot checks: from `infra/ansible`, Ansible core 2.20.1
+passed both `ansible-playbook -i inventory/hosts.yml playbooks/site.yml
+--syntax-check` and the equivalent `playbooks/update.yml --syntax-check`.
+The full tracked diff and nonignored untracked contents had matching
+fingerprints before and after the checks. The job used a unique private
+scratch TMPDIR after verifying the required ext4 mount and ownership; no
+host, service, package, SSH, Docker, VM or download operation ran.
+`git diff --check` passed before this ledger update.
+
+**Open blockers:** desktop `stop` currently fails closed and stops no units;
+session ownership, progression and recovery remain unsolved. The managed
+Debian smoke still uses a legacy driver, and its fixture distro/provider is
+unsupported; Docker, VM and native qualification were not run. The existing
+`guarded_apply` target/generation authorization gap remains. No clean-home
+fleet, cutover, recovery, repeat convergence, hardware or final post-deletion
+qualification is established.
+
+**Next:** establish identity-bound session ownership and safe stop/recovery;
+design and verify target/generation-bound guarded apply; replace the
+legacy-driven Debian smoke with supported managed clean-home and recovery
+acceptance without weakening assertions. Independently review the ACL and
+profile transitions and rerun their full suites after the final refinements.
+Obtain separate authorization for native and live qualification, then complete
+all four hosts and the final post-retirement revision.
+
 ## Current source checkpoint
 
 The implementation checkout contains substantial uncommitted work, not a

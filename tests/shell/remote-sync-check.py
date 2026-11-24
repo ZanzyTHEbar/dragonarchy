@@ -18,9 +18,16 @@ from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
+INVENTORY = ROOT / 'infra/ansible/inventory/hosts.yml'
 spec = importlib.util.spec_from_file_location("remote_sync", ROOT / "scripts/lib/remote-sync.py")
 remote_sync = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(remote_sync)
+
+
+def fixture_inventory(root, variables):
+    path = root / 'inventory.json'
+    path.write_text(json.dumps({'all': {'hosts': {'fixture': variables}}}))
+    return path
 
 
 class RemoteSyncTest(unittest.TestCase):
@@ -58,7 +65,7 @@ class RemoteSyncTest(unittest.TestCase):
             # The real bundle builder's inventory subprocess also gets only the
             # fixture environment; source reconciliation uses its frozen snapshot.
             with patch.dict(os.environ, environment, clear=True):
-                remote_sync.build_bundle(ROOT, bundle, 'firedragon')
+                remote_sync.build_bundle(ROOT, bundle, 'firedragon', str(INVENTORY))
             remote_sync.create_archive(bundle, archive)
             extracted.mkdir()
             subprocess.run(['/usr/bin/tar', '-xf', str(archive), '-C', str(extracted)],
@@ -79,10 +86,12 @@ class RemoteSyncTest(unittest.TestCase):
             self.assertFalse((source / 'dot_config/swaync').exists())
             waybar_style = config / 'waybar/style.css'
             waybar_style.parent.mkdir()
-            shutil.copy2(source / 'dot_config/waybar/style.css', waybar_style)
+            waybar_style.write_text('personal Waybar style\n')
             waybar_style_original = waybar_style.read_bytes()
-            self.assertTrue(waybar_style_original.startswith(b'@import "colors-theme.css";'))
-            self.assertFalse((source / 'dot_config/waybar/colors-theme.css').exists())
+            waybar = config / 'waybar/colors-theme.css'
+            waybar.write_text('personal Waybar colors\n')
+            waybar_original = waybar.read_bytes()
+            self.assertFalse((source / 'dot_config/waybar').exists())
             walker_themes = config / 'walker/themes'
             shutil.copytree(source / 'dot_config/walker/themes', walker_themes)
             walker = walker_themes / 'current/style.css'
@@ -101,7 +110,10 @@ class RemoteSyncTest(unittest.TestCase):
                          'walker-clipboard', 'clipse-wrapper', 'dragon-clipboard-session',
                          'keybindings-menu', 'keyboard-layout'):
                 shutil.copy2(source / ('dot_local/bin/executable_' + name), installed.parent / name)
-            keyboard_module = json.loads((source / 'dot_config/waybar/config.jsonc').read_text())['custom/keyboard']
+            orbit_status = (source / 'dot_local/bin/executable_dragon-orbit-status').read_text()
+            orbit_action = (source / 'dot_local/bin/executable_dragon-orbit-action').read_text()
+            self.assertIn('str(BIN / "keyboard-layout"), "status"', orbit_status)
+            self.assertIn('str(bin / "keyboard-layout"), "switch"', orbit_action)
             keyboard_binding = (source / 'dot_config/hypr/lua/bindings.lua').read_text()
             self.assertIn('hl.bind("ALT + SPACE", d.exec_cmd(\'"$HOME/.local/bin/keyboard-layout" switch\')', keyboard_binding)
             keybindings_action = tomllib.loads(
@@ -154,7 +166,7 @@ class RemoteSyncTest(unittest.TestCase):
             self.assertEqual(capture.read_text().splitlines(),
                              ['-m', 'clipboard', '--width', '900', '--height', '540'])
 
-            # Exercise the configured Waybar commands using the transported
+            # Exercise the Quiet Orbit keyboard helper using the transported
             # helper and synthetic compositor/notification/process boundaries.
             keyboard_bin = root / 'keyboard-bin'
             keyboard_bin.mkdir()
@@ -179,14 +191,15 @@ fi
                                 LAYOUT=str(layout), SWITCHES=str(switches),
                                 NOTIFICATION=str(notification), SIGNAL=str(signal))
             def keyboard(command):
-                return subprocess.run(['/bin/sh', '-c', command], cwd=home, env=keyboard_env,
+                return subprocess.run([str(installed.parent / 'keyboard-layout'), command],
+                                      cwd=home, env=keyboard_env,
                                       check=True, capture_output=True, text=True, timeout=10)
-            self.assertIn('EN', json.loads(keyboard(keyboard_module['exec']).stdout)['text'])
-            keyboard(keyboard_module['on-click'])
-            self.assertIn('PT', json.loads(keyboard(keyboard_module['exec']).stdout)['text'])
+            self.assertIn('EN', json.loads(keyboard('status').stdout)['text'])
+            keyboard('switch')
+            self.assertIn('PT', json.loads(keyboard('status').stdout)['text'])
             self.assertEqual(switches.read_text().splitlines(), ['switchxkblayout fixture-keyboard next'])
             self.assertIn('Switched to Portuguese (PT)', notification.read_text())
-            self.assertEqual(signal.read_text().splitlines(), ['-RTMIN+12', 'waybar'])
+            self.assertFalse(signal.exists())
 
             # The installed menu must show both different modifiers and Kitty's
             # separate binding for a combination also used by Hyprland.
@@ -422,9 +435,10 @@ sys.settrace(trace)
             self.assertIn(b'.box { padding: 12px; }', walker.read_bytes())
             self.assertEqual(named_tokyo.read_bytes(), named_tokyo_original)
             self.assertEqual(walker_layout.read_text(), 'personal layout\n')
-            waybar = config / 'waybar/colors-theme.css'
-            self.assertEqual(waybar.read_bytes(), (config / 'dragon/theme-inputs/tokyo-night/waybar.css').read_bytes())
-            self.assertIn(b'#cdd6f4', waybar.read_bytes())
+            orbit = config / 'quiet-orbit/palette.plm'
+            self.assertEqual(orbit.read_bytes(), (current / 'quiet-orbit-palette.plm').read_bytes())
+            self.assertIn(b'let ground = #1a1b26', orbit.read_bytes())
+            self.assertEqual(waybar.read_bytes(), waybar_original)
             self.assertEqual(swaync.read_bytes(), swaync_original)
             self.assertEqual(base.read_bytes(), base_original)
             btop = config / 'btop/themes/current.theme'
@@ -540,12 +554,12 @@ sys.settrace(trace)
             self.assertEqual(current.readlink(), custom_generation)
             self.assertEqual(set(snapshots.iterdir()), generations)
             self.assertEqual(colors.read_bytes(), native_palette(custom_palette))
-            self.assertIn(b'@define-color background #112233;', waybar.read_bytes())
+            self.assertIn(b'let ground = #112233', orbit.read_bytes())
             self.assertEqual(walker.read_bytes(), (current / 'walker.css').read_bytes())
             self.assertEqual(named_tokyo.read_bytes(), named_tokyo_original)
             self.assertEqual(walker_digest.read_text(), 'personal digest\n')
-            self.assertTrue((custom_generation / 'waybar.css').is_file())
-            self.assertFalse((custom_generation.parent / 'input/waybar.css').exists())
+            self.assertTrue((custom_generation / 'quiet-orbit-palette.plm').is_file())
+            self.assertFalse((custom_generation.parent / 'input/quiet-orbit-palette.plm').exists())
             self.assertEqual({path: path.read_bytes() for path in sentinel}, sentinel)
             # Old generations may lack current renderer outputs and the Walker
             # base, while retaining unrelated legacy SwayNC assets.
@@ -553,7 +567,7 @@ sys.settrace(trace)
             shutil.copytree(custom_generation.parent, legacy)
             custom_generation = legacy / custom_generation.name
             (custom_generation / 'btop.theme').unlink()
-            (custom_generation / 'waybar.css').unlink()
+            (custom_generation / 'quiet-orbit-palette.plm').unlink()
             (legacy / walker_base.name).unlink()
             (custom_generation / 'swaync.css').write_bytes(b'@define-color background #ffffff;\n')
             current.unlink()
@@ -572,7 +586,7 @@ sys.settrace(trace)
                                           ('gtk-3.0/gtk.css', 'gtk-3.0/gtk.css'),
                                           ('gtk-4.0/gtk.css', 'gtk-4.0/gtk.css'),
                                           ('btop/themes/current.theme', 'btop.theme'),
-                                          ('waybar/colors-theme.css', 'waybar.css')):
+                                          ('quiet-orbit/palette.plm', 'quiet-orbit-palette.plm')):
                 self.assertEqual((config / destination).read_bytes(), (current / relative).read_bytes())
                 self.assertFalse((config / destination).is_symlink())
             # A failed undo must retain a unique previous output if another
@@ -826,7 +840,7 @@ sys.settrace(trace)
             self.assertEqual({path: path.read_bytes() for path in interactive_history}, interactive_history)
             usable = {path: path.read_bytes() for path in (
                 colors, config / 'kitty/colors.conf', config / 'gtk-3.0/gtk.css',
-                config / 'gtk-4.0/gtk.css', btop, btop_preferences, swaync, waybar, walker,
+                config / 'gtk-4.0/gtk.css', btop, btop_preferences, swaync, waybar, orbit, walker,
                 config / 'current/.published-palette', *history.iterdir())}
             renderer = renderer_target / 'generate-gtk-themes'
             renderer.rename(renderer.with_suffix('.unavailable'))
@@ -837,10 +851,16 @@ sys.settrace(trace)
             renderer.with_suffix('.unavailable').rename(renderer)
             rejected_waybar = config / 'dragon/theme-inputs/gruvbox/waybar.css'
             original_waybar = rejected_waybar.read_bytes()
-            rejected_waybar.write_text('@define-color background #112233;\n')
+            personal_asset = home / 'personal-theme-asset'
+            personal_asset.write_text('personal theme asset\n')
+            rejected_waybar.unlink()
+            rejected_waybar.symlink_to(personal_asset)
             prepare(False, command='theme-set', args=('gruvbox',))
             self.assertEqual(current.readlink(), nord)
             self.assertEqual({path: path.read_bytes() for path in usable}, usable)
+            self.assertEqual(personal_asset.read_text(), 'personal theme asset\n')
+            self.assertEqual(rejected_waybar.readlink(), personal_asset)
+            rejected_waybar.unlink()
             rejected_waybar.write_bytes(original_waybar)
             rejected_walker = walker_themes / 'gruvbox/style.css'
             original_walker = rejected_walker.read_bytes()
@@ -923,11 +943,11 @@ sys.settrace(trace)
             prepare(command='theme-undo')
             self.assertEqual(current.readlink(), custom_generation)
             self.assertIn(b'theme[main_bg]="#112233"', btop.read_bytes())
-            self.assertIn(b'@define-color background #112233;', waybar.read_bytes())
+            self.assertIn(b'let ground = #112233', orbit.read_bytes())
             self.assertIn(b'@define-color window_bg_color #112233;', walker.read_bytes())
             self.assertEqual(named_tokyo.read_bytes(), named_tokyo_original)
             self.assertEqual(walker_digest.read_text(), 'personal digest\n')
-            self.assertFalse((custom_generation / 'waybar.css').exists())
+            self.assertFalse((custom_generation / 'quiet-orbit-palette.plm').exists())
             self.assertEqual(swaync.read_bytes(), swaync_original)
             self.assertEqual(base.read_bytes(), base_original)
             self.assertEqual(colors.read_bytes(),
@@ -945,7 +965,7 @@ sys.settrace(trace)
             prepare(command='theme-undo')
             self.assertEqual(current.readlink(), nord)
             self.assertEqual(swaync.read_bytes(), swaync_original)
-            self.assertEqual(waybar.read_bytes(), (nord / 'waybar.css').read_bytes())
+            self.assertEqual(orbit.read_bytes(), (nord / 'quiet-orbit-palette.plm').read_bytes())
             self.assertEqual(walker.read_bytes(), (nord / 'walker.css').read_bytes())
             self.assertEqual(named_tokyo.read_bytes(), named_tokyo_original)
             prepare(command='theme-undo')
@@ -964,6 +984,7 @@ sys.settrace(trace)
             self.assertEqual(walker_layout.read_text(), 'personal layout\n')
             self.assertEqual(named_tokyo.read_bytes(), named_tokyo_original)
             self.assertEqual({p: p.read_bytes() for p in static}, static)
+            self.assertEqual(waybar.read_bytes(), waybar_original)
             previous = current.readlink()
             (custom / 'hyprland-palette.conf').write_text('invalid palette\n')
             prepare(False)
@@ -1062,10 +1083,14 @@ sys.settrace(trace)
                                   ('ubuntu-mobile-dev', True), ('opencode-runtime', False)):
                 with self.subTest(host=host):
                     bundle = root / (host + '-bundle')
-                    remote_sync.build_bundle(ROOT, bundle, host)
+                    remote_sync.build_bundle(ROOT, bundle, host, str(INVENTORY))
                     expected = {'devtools-core', 'git-ssh', 'session-zsh'}
                     if desktop:
-                        expected |= {'session-core', 'session-shell'}
+                        expected |= {'devtools-desktop', 'session-core', 'session-shell',
+                                     'session-notifications-hokum', 'session-hyprlock-password',
+                                     'session-polkit-arch' if host == 'firedragon' else 'session-polkit-debian'}
+                        if host == 'firedragon':
+                            expected.add('session-battery')
                     self.assertEqual({p.stem for p in (bundle / 'infra/chezmoi/manifests').iterdir()}, expected)
                     self.assertEqual((bundle / 'packages/hyprland').exists(), desktop)
                     self.assertFalse((bundle / 'infra/ansible/inventory').exists())
@@ -1096,7 +1121,10 @@ sys.settrace(trace)
                         self.assertFalse((source / 'dot_config/omalauncher').exists())
                         outputs.append({str(p.relative_to(source)): (p.stat().st_mode & 0o7777,
                                         p.read_bytes() if p.is_file() else None) for p in source.rglob('*')})
-                    self.assertEqual(*outputs)
+                    self.assertEqual(set(outputs[0]), set(outputs[1]))
+                    for path in outputs[0]:
+                        self.assertTrue(outputs[0][path] == outputs[1][path],
+                                        f'Local and transported source differ: {path}')
 
     def test_shell_startup_preserves_forwarded_ssh_agent(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1111,7 +1139,7 @@ sys.settrace(trace)
                 Path(env[key]).mkdir(parents=True, exist_ok=True)
             bundle, archive, extracted = root / 'bundle', root / 'bundle.tar', root / 'extracted'
             with patch.dict(os.environ, env, clear=True):
-                remote_sync.build_bundle(ROOT, bundle, 'opencode-runtime')
+                remote_sync.build_bundle(ROOT, bundle, 'opencode-runtime', str(INVENTORY))
             remote_sync.create_archive(bundle, archive)
             extracted.mkdir()
             subprocess.run(['/usr/bin/tar', '-xf', str(archive), '-C', str(extracted)],
@@ -1179,9 +1207,11 @@ sys.settrace(trace)
             repo = root / 'repo'
             manifests = repo / 'infra/chezmoi/manifests'
             manifests.mkdir(parents=True)
-            (repo / remote_sync.SNAPSHOT).write_text(json.dumps({
-                'inventory_hostname': 'fixture', 'host_desktop_stack': 'hyprland'}))
-            for name in ('devtools-core', 'git-ssh', 'session-shell'):
+            selection = {'host_desktop_stack': 'hyprland', 'host_platform_family': 'arch',
+                         'host_capabilities': []}
+            inventory = fixture_inventory(root, selection)
+            for name in ('devtools-core', 'devtools-desktop', 'git-ssh', 'session-shell',
+                         'session-notifications-hokum', 'session-polkit-arch', 'session-hyprlock-password'):
                 (manifests / (name + '.manifest')).touch()
             shutil.copytree(ROOT / 'infra/chezmoi/bin', repo / 'infra/chezmoi/bin')
             shutil.copytree(ROOT / 'infra/chezmoi/lib', repo / 'infra/chezmoi/lib',
@@ -1227,12 +1257,13 @@ sys.settrace(trace)
             base.write_bytes((ROOT / 'packages/hyprland/.config/hypr/defaults/monitor.lua').read_bytes())
             (repo / 'packages/zsh/.config/zsh/autosuggest-theme.zsh').write_text('generated shell colors\n')
             bundle = root / 'bundle'
-            remote_sync.build_bundle(repo, bundle, 'fixture')
+            remote_sync.build_bundle(repo, bundle, 'fixture', str(inventory))
             for checkout in (repo, bundle):
                 source = root / (checkout.name + '-source')
+                env = dict(os.environ, INVENTORY_JSON=json.dumps(selection))
                 subprocess.run(['bash', str(checkout / 'infra/chezmoi/bin/chezmoi-sync'),
                                 '--host', 'fixture', '--source-dir', str(source)],
-                               check=True, capture_output=True, text=True)
+                               env=env, check=True, capture_output=True, text=True)
                 self.assertEqual((source / 'dot_config/hypr/defaults/monitor.lua').read_bytes(),
                                  base.read_bytes())
                 self.assertFalse((source / 'dot_config/walker/themes/current').exists())
@@ -1307,13 +1338,22 @@ sys.settrace(trace)
 
     def test_transport_plan_uses_selected_user_and_cleans_staging(self):
         archive_path = None
+        temporary_directory = tempfile.TemporaryDirectory
+        temporary_root = tempfile.gettempdir()
+
+        def local_temporary(*args, **kwargs):
+            # The production entrypoint has a legacy /tmp/opencode preference;
+            # this mocked transport test must stay in the test job's TMPDIR.
+            kwargs['dir'] = temporary_root
+            return temporary_directory(*args, **kwargs)
 
         def bundle_fixture(repo, bundle, host, inventory=None):
             bundle.mkdir()
             (bundle / "payload").write_text("fixture")
             (bundle / remote_sync.SNAPSHOT).parent.mkdir(parents=True)
             (bundle / remote_sync.SNAPSHOT).write_text(json.dumps({
-                'inventory_hostname': host, 'host_desktop_stack': 'none'}))
+                'inventory_hostname': host, 'host_desktop_stack': 'none',
+                'host_capabilities': [], 'host_zoom_external': False}))
 
         def run_mock(argv):
             nonlocal archive_path
@@ -1343,6 +1383,19 @@ sys.settrace(trace)
                 self.assertNotIn("mode", extract)
                 archive_path = Path(extract["src"])
                 self.assertTrue(archive_path.is_file())
+                check, preflight, reconcile, apply = [
+                    task["ansible.builtin.command"]["argv"] for task in transaction["block"][1:]]
+                stage_root = "{{ dotfiles_remote_stage.path }}"
+                source = "/remote/home/remoteuser/.local/share/chezmoi"
+                self.assertEqual(check, ["python3", stage_root + "/scripts/lib/target-tuple.py",
+                                         "check-paths", "/remote/home/remoteuser", source])
+                guarded = ["python3", "-B", stage_root + "/infra/chezmoi/lib/guarded_apply.py",
+                           "--user", "remoteuser", "--home", "/remote/home/remoteuser",
+                           "--source", source, "--desktop-stack", "none"]
+                self.assertEqual(preflight, guarded + ["--preflight-only"])
+                self.assertEqual(reconcile, ["bash", stage_root + "/infra/chezmoi/bin/chezmoi-sync",
+                                             "--host", "fixture", "--source-dir", source])
+                self.assertEqual(apply, guarded)
                 cleanup, = transaction["always"]
                 self.assertEqual(cleanup["ansible.builtin.command"]["argv"], [
                     "python3", "-c", remote_sync.CLEANUP_CODE, "{{ dotfiles_remote_stage.path }}"])
@@ -1353,11 +1406,13 @@ sys.settrace(trace)
                 "--user", "remoteuser", "--home", "/remote/home/remoteuser",
                 "--source", "/remote/home/remoteuser/.local/share/chezmoi"]
         with patch.object(sys, "argv", argv), patch.object(remote_sync, "build_bundle", bundle_fixture), \
-                patch.object(remote_sync.subprocess, "run", run_mock):
+                patch.object(remote_sync.subprocess, "run", run_mock), \
+                patch.object(remote_sync.tempfile, "TemporaryDirectory", local_temporary):
             with self.assertRaises(SystemExit) as result:
                 remote_sync.main()
         self.assertEqual(result.exception.code, 42)
         self.assertIsNotNone(archive_path)
+        self.assertTrue(archive_path.is_relative_to(temporary_root))
         self.assertFalse(archive_path.parent.exists())
 
         argv[argv.index("remoteuser")] = "root"
@@ -1600,8 +1655,7 @@ with open(os.environ['TRANSPORT_CAPTURE'], 'a') as f:
             (payload / "link").symlink_to("owned")
             (payload / "tool").write_text("#!/bin/sh\nexit 0\n")
             (payload / "tool").chmod(0o755)
-            (repo / remote_sync.SNAPSHOT).write_text(json.dumps({
-                'inventory_hostname': 'fixture', 'host_desktop_stack': 'none'}))
+            inventory = fixture_inventory(root, {'host_desktop_stack': 'none'})
             for name in ('git-ssh', 'session-zsh'):
                 (manifests / (name + '.manifest')).touch()
             manifest = manifests / "devtools-core.manifest"
@@ -1612,7 +1666,7 @@ with open(os.environ['TRANSPORT_CAPTURE'], 'a') as f:
             (source / "neighbor").write_text("keep")
 
             def sync(bundle):
-                remote_sync.build_bundle(repo, bundle, "fixture")
+                remote_sync.build_bundle(repo, bundle, "fixture", str(inventory))
                 self.assertFalse((bundle / "controller-secret").exists())
                 self.assertFalse((bundle / "packages/test/config/secret").exists())
                 self.assertTrue((bundle / "packages/test/config/link").is_symlink())
@@ -1639,7 +1693,7 @@ with open(os.environ['TRANSPORT_CAPTURE'], 'a') as f:
             self.assertEqual((source / "neighbor").read_text(), "keep")
             (payload / "new").write_text("changed")
             bundle = root / "bundle3"
-            remote_sync.build_bundle(repo, bundle, "fixture")
+            remote_sync.build_bundle(repo, bundle, "fixture", str(inventory))
             result = subprocess.run(["bash", str(bundle / "infra/chezmoi/bin/chezmoi-sync"),
                                      "--host", "fixture", "--source-dir", str(source)],
                                     env={**os.environ, "CHEZMOI_SYNC_FAILPOINT": "copy:1"},
@@ -1691,18 +1745,19 @@ with open(os.environ['TRANSPORT_CAPTURE'], 'a') as f:
             self.assertTrue(Path(str(source) + ".chezmoi-sync-lock").is_file())
             (payload / "id_ed25519").write_text("not a distributable")
             unsafe = root / "unsafe-content"
-            remote_sync.build_bundle(repo, unsafe, "fixture")
-            result = subprocess.run(["bash", str(unsafe / "infra/chezmoi/bin/chezmoi-sync"),
-                                     "--host", "fixture", "--source-dir", str(root / "isolated-preflight")],
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("Unsafe distributable artifact", result.stderr)
+            with self.assertRaisesRegex(ValueError, "Unsafe distributable artifact"):
+                remote_sync.build_bundle(repo, unsafe, "fixture", str(inventory))
             self.assertFalse((root / "isolated-preflight").exists())
+            self.assertFalse(source.exists())
+            self.assertEqual(journal.read_bytes(), interrupted)
+            self.assertEqual((backup / "neighbor").read_text(), "keep")
+            self.assertEqual((backup / "dot_config/test/unowned").read_text(), "keep too")
+            self.assertEqual((stage / "personal-after-interruption").read_text(), "keep staged edit")
             package = repo / "packages/test"
             package.rename(root / "outside-package")
             package.symlink_to(root / "outside-package")
-            with self.assertRaisesRegex(ValueError, "ancestor is a symlink"):
-                remote_sync.build_bundle(repo, root / "unsafe-bundle", "fixture")
+            with self.assertRaisesRegex(ValueError, "Source path contains a symlink"):
+                remote_sync.build_bundle(repo, root / "unsafe-bundle", "fixture", str(inventory))
 
     def test_target_path_check_rejects_symlinks(self):
         with tempfile.TemporaryDirectory() as temp:

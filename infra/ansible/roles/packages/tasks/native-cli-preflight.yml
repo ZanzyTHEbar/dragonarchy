@@ -97,7 +97,8 @@
 
 - name: Require the expected package to own each existing command
   ansible.builtin.assert:
-    that: item.stdout == (item.item.item.package ~ ': /usr/bin/' ~ item.item.item.name)
+    that: >-
+      item.stdout == (item.item.item.package ~ ': /usr/bin/' ~ item.item.item.name)
     fail_msg: "Existing /usr/bin/{{ item.item.item.name }} has another package owner; no adoption is authorized."
   loop: "{{ packages_native_cli_owners.results }}"
   loop_control:

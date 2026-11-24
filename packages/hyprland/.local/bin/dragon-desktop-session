@@ -27,14 +27,6 @@ ENVIRONMENT = (
     "mesa_glthread", "MESA_NO_ERROR", "__GL_THREADED_OPTIMIZATION",
     "__GL_SHADER_DISK_CACHE", "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP",
 )
-GRAPHICAL = (
-    "dragon-quiet-orbit.service", "dragon-hokum.service", "walker.service",
-    "elephant.service", "dragon-fcitx5.service", "dragon-swayosd.service",
-    "dragon-network-applet.service", "dragon-udiskie.service",
-    "workspace-indicator.service", "dragon-wob.service", "dynamic-monitors.service",
-    "polkit-agent.service", "hypridle.service", "dragon-wallpaper.service",
-    "clipse-text.service", "clipse-image.service", "wl-clip-persist.service",
-)
 
 
 def main():
@@ -81,13 +73,10 @@ def main():
             failures.append("battery policy")
             print(f"dragon-desktop-session: battery policy unavailable: {error}", file=sys.stderr)
         if mode == "stop":
-            # Stop only explicitly selected graphical owners. Distributor audio,
-            # keyring and GCR sockets retain their own native lifetime/policy.
-            for name in GRAPHICAL:
-                unit(name, "stop")
-            if battery_enabled:
-                unit("battery-monitor.timer", "stop")
-                unit("battery-monitor.service", "stop")
+            # Unit names alone do not prove that this compositor owns the
+            # current invocations, or their systemd stop-propagation graph.
+            raise RuntimeError("desktop shutdown cannot establish session unit ownership; "
+                               "no units were stopped")
         else:
             present = [name for name in ENVIRONMENT if name in os.environ]
             imported = request("systemd graphical environment",

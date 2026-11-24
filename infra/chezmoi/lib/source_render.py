@@ -10,7 +10,7 @@ import sys
 
 from cutover_plan import inventory_tuple, reviewed_manifests
 from source_recovery import READ, bound, evidence, fresh, outside, write_file
-from sync_manifest import plan, require
+from sync_manifest import plan, require, require_checkout_attrs
 
 
 def materialize(envelope, entries):
@@ -38,6 +38,7 @@ def materialize(envelope, entries):
             parent = directory(parts[:-1])
             name = parts[-1]
             before = payload.lstat()
+            require_checkout_attrs(payload, kind, payload)
             if kind == 'directory':
                 require(stat.S_ISDIR(before.st_mode), 'Desired directory changed type')
                 directory(parts)
@@ -67,8 +68,7 @@ def materialize(envelope, entries):
                         while block := os.read(src, 1024 * 1024):
                             stream.write(block)
                         stream.flush()
-                        for attr in os.listxattr(src):
-                            os.setxattr(stream.fileno(), attr, os.getxattr(src, attr))
+                        require_checkout_attrs(src, 'regular', payload)
                         os.fchmod(stream.fileno(), stat.S_IMODE(before.st_mode))
                         os.utime(stream.fileno(), ns=(before.st_atime_ns, before.st_mtime_ns))
                         os.fsync(stream.fileno())

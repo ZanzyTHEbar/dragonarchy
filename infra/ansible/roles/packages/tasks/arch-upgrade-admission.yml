@@ -1,0 +1,49 @@
+---
+- name: Admit coherent Arch package upgrades
+  become: true
+  become_user: "{{ dotfiles_target_user }}"
+  environment:
+    HOME: "{{ dotfiles_target_home }}"
+  when: host_platform_family == 'arch'
+  block:
+    - name: Check effective upgrade identity
+      ansible.builtin.command:
+        argv: [id, '-u']
+      register: upgrade_uid
+      changed_when: false
+      check_mode: false
+
+    - name: Refuse root for the AUR helper
+      ansible.builtin.assert:
+        that:
+          - upgrade_uid.stdout | int != 0
+
+    - name: Locate paru as the selected user
+      ansible.builtin.shell: command -v paru
+      register: upgrade_paru
+      changed_when: false
+      failed_when: upgrade_paru.rc not in [0, 1]
+      check_mode: false
+
+    - name: Require noninteractive sudo for paru
+      ansible.builtin.command:
+        argv: [sudo, '-n', 'true']
+      changed_when: false
+      check_mode: false
+      when: upgrade_paru.rc == 0
+
+    - name: Query foreign packages before allowing pacman alone
+      ansible.builtin.command:
+        argv: [pacman, '-Qmq']
+      register: upgrade_foreign
+      changed_when: false
+      failed_when: upgrade_foreign.rc not in [0, 1] or upgrade_foreign.stderr | length > 0
+      check_mode: false
+      when: upgrade_paru.rc == 1
+
+    - name: Refuse partial upgrades when foreign packages need paru
+      ansible.builtin.assert:
+        that:
+          - upgrade_foreign.stdout | length == 0
+        fail_msg: Foreign packages are installed but paru is unavailable; refusing a partial upgrade.
+      when: upgrade_paru.rc == 1

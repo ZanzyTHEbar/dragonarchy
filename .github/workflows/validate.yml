@@ -146,6 +146,9 @@ jobs:
       - name: Check mobile profile isolation and disabled mutation commands
         run: python3 tests/shell/mobile-safety-check.py
 
+      - name: Check battery profile receipt transitions with fake hardware
+        run: python3 tests/shell/battery-profile-check.py
+
       - name: Render Omalauncher profile without applying home files
         run: bash scripts/mobile/validate.sh --render-only
 

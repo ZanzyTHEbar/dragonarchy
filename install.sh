@@ -9,6 +9,17 @@
 
 set -euo pipefail
 
+# install-state.sh creates its state directory when sourced. Reject this retired
+# mode before sourcing libraries or performing any other installer work.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    for arg in "$@"; do
+        if [[ "$arg" == "--secrets-only" ]]; then
+            printf '%s\n' 'Error: --secrets-only is obsolete; this installer no longer sets up secrets.' >&2
+            exit 1
+        fi
+    done
+fi
+
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -84,7 +95,7 @@ OPTIONS:
     --host HOST             Setup for specific host (any hostname supported)
     --packages-only         Only install packages
     --dotfiles-only         Only setup dotfiles
-    --secrets-only          Only setup secrets
+    --secrets-only          Rejected: secrets setup is no longer provided
     --no-packages           Skip package installation
     --no-dotfiles           Skip dotfiles setup
     --no-secrets            Skip secrets setup
@@ -190,10 +201,8 @@ parse_args() {
                 shift
             ;;
             --secrets-only)
-                SECRETS_ONLY=true
-                INSTALL_PACKAGES=false
-                INSTALL_DOTFILES=false
-                shift
+                log_error "--secrets-only is obsolete; this installer no longer sets up secrets."
+                exit 1
             ;;
             --no-packages)
                 INSTALL_PACKAGES=false

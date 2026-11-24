@@ -71,7 +71,12 @@ def publish(path, text, expected=...):
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        if expected is None:
+            # An absent preference may appear after the preflight check.
+            # Linking is atomic and refuses to replace that personal file.
+            os.link(temporary, path)
+        else:
+            os.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -225,10 +230,16 @@ def set_cursor(lib, name, size=None):
             raise ValueError('Cursor size must be between 1 and 256')
         changes = [(LUA, declaration(name, size), lua_text)]
         for version in ('3.0', '4.0'):
-            for filename in ('settings.base.ini', 'settings.ini'):
-                path = CONFIG / f'gtk-{version}' / filename
-                previous = regular(path)
-                changes.append((path, gtk_cursor(previous, name, size), previous))
+            base = CONFIG / f'gtk-{version}/settings.base.ini'
+            previous_base = regular(base, absent=True)
+            base_text = (previous_base if previous_base is not None else
+                         regular(CONFIG / f'dragon/gtk-{version}.defaults.ini'))
+            updated_base = gtk_cursor(base_text, name, size)
+            changes.append((base, updated_base, previous_base))
+            live = CONFIG / f'gtk-{version}/settings.ini'
+            previous_live = regular(live, absent=True)
+            changes.append((live, gtk_cursor(previous_live if previous_live is not None
+                                              else base_text, name, size), previous_live))
         for key in ('cursor-theme', 'cursor-size'):
             if gsettings('writable', SCHEMA, key) != 'true':
                 raise ValueError(f'GTK {key} is not writable; no preference was published')

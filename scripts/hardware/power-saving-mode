@@ -449,6 +449,23 @@ def reconcile_source(config, journal, status):
     previous = journal.data.get("source")
     source = status["source"]
     effect = journal.data.get("profile")
+    old_invalidation = journal.data.get("profile_invalidated")
+    known_transition = previous in ("battery", "external") and previous != source
+    recorded_transition = (effect and old_invalidation
+                           and old_invalidation["reason"] == "source-transition"
+                           and old_invalidation["from"] == effect["source"]
+                           and old_invalidation["to"] in ("battery", "external")
+                           and old_invalidation["to"] != effect["source"])
+    retired = False
+    if effect and "profile_pending" not in journal.data and (known_transition or recorded_transition):
+        # A completed write no longer grants restoration authority across a
+        # known source transition. Relinquish it without touching the native
+        # profile; the next episode can capture the then-current baseline.
+        journal.data.pop("profile")
+        journal.data.pop("profile_invalidated", None)
+        journal.data.pop("automatic", None)
+        effect = None
+        retired = True
     invalidated = False
     if (effect and "profile_invalidated" not in journal.data
             and (previous != source or effect["source"] != source)):
@@ -457,11 +474,10 @@ def reconcile_source(config, journal, status):
         invalidated = True
     if previous != source:
         # Native owners such as asusd may change profiles on AC/BAT transitions.
-        # Preserve both completed and pending receipts; neither is authority to
-        # restore or replay a profile across the source change.
+        # Pending writes remain ambiguous and must never be replayed or retired.
         journal.data.pop("automatic", None)
         journal.data["source"] = source
-    if previous != source or invalidated:
+    if previous != source or invalidated or retired:
         journal.save()
 
 
@@ -494,6 +510,8 @@ def apply_profile(config, journal, reason):
     if "profile" in journal.data:
         effect = journal.data["profile"]
         matches_source = source_is(config, journal, effect["source"])
+        if "profile" not in journal.data:
+            raise ValueError("profile ownership ended at a source transition; retry")
         if "profile_invalidated" in journal.data:
             raise ValueError("profile restoration authority invalidated; preserve receipt for review")
         if not matches_source:
@@ -541,6 +559,8 @@ def restore_profile(config, journal, reason):
     effect = journal.data.get("profile")
     if effect:
         source_matches = source_is(config, journal, effect["source"])
+        if "profile" not in journal.data:
+            raise ValueError("profile ownership ended at a source transition; retry")
     if effect and "profile_invalidated" in journal.data:
         raise ValueError("profile restoration authority invalidated; preserve receipt for review")
     if not effect or effect["reason"] != reason:

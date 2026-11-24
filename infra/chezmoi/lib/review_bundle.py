@@ -8,7 +8,8 @@ import stat
 
 from cutover_plan import identity, read_regular, unique_json
 from host_selection import manifest_paths, validate_manifests
-from sync_manifest import allowed_source, bundle_paths, capture_bundle_inventory, plan, relative, require
+from sync_manifest import (allowed_source, bundle_paths, capture_bundle_inventory, plan, relative,
+                           require, require_checkout_attrs)
 
 
 NAME = 'infra/chezmoi/review-bundle.json'
@@ -22,8 +23,7 @@ def evidence(repo, host, selection, root):
     payload = []
     for rel, (path, kind) in sorted(entries.items(), key=lambda item: os.fsencode(item[0])):
         before = path.lstat()
-        require(not os.listxattr(path, follow_symlinks=False),
-                'Reviewed payload ACLs/xattrs require separate preservation')
+        require_checkout_attrs(path, kind, path)
         item = {'source': rel, 'payload': str(path.relative_to(repo)), 'kind': kind,
                 'mode': stat.S_IMODE(before.st_mode)}
         if kind == 'regular':

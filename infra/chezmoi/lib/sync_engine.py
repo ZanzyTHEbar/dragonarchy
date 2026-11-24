@@ -14,7 +14,7 @@ import struct
 import sys
 import tempfile
 
-from sync_manifest import destination, plan, relative, require, source_root
+from sync_manifest import destination, plan, relative, require, require_checkout_attrs, source_root
 from host_selection import select_manifests, validate_manifests
 
 
@@ -29,6 +29,29 @@ def writable(path):
 
 def reject_hardlinks(root):
     source_tree(root)
+
+
+def copy_checkout_file(source, target):
+    """Copy checkout bytes and mode, not its access-control metadata."""
+    before = source.lstat()
+    signature = lambda info: tuple(getattr(info, 'st_' + key) for key in
+                                   ('dev', 'ino', 'mode', 'uid', 'gid', 'nlink',
+                                    'size', 'mtime_ns', 'ctime_ns'))
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        require(stat.S_ISREG(before.st_mode) and signature(before) == signature(os.fstat(fd)),
+                f'Desired file changed before copy: {source!r}')
+        require_checkout_attrs(fd, 'regular', source)
+        out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(out, 'wb') as stream, os.fdopen(os.dup(fd), 'rb') as incoming:
+            shutil.copyfileobj(incoming, stream)
+            stream.flush()
+            os.fchmod(stream.fileno(), stat.S_IMODE(before.st_mode))
+            os.utime(stream.fileno(), ns=(before.st_atime_ns, before.st_mtime_ns))
+        require(signature(before) == signature(os.fstat(fd)) == signature(source.lstat()),
+                f'Desired file changed during copy: {source!r}')
+    finally:
+        os.close(fd)
 
 
 def supported_inode_flags(fd):
@@ -718,12 +741,10 @@ class Transaction:
         # copytree duplicates regular files and would break even unowned links.
         # Refuse before writing a staging journal or making the copy.
         original = source_tree(self.root)
-        # copy2 can silently omit xattrs on some filesystems. Refuse such input
-        # before staging rather than silently distributing a normalized copy.
+        # Checkout ACLs govern access to repository inputs, not the managed
+        # source. Reject other metadata before staging; never copy these ACLs.
         for source, entry_kind in entries.values():
-            if entry_kind == 'regular':
-                require(not os.listxattr(source, follow_symlinks=False),
-                        f'Desired source ACL/xattrs unsupported: {source!r}')
+            require_checkout_attrs(source, entry_kind, source)
         for rel in self.old:
             path = destination(self.root, rel)
             try:
@@ -771,7 +792,7 @@ class Transaction:
                     path.write_bytes(os.fsencode(os.readlink(source)))
                     path.chmod(0o644)
                 else:
-                    shutil.copy2(source, path)
+                    copy_checkout_file(source, path)
             if index == 0:
                 failpoint('copy:1')
         stale = [rel for rel in self.old if rel not in entries]

@@ -6,11 +6,36 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def require_checkout_attrs(source, kind, label):
+    """Permit normalizable checkout POSIX ACLs, never propagate them."""
+    is_fd = isinstance(source, int)
+    attrs = os.listxattr(source) if is_fd else os.listxattr(source, follow_symlinks=False)
+    allowed = {'system.posix_acl_access'} if kind == 'regular' else (
+        {'system.posix_acl_access', 'system.posix_acl_default'} if kind == 'directory' else set())
+    require(set(attrs) <= allowed, f'Unsupported checkout ACL/xattrs: {label!r}')
+    if 'system.posix_acl_access' in attrs:
+        data = (os.getxattr(source, 'system.posix_acl_access') if is_fd else
+                os.getxattr(source, 'system.posix_acl_access', follow_symlinks=False))
+        require(len(data) >= 4 and (len(data) - 4) % 8 == 0
+                and struct.unpack_from('<I', data)[0] == 2,
+                f'Unsupported checkout ACL encoding: {label!r}')
+        entries = [struct.unpack_from('<HHI', data, offset) for offset in range(4, len(data), 8)]
+        group = [perm for tag, perm, _ in entries if tag == 4]
+        mask = [perm for tag, perm, _ in entries if tag == 16]
+        info = os.fstat(source) if is_fd else os.stat(source, follow_symlinks=False)
+        # st_mode's group bits describe the ACL mask, not necessarily the
+        # owning group. Dropping such an ACL must not grant that group access.
+        require(len(group) == len(mask) == 1 and mask[0] == (info.st_mode >> 3) & 7
+                and group[0] & mask[0] == mask[0],
+                f'Checkout ACL cannot be stripped without widening group access: {label!r}')
 
 
 def relative(value, kind):

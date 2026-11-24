@@ -17,7 +17,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'infra/chezmoi/lib'))
 from host_selection import SNAPSHOT, manifest_paths, selection_from_data, validate_manifests
 from sync_manifest import (REMOTE_COMPONENTS, REVIEW_COMPONENTS, bundle_paths,
-                           capture_bundle_inventory, plan, source_root)
+                           capture_bundle_inventory, plan, require_checkout_attrs, source_root)
 
 
 # The tempfile is owned by the selected user. Repair only directory permissions,
@@ -76,8 +76,8 @@ def open_regular(repo, relative):
         source = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                          dir_fd=parent)
         before = os.fstat(source)
+        require_checkout_attrs(source, 'regular', relative)
         if (not stat.S_ISREG(before.st_mode) or source_signature(named) != source_signature(before)
-                or os.listxattr(source)
                 or source_signature(before) != source_signature(
                     os.stat(parts[-1], dir_fd=parent, follow_symlinks=False))):
             raise ValueError(f'Bundle input is not a safe regular file: {relative}')
@@ -169,8 +169,9 @@ def build_bundle(repo, bundle, host, inventory=None, *, reviewed_selection=None)
         target = bundle / relative
         if kind == 'directory':
             before = path.lstat()
-            if not stat.S_ISDIR(before.st_mode) or os.listxattr(path, follow_symlinks=False):
+            if not stat.S_ISDIR(before.st_mode):
                 raise ValueError(f'Unsupported bundle directory: {relative}')
+            require_checkout_attrs(path, 'directory', relative)
             target.mkdir(parents=True, exist_ok=True)
             directories.append((path, target, before))
         elif kind == 'symlink':

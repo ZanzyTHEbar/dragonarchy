@@ -1,26 +1,18 @@
 ---
 # A changed-repository flag alone cannot govern refresh: a previous interrupted
 # convergence may already have written pacman.conf. Each native plan therefore
-# refreshes with a complete system upgrade, never a standalone -Sy.
-# community.general.pacman(update_cache=true, upgrade=true) currently refreshes
-# and upgrades in separate subprocesses; use the actual single -Syu invocation.
+# refreshes with the same official/foreign upgrade policy as --update, never a
+# standalone -Sy. The shared transaction refuses pacman alone when foreign
+# packages are present.
 - name: Explain the coherent Arch native package policy
   ansible.builtin.debug:
     msg: >-
-      Arch native convergence refreshes repositories and upgrades the complete
-      installed system together (pacman -Syu), then installs missing declared
-      packages without another refresh. No downgrade or automatic Steam selection.
+      Arch native convergence uses the shared official and foreign package
+      upgrade policy, then installs missing declared packages without another
+      refresh. No downgrade or automatic Steam selection.
 
-- name: Refresh and fully upgrade Arch in one native transaction
-  ansible.builtin.command:
-    argv:
-      - pacman
-      - --sync
-      - --refresh
-      - --sysupgrade
-      - --noconfirm
-  # The repository database refresh itself is a mutation, even without upgrades.
-  changed_when: true
+- name: Refresh and upgrade Arch using the shared coherent transaction
+  ansible.builtin.import_tasks: arch-upgrade.yml
 
 - name: Install missing declared Arch packages without refreshing or downgrading installed packages
   community.general.pacman:

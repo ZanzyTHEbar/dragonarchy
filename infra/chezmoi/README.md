@@ -65,8 +65,16 @@ restores and verifies the original mtime of the source root and retained
 unowned/shared directories, including previously managed directories that
 remain after stale pruning. Selected manifest-owned directories retain their
 managed mode and do not have their original mtime restored. Both fresh and
-existing final stages are scanned before preparation; desired regular files
-with ACLs/xattrs are also refused before staging rather than silently stripped.
+existing final stages are scanned before preparation. Manifest-selected
+checkout inputs may carry POSIX access ACLs and directories may also carry
+default ACLs; these control checkout access and are not copied into managed
+source, rendered source or bundles. An access ACL whose mask would grant the
+owning group more permissions after removal is refused, as are other checkout
+xattrs.
+This assumes the checkout and everyone its permissions or ACLs permit to
+modify it are trusted and quiescent: manifest selection is not proof that
+inputs are Git-tracked or authenticated. ACLs on an incumbent source tree
+remain unsupported and are refused rather than discarded.
 This is source-level implementation, not runtime qualification. Unsupported foreign ownership,
 unrestorable groups, hardlinks, special files, source mount boundaries,
 ACLs/xattrs or other inode flags are refused rather than silently normalized.
