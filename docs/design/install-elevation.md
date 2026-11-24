@@ -255,7 +255,7 @@ Implemented as a follow-up round after the core 5 phases:
 ### Trait System
 
 Historical example from the legacy trait system, not current inventory or
-supported capabilities. NetBird has been retired.
+supported capabilities.
 
 ```
 # hosts/dragon/.traits

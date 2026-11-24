@@ -1,11 +1,11 @@
 # Full capability matrix applied to ubuntu-mobile-dev
 
-> Historical evidence only: the owner's 2026-11-24 NetBird retirement
-> supersedes NetBird retention and owner claims in this matrix.
+> Historical evidence only. Three entries for a subsequently retired integration
+> were removed; the original matrix remains in Git history.
 
 [Reading guide / snapshot](README.md) · [Full source catalogue](legacy-to-managed.md) · [Full host observations and commands](ubuntu-mobile-dev.md)
 
-**308 source capability rows; no completion percentages.** Each original stable ID occurs once below. Legacy action sets and actual managed owners are retained rather than collapsed into package or closure-ledger counts. Source citations use the [source report alias key](legacy-to-managed.md#evidence-notation); `HEAD:` means committed source rather than the inspected dirty replacement. Host Hnnn links identify the original final host-report line's observation, with A–H audit-batch references preserved. They are stable observation IDs, not line numbers in this expanded Markdown file.
+**305 remaining source capability rows; no completion percentages.** Each retained stable ID occurs once below. Legacy action sets and observed managed owners are retained rather than collapsed into package or closure-ledger counts. Source citations use the [source report alias key](legacy-to-managed.md#evidence-notation); `HEAD:` means committed source rather than the inspected dirty replacement. Host Hnnn links identify the original final host-report line's observation, with A–H audit-batch references preserved. They are stable observation IDs, not line numbers in this expanded Markdown file.
 
 ## Classification and join limits
 
@@ -23,15 +23,15 @@ This table is a documentation join of two finite producer reports, not another a
 
 | Source classification | Rows |
 |---|---:|
-| IMPLEMENTED | 116 |
+| IMPLEMENTED | 115 |
 | INTENTIONALLY RETIRED | 1 |
 | LEGACY BROKEN | 7 |
 | MISSING | 63 |
 | NA | 13 |
-| PARTIAL | 100 |
+| PARTIAL | 98 |
 | UNKNOWN | 8 |
 
-Host-join accounting: **228** rows cite concrete related host observations; **38** rows have no capability-specific host observation and explicitly say UNKNOWN; **42** rows are NOT APPLICABLE to this host. These disjoint groups total **308**. Cited observations can themselves be UNKNOWN or mixed and do not imply acceptance.
+Host-join accounting: **228** rows cite concrete related host observations; **38** rows have no capability-specific host observation and explicitly say UNKNOWN; **39** rows are NOT APPLICABLE to this host. These disjoint groups total **305**. Cited observations can themselves be UNKNOWN or mixed and do not imply acceptance.
 
 ## 2. Lifecycle, ownership, adoption and independent operation
 
@@ -319,9 +319,6 @@ Host-join accounting: **228** rows cite concrete related host observations; **38
 | [hardware-thermal-profile](legacy-to-managed.md#hardware-thermal-profile) | Initialize/cycle power/liquidctl profiles: `scripts/hardware/thermal-profile-cycle:27–90` | Only thermal readout admitted `SC:96` | MISSING | CONDITIONAL — no implicit retirement | **DIFFERS FROM NEW** — Hardware thermal helper: Legacy `thermals` link differs; thermal-init link remains [B,G] ([H355](ubuntu-mobile-dev.md#h355)) | Profile owner/provider differs between laptop and archived cooler host. |
 | [hardware-hibernation](legacy-to-managed.md#hardware-hibernation) | Legacy hibernation setup invoked `hosts/firedragon/setup.sh:698` | Selected role `infra/ansible/playbooks/edge-cases.yml:13–19`; role helper | IMPLEMENTED | NOT APPLICABLE (source N) | **NOT APPLICABLE** — Arch-specific or another host/role; not selected for this Ubuntu desktop. | Swap/resume UUID/offset/boot/initramfs and real resume remain native gates. |
 | [hardware-bootloader-helper](legacy-to-managed.md#hardware-bootloader-helper) | Shared GRUB/Limine/etc updates: `scripts/lib/bootloader.sh`; `system-config.sh:102` | Same helper installed by base/AMD/ASUS roles: respective configure tasks `:18–24` | PARTIAL | CONDITIONAL — no implicit retirement | **INSTALLED NOT QUALIFIED** — Firmware boot mode: EFI directory present [C] ([H327](ubuntu-mobile-dev.md#h327))<br>**UNKNOWN** — Bootloader recovery/updates: GRUB paths exist; boot/recovery not exercised [C] ([H328](ubuntu-mobile-dev.md#h328)) | Retained shared payload, not obsolete wholesale; bootloader-specific qualification required. |
-| [network-netbird-install](legacy-to-managed.md#network-netbird-install) | Legacy host now skips retired installer: `hosts/microdragon/setup.sh:45–47` | Ansible upstream installer owner: `roles/netbird/tasks/install.yml:2–15` | PARTIAL | NOT APPLICABLE (source N/H) | **NOT APPLICABLE** — Arch-specific or another host/role; not selected for this Ubuntu desktop. | Moving installer is not pinned/reproducible; native install/service qualification absent. |
-| [network-netbird-route-dns](legacy-to-managed.md#network-netbird-route-dns) | Microdragon forwarding: `hosts/microdragon/setup.sh:54–59` | Service/stub/sysctl: `roles/netbird/tasks/configure.yml:2–61` | IMPLEMENTED | NOT APPLICABLE (source N/H) | **NOT APPLICABLE** — Arch-specific or another host/role; not selected for this Ubuntu desktop. | Login/enrollment/routes/actual connectivity are separate manual/native requirements. |
-| [network-netbird-auth](legacy-to-managed.md#network-netbird-auth) | README tells user to run netbird/login: `README.md:302–304` | No automated enrolled identity established | PARTIAL | NOT APPLICABLE (source C/H) | **NOT APPLICABLE** — NetBird not selected for this host; no enrolled identity established. [H354](ubuntu-mobile-dev.md#h354) | Do not equate installed daemon with joined working VPN. |
 | [network-resolved-home-dns](legacy-to-managed.md#network-resolved-home-dns) | Firedragon dispatcher/resolved policy: `hosts/firedragon/setup.sh:231–374` | Resolved role `tasks/configure.yml:18–32`; ASUS dispatcher `defaults/main.yml:11–13` | IMPLEMENTED | NOT APPLICABLE (source N) | **NOT APPLICABLE** — Arch-specific or another host/role; not selected for this Ubuntu desktop. | Real resolver transitions/home network/recovery unqualified. |
 | [network-nfs-manage](legacy-to-managed.md#network-nfs-manage) | Add/replace/update/remove fstab + automount/status/test: `scripts/utilities/nfs.sh:354–699` | No managed system/helper installation owner | MISSING | APPLICABLE (also headless) | **UNKNOWN** — No capability-specific host observation in the completed report; source declaration is not host evidence. | Preserve command modes, backups/conflict handling, mount dependencies and user tooling activation. |
 | [network-nfs-tooling](legacy-to-managed.md#network-nfs-tooling) | Mounted NFS tools/Flutter/Android PATH with precmd refresh: `packages/zsh/.config/zsh/hosts/shared/nfs-common.zsh:97–152` | Shared shell file copied by `ZS:4`; host hook applicability remains | PARTIAL | APPLICABLE (also headless) | **UNKNOWN** — No capability-specific host observation in the completed report; source declaration is not host evidence. | Provision mounts/tools separately and verify selected host actually sources shared logic. |

@@ -3,9 +3,9 @@
 **Historical rollout snapshot, not an active catalog or checklist.** The
 remaining text records earlier mappings and proposals, including archived host
 paths and superseded ownership claims. Do not use it to select roles, complete
-parity, or authorize bringup. NetBird has been explicitly retired. The
-OpenFortiVPN role and utility sources are retained for archived reference; no
-active host selects them.
+parity, or authorize bringup. The OpenFortiVPN role and utility sources are
+retained for archived reference; no active host selects them. This copy omits
+a retired integration; Git history retains the original snapshot.
 The active fleet is `firedragon`, `microdragon`, `opencode-runtime`, and
 `ubuntu-mobile-dev`; `dragon` and `goldendragon` are archived.
 
@@ -60,15 +60,15 @@ Current modeled hosts from `infra/ansible/inventory/hosts.yml`:
 
 ### `dragon`
 
-- groups: `arch`, `desktop`, `resolved`, `hyprland`, `sddm`, `amd_gpu`, `aio_cooler`, `netbird`, `v4l2loopback`, `power_sleep`
+- groups: `arch`, `desktop`, `resolved`, `hyprland`, `sddm`, `amd_gpu`, `aio_cooler`, `v4l2loopback`, `power_sleep`
 - host vars: `infra/ansible/inventory/host_vars/dragon.yml`
-- capabilities: `aio-cooler`, `netbird`, `v4l2loopback`, `power_sleep`
+- capabilities: `aio-cooler`, `v4l2loopback`, `power_sleep`
 
 ### `firedragon`
 
-- groups: `arch`, `desktop`, `laptop`, `tlp`, `asus`, `hibernation`, `resolved`, `hyprland`, `sddm`, `amd_gpu`, `netbird`
+- groups: `arch`, `desktop`, `laptop`, `tlp`, `asus`, `hibernation`, `resolved`, `hyprland`, `sddm`, `amd_gpu`
 - host vars: `infra/ansible/inventory/host_vars/firedragon.yml`
-- capabilities: `tlp`, `asus`, `hibernation`, `netbird`
+- capabilities: `tlp`, `asus`, `hibernation`
 
 ### `goldendragon`
 
@@ -78,9 +78,9 @@ Current modeled hosts from `infra/ansible/inventory/hosts.yml`:
 
 ### `microdragon`
 
-- groups: `debian`, `server`, `netbird`
+- groups: `debian`, `server`
 - host vars: `infra/ansible/inventory/host_vars/microdragon.yml`
-- capabilities: `netbird`
+- capabilities: none listed
 
 ## Shared new-architecture ownership
 
@@ -100,7 +100,6 @@ Current role directories:
 - `asus_laptop`
 - `hibernation`
 - `resolved`
-- `netbird`
 - `openfortivpn`
 - `aio-cooler`
 - `v4l2loopback`
@@ -148,31 +147,13 @@ Legacy recovery/unmanaged bringup still exists under:
 
 **Remaining seams (incremental):** some roles still carry install lists for session/UI stacks (`hyprland`, `sddm`, `fingerprint`, `openfortivpn`) until those are folded into manifest-backed groups or host profiles in a later batch.
 
-### 3. NetBird is now role-owned, but not yet parity-complete
-
-Hosts and capability mapping now have a real `roles/netbird`.
-
-That means:
-
-- `dragon`
-- `firedragon`
-- `microdragon`
-
-all have a canonical system owner for NetBird installation and service state.
-
-The remaining gap is host-specific parity around surrounding behavior:
-
-- `microdragon` routing-peer behavior must stay verified
-- `firedragon` still has additional DNS integration behavior outside the basic NetBird role
-- legacy host setup scripts still remain as historical/reference paths until they are retired
-
-### 4. Chezmoi does not yet cover full host user-state
+### 3. Chezmoi does not yet cover full host user-state
 
 Current manifests cover the first session-oriented slices plus zsh overlays.
 
 Remaining gaps are other non-session host dotfiles and user-state that still sits outside the current manifests.
 
-### 5. Validation is still not a full behavioral proof
+### 4. Validation is still not a full behavioral proof
 
 The current managed-host parity gate is:
 
@@ -211,7 +192,6 @@ If legacy shell, Stow, or host trees can still write or source the same concern,
 | laptop power policy                               | `scripts/install/setup/power-management.sh`, host TLP config under `hosts/*/etc/tlp.d/*`                                                               | `infra/ansible/roles/tlp/*`, `infra/ansible/roles/tlp/files/hosts/*`                                                | partial overlap  | Ansible `tlp` role                                                                         | retire shell-side service toggles for managed hosts and eventually delete or archive the legacy reference copy                                |
 | resolved DNS drop-ins                             | legacy host-tree DNS copies                                                                                                                            | `infra/ansible/roles/resolved/*`, `infra/ansible/roles/resolved/files/hosts/*`                                      | **resolved**     | Ansible `resolved` role                                                                    | keep DNS payloads role-local; do not reintroduce host-tree runtime sources                                                                    |
 | OpenFortiVPN units and helper                     | `hosts/goldendragon/etc/systemd/system/openfortivpn*.service`, `hosts/goldendragon/dotfiles/.local/bin/avular-vpn-dns`                                 | `infra/ansible/roles/openfortivpn/*`, `infra/ansible/roles/openfortivpn/files/hosts/goldendragon/*`                 | partial overlap  | Ansible `openfortivpn` role                                                                | stop treating host files as a live source and eventually delete or archive the legacy reference copy                                          |
-| NetBird capability                                | legacy host setup NetBird paths                                                                                                                        | `infra/ansible/roles/netbird/*`                                                                                     | partial overlap  | Ansible `netbird` role                                                                     | retire host setup logic and finish any host-specific DNS or routing parity that still lives outside the role                                  |
 | declared system service enablement                | `scripts/install/setup/system-services.sh`, `hosts/<host>/setup.sh`                                                                                    | owning Ansible roles (`iwd`, `networkmanager`, `acpi_wakeup`, `power_sleep`, `asus_laptop`, `tlp`, `resolved`, …)    | partial overlap  | owning Ansible role                                                                        | do not port legacy opportunistic service detection; add explicit capabilities before owning generic Bluetooth, CUPS, Docker, or power-profile services |
 | timezone policy                                   | `scripts/install/first-run.sh`                                                                                                                         | `infra/ansible/roles/base/tasks/configure.yml`                                                                      | partial overlap  | Ansible `base` role                                                                        | set real per-host timezone vars and stop relying on first-run mutation for managed hosts                                                      |
 | secrets flow                                      | `scripts/utilities/secrets.sh`, `install.sh` secrets setup                                                                                             | no new-system replacement yet                                                                                       | migration seam   | explicit product decision required                                                         | choose out-of-band secrets, Ansible Vault, or chezmoi-backed secret rendering and document it                                                 |
@@ -238,7 +218,7 @@ These still need a hard decision before the repo can claim a full pivot:
 - whether `battery-status` and similar host helper binaries are chezmoi-owned user state or intentionally retired
 - whether generic desktop service enablement for Bluetooth, CUPS, Docker, and non-TLP `power-profiles-daemon` should become explicit inventory capabilities
 - whether user systemd enablement from `scripts/install/setup/user-services.sh` becomes chezmoi-owned user state or remains runtime/user-session setup outside Ansible
-- whether secure boot, NetBird, AIO cooler, ASUS laptop behavior, and other host-specific capabilities become first-class roles or remain documented exceptions
+- whether secure boot, AIO cooler, ASUS laptop behavior, and other host-specific capabilities become first-class roles or remain documented exceptions
 - whether secrets stay outside the new control plane or become a first-class part of it
 
 ## Pivot plan to reach 100% ownership clarity
@@ -299,7 +279,6 @@ Batch-12 progress:
 
 #### Stage 3. Close capability gaps
 
-- finish real-host parity verification for the `netbird` role
 - add explicit owners for secure boot and remaining laptop/runtime PM surfaces if they are part of parity
 - decide and implement ownership for fingerprint watchdog and other still-unowned host behavior
 
@@ -399,7 +378,6 @@ Roles currently applied to `dragon`:
 - `amd_gpu`
 - `aio-cooler`
 - `resolved`
-- `netbird`
 - `v4l2loopback`
 - `power_sleep`
 
@@ -426,13 +404,11 @@ Chezmoi:
 ### Missing or only partially represented
 
 - PipeWire host audio drop-ins under `hosts/dragon/pipewire/`
-- live NetBird convergence proof on `dragon`
 - generic desktop service enablement from `system-services.sh` still needs explicit capability decisions for Bluetooth, CUPS, Docker, and `power-profiles-daemon`
 
 ### `dragon` parity checklist
 
 - decide whether PipeWire host audio stays script-owned or moves to chezmoi
-- verify the `netbird` role against real Dragon behavior; legacy setup now skips NetBird
 - decide whether generic desktop services become explicit role-owned capabilities for `dragon`
 
 ## `firedragon`
@@ -496,7 +472,6 @@ Roles currently applied to `firedragon`:
 - `asus_laptop`
 - `hibernation`
 - `resolved`
-- `netbird`
 
 Chezmoi:
 
@@ -523,19 +498,16 @@ Chezmoi:
 - ASUS platform services via `roles/asus_laptop`
 - hibernation and swap/resume plumbing from `enable-sleep-hibernate.sh` via `roles/hibernation`
 - `etc/systemd/resolved.conf.d/dns.conf` via `roles/resolved` and role-local `roles/resolved/files/hosts/firedragon/`
-- NetBird installation and service ownership via `roles/netbird`
 - Hyprland and SDDM session substrate via `roles/hyprland` and `roles/sddm`
 
 ### Missing or only partially represented
 
-- NetBird DNS integration behavior beyond the dispatcher/resolved edge stack
 - generic CUPS and Docker service enablement from `system-services.sh` still needs explicit capability decisions
 - user `kbd-backlight` helper still lives outside chezmoi and explicit user-state ownership
 
 ### `firedragon` parity checklist
 
 - keep `roles/packages`, `roles/amd_gpu`, and `roles/asus_laptop` aligned with the firedragon package contract
-- preserve firedragon DNS integration behavior around NetBird while retiring the legacy installer path
 - keep the retired ACPI repair stubs reference-only while validating the Ansible-owned behavior through the disposable firedragon probe
 - decide whether generic desktop services become explicit role-owned capabilities for `firedragon`
 - decide whether `kbd-backlight` becomes chezmoi-owned user state or is intentionally retired
@@ -686,7 +658,6 @@ Roles currently applied to `microdragon`:
 - `base`
 - `packages`
 - `users`
-- `netbird`
 
 Chezmoi:
 
@@ -702,14 +673,10 @@ Chezmoi:
 
 ### Missing or only partially represented
 
-- NetBird parity verification on Debian beyond the new role contract
 - any host-specific user-state
-- legacy Debian setup mismatch has been superseded by the Ansible `netbird` role, but still needs real-host proof
 
 ### `microdragon` parity checklist
 
-- verify the new `netbird` role against real Debian behavior on `microdragon`
-- keep legacy setup's NetBird skip until the setup script is fully retired
 - decide whether `microdragon` should gain a `.traits` file and/or host dotfiles source
 
 ## Cross-host implementation checklist

@@ -1,8 +1,8 @@
 # Ownership Review: Batches 1-5
 
 Historical review, not current role ownership or a qualification gate:
-NetBird is retired; OpenFortiVPN sources remain archived and unselected by
-active hosts. Current fingerprint and resolved opt-in
+OpenFortiVPN sources remain archived and unselected by active hosts. Current
+fingerprint and resolved opt-in
 contracts are in `hosts/README.md`; a safe managed fingerprint PAM owner
 remains unresolved.
 

@@ -41,12 +41,22 @@ zram-only laptop; it does not authorize swap, resume or boot changes.
 Archived `hosts/legacy/{dragon,goldendragon}` remain archives, not active
 targets. The separate mobile profile is not an Ansible fleet host.
 
-The owner explicitly retired NetBird completely on 2026-11-24. Remove its
-repository integration; earlier statements retaining it are historical and
-superseded. Existing host services, identities, routing and DNS state require
-separate authorized cutover; source removal does not mutate or qualify hosts.
+The owner explicitly retired NetBird completely on 2026-11-24. Its repository
+integration and historical documentation references were removed. Existing host
+services, identities, routing and DNS state require separate authorized
+cutover; source removal does not mutate or qualify hosts.
 This disposition does not retire OpenFortiVPN; its archived role and utility
 sources remain preserved, with no active host selecting it.
+
+The follow-up documentation cleanup removed obsolete references from
+`docs/architecture/{host-bringup-parity-catalog,host-model,hot-path-tranche-5,ownership-review-tranches-1-5}.md`,
+`docs/archive/merge-reconcile-2026-11-24/{chezmoi-README,host-bringup-parity-catalog,managed-lifecycle,theme-manager-contract}.md`,
+`docs/archive/migration-2026-05/MIGRATION-RECONCILE-2026-05-11.md`,
+`docs/design/install-elevation.md`,
+`docs/retirement/parity-2026-11-09/{README,legacy-to-managed,matrix,ubuntu-mobile-dev}.md`,
+and `docs/runbooks/opencode-runtime-dragonarchy.md`. Offline checks matched the
+305 retained audit IDs and classifications and resolved 212 referenced host
+anchors. The separately authorized host-state cutover remains outstanding.
 
 The selected desktop direction is Quiet Orbit on Pleamar, with Hokum as the
 sole notification server and native Hyprland Lua requiring Hyprland 0.57.2 or
@@ -84,9 +94,7 @@ setup orchestration and its referenced helpers remain available behind the
 existing legacy entrypoint rather than being silently retired before cutover.
 No legacy installer, service or target operation was run in this merge.
 
-NetBird is no longer a required host outcome. The role and active inventory
-selection are removed; reference tracing and separately authorized native
-cutover remain open. Desktop stop still fails closed and stops no units, Debian
+Desktop stop still fails closed and stops no units, Debian
 smoke remains legacy-driven and unqualified, `guarded_apply` lacks complete
 target/generation authorization, and clean-home, recovery, repeat convergence
 and final native qualification for all four hosts remain outstanding. These
@@ -3017,9 +3025,6 @@ must be rechecked as concurrent work proceeds:
   also contain apt calls; they are not evidence that the managed path is safe.
   Existing native package ownership supplies normal dpkg collision handling
   after enrollment; the fresh path rechecks absence after earlier transactions.
-* Historical source inspection found the NetBird role and inventory group
-  removed in the incoming branch. That supported the later explicit retirement,
-  but did not prove a complete repository purge or any target cutover.
 * `infra/chezmoi/lib/{sync_engine,source_recovery,source_candidate,source_merge,source_render,source_transition,cutover_plan,cutover_review,target_recovery,target_exchange}.py`
   and their `infra/chezmoi/bin/` entrypoints contain source reconciliation,
   offline review, preservation and bounded exchange work. The sync engine

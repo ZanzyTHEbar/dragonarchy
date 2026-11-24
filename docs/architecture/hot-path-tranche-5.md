@@ -3,8 +3,8 @@
 ## Scope
 
 The fifth hot-path playbook selects the following system roles from host
-capabilities. NetBird is retired. OpenFortiVPN remains a separately selected
-role in `site.yml`, with no active host currently selecting it.
+capabilities. OpenFortiVPN remains a separately selected role in `site.yml`,
+with no active host currently selecting it.
 
 Included roles:
 

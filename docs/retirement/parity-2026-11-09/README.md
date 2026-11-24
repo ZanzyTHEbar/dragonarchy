@@ -6,11 +6,18 @@
 
 | Document | Contents |
 |---|---|
-| [Full source catalogue](legacy-to-managed.md) | All **308 stable capability IDs**, concrete legacy actions/key sets, actual new owners, status, source line evidence and limits. |
-| [Full Ubuntu host report](ubuntu-mobile-dev.md) | Every producer host observation, evidence batches A–H, platform/runtime versions, management state, fingerprints, commands and limitations. |
-| [Joined matrix](matrix.md) | **Each of the 308 source rows** applied to Ubuntu, with separate source status, applicability, host evidence/status and outstanding work. No missing source rows hidden by package counts or ledger summaries. |
+| [Source catalogue](legacy-to-managed.md) | **305 retained capability IDs**, concrete legacy actions/key sets, observed owners, status, source line evidence and limits. |
+| [Ubuntu host report](ubuntu-mobile-dev.md) | Retained producer observations, evidence batches A–H, platform/runtime versions, management state, fingerprints, commands and limitations. |
+| [Joined matrix](matrix.md) | **Each of the 305 retained source rows** applied to Ubuntu, with separate source status, applicability, host evidence/status and outstanding work. |
 
-Source classifications: **116 IMPLEMENTED, 100 PARTIAL, 63 MISSING, 7 LEGACY BROKEN, 8 UNKNOWN, 13 NA, 1 INTENTIONALLY RETIRED**. Host joins: **228** rows cite related observations, **38** lack capability-specific host evidence and explicitly say UNKNOWN, **42** are NOT APPLICABLE. These are catalogue/coverage counts, not counts of functioning features; observation-linked rows can contain UNKNOWN or mixed states.
+Three entries concerning a subsequently retired integration were removed from
+this copy; Git history retains the original audit. The retained source
+classifications are **115 IMPLEMENTED, 98 PARTIAL, 63 MISSING, 7 LEGACY
+BROKEN, 8 UNKNOWN, 13 NA, 1 INTENTIONALLY RETIRED**. Host joins: **228** rows
+cite related observations, **38** lack capability-specific host evidence and
+explicitly say UNKNOWN, **39** are NOT APPLICABLE. These are catalogue/coverage
+counts, not counts of functioning features; observation-linked rows can
+contain UNKNOWN or mixed states.
 
 ## Snapshot and authority
 
@@ -37,7 +44,7 @@ Source classifications: **116 IMPLEMENTED, 100 PARTIAL, 63 MISSING, 7 LEGACY BRO
 11. **Concrete shortcut sets are retained in the catalogue, with unresolved conflicts:** Super+C copy/close, Super+Tab group/monitor, Super+Shift+M logout/minimized, and Waybar USR2 hide versus its misleading reload label. None was input-tested.
 12. **Security is not silently complete:** Git gh/libsecret precedence and providers, private-key supply, keyring/GCR ownership and lock authentication remain open. Package-owned Hyprlock PAM was observed; unlock was not tested. UFW `ENABLED=no` **matches the new default**, but differs from legacy first-run enablement.
 13. **Host hardware limits matter:** QEMU, no exposed battery/backlight, no Bluetooth adapter; ASUS/TLP/fingerprint/VPN/AMD managed roles are not selected. An AMD PCI display device does not select the AMD policy role. Suspend already has a failed unit with “not supported” journal category; no new suspend action ran.
-14. **Only the Elephant Copilot plugin is intentionally retired.** OpenCode/Zed Copilot, AI browser shortcuts and other retained integrations are not swept into that retirement. Missing secrets/database/setup targets and obsolete launcher schemas are labeled legacy-broken, not proven working features lost.
+14. **The Elephant Copilot plugin was intentionally retired in the audited baseline.** OpenCode/Zed Copilot, AI browser shortcuts and other retained integrations are not swept into that retirement. Later dispositions are recorded in the lifecycle ledger. Missing secrets/database/setup targets and obsolete launcher schemas are labeled legacy-broken, not proven working features lost.
 15. **Legacy retirement and final fleet qualification remain open:** clean-home, populated-home adoption, recovery, repeat convergence, legacy CI/execution removal and final post-deletion acceptance across all four active hosts were not established.
 
 ## Single best next meaningful step
@@ -54,13 +61,13 @@ Use this joined catalogue as the input to **one bounded, source-level cutover de
 
 ## Synthesis validation
 
-No new product tests, simulations, renderers, research, host probes or native acceptance ran. Documentation consistency only: source IDs are unique, all 308 occur exactly once in the joined table, all rows have host status/evidence or explicit UNKNOWN/NOT APPLICABLE, and all cited observation anchors resolve. Exact document-check command/results are recorded in the final handoff and private receipt. The two corrected reporting details are explicit: identical literal `ILoveCandy` in both source paths (native Arch behavior unqualified; Ubuntu NA), and UFW disabled matching the current default.
+No new product tests, simulations, renderers, research, host probes or native acceptance ran for the original synthesis. Its documentation check covered the then-complete set of 308 IDs and all cited observation anchors; three entries were removed from this copy later. Exact original command/results are recorded in the final handoff and private receipt. The two corrected reporting details are explicit: identical literal `ILoveCandy` in both source paths (native Arch behavior unqualified; Ubuntu NA), and UFW disabled matching the current default.
 
 Only these four new Markdown files are owned by this synthesis. Existing source, lifecycle ledger, audit stdout and worktrees are preserved; no staging, commits, worker/runtime launches or live changes are part of this deliverable.
 
 ### Actual document-check results
 
-The inline `python3 - <<'PY'` consistency command in the synthesis transcript read the original final source-text event and these Markdown files. It compared original/published/joined ID sequences, uniqueness, seven-cell table shape, populated host statuses, host-anchor references, classification totals and the two editorial corrections. Final result:
+The inline `python3 - <<'PY'` consistency command in the synthesis transcript read the original final source-text event and the then-current Markdown files. It compared original/published/joined ID sequences, uniqueness, seven-cell table shape, populated host statuses, host-anchor references, classification totals and the two editorial corrections. These historical results precede the later three-entry removal:
 
 ```text
 PASS: all 308 original IDs unique, preserved in order and joined once; 7 columns per matrix row.

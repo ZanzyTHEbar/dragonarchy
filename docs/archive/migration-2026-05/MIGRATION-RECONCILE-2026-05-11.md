@@ -1,5 +1,9 @@
 # Dotfiles Migration Reconciliation — 2026-05-11
 
+> Historical report, edited to remove a retired integration. Original counts
+> and task numbering refer to the earlier snapshot; Git history retains the
+> original. This is not current qualification evidence.
+
 ## Executive Summary
 
 This repository is in the middle of a transition from a legacy **imperative bash-script + GNU Stow** driven flow to a new **declarative Ansible + chezmoi** driven flow. The goal is a **100% cutover with 1:1 parity** of functionality and featuresets (plus improvements where possible).
@@ -92,7 +96,6 @@ This repository is in the middle of a transition from a legacy **imperative bash
 | Script | Purpose | Migrated To | Status |
 |--------|---------|-------------|--------|
 | `secrets.sh` | Secrets management | N/A | **Missing** — referenced by `install.sh` but file does not exist |
-| `netbird-install.sh` | NetBird VPN install | Ansible `netbird` | **Migrated** |
 | `nfs.sh` | NFS mount config | N/A | **Not migrated** |
 | `web-apps.sh` | Web app launchers | N/A | **Not migrated** |
 | `docker-dbs.sh` | DB containers | N/A | **Missing** — referenced but does not exist |
@@ -156,7 +159,6 @@ This repository is in the middle of a transition from a legacy **imperative bash
 | 11 | `asus_laptop` | Complete | `asus` group | ASUS laptop services |
 | 12 | `hibernation` | Complete | `hibernation` group | Swap/resume |
 | 13 | `resolved` | Complete | `resolved` group | DNS config |
-| 14 | `netbird` | Complete | `netbird` group | VPN |
 | 15 | `openfortivpn` | Complete | `fortinet_vpn` group | Fortinet VPN |
 | **16** | **`aio-cooler`** | **MISSING** | `dragon` | AIO liquid cooler control |
 
@@ -205,13 +207,12 @@ This repository is in the middle of a transition from a legacy **imperative bash
 ## 3. Host-by-Host Migration Status
 
 ### 3.1 `dragon` (AMD Desktop Workstation)
-**Traits:** `amd-gpu`, `aio-cooler`, `hyprland`, `sddm`, `desktop`, `netbird`
+**Traits:** `amd-gpu`, `aio-cooler`, `hyprland`, `sddm`, `desktop`
 
 | Domain | Legacy Sources | New Owner | Status |
 |--------|----------------|-----------|--------|
 | AMD GPU | `hosts/dragon/etc/modprobe.d/amdgpu-dragon.conf`, `etc/polkit-1/rules.d/90-corectrl.rules` | Ansible `amd_gpu` | **Migrated** |
 | Resolved DNS | `hosts/dragon/etc/systemd/resolved.conf.d/dns.conf` | Ansible `resolved` | **Migrated** |
-| NetBird | `hosts/dragon/setup.sh` | Ansible `netbird` | **Migrated** |
 | Session (Hyprland/Waybar/Zsh) | `packages/hyprland/`, `packages/zsh/`, host dotfiles | Chezmoi manifests | **Migrated** |
 | **AIO Cooler** | `hosts/dragon/dynamic_led.py`, `dynamic_led.service`, `liquidctl-dragon.service`, `etc/systemd/system-sleep/liquidctl-suspend.sh` | **MISSING** | **Gap** |
 | Power/Sleep | `hosts/dragon/etc/systemd/logind.conf.d/dragon-power.conf`, `etc/systemd/sleep.conf.d/dragon-sleep.conf` | **Not migrated** | **Gap** |
@@ -224,7 +225,7 @@ This repository is in the middle of a transition from a legacy **imperative bash
 ---
 
 ### 3.2 `firedragon` (ASUS VivoBook Laptop)
-**Traits:** `laptop`, `amd-gpu`, `tlp`, `hyprland`, `sddm`, `asus`, `netbird`
+**Traits:** `laptop`, `amd-gpu`, `tlp`, `hyprland`, `sddm`, `asus`
 
 | Domain | Legacy Sources | New Owner | Status |
 |--------|----------------|-----------|--------|
@@ -233,15 +234,13 @@ This repository is in the middle of a transition from a legacy **imperative bash
 | ASUS laptop | `hosts/firedragon/etc/NetworkManager/dispatcher.d/50-home-dns`, `etc/systemd/logind.conf.d/10-firedragon-lid.conf`, `etc/systemd/sleep.conf.d/10-firedragon-sleep.conf`, `etc/systemd/system-sleep/98-ax210-bt-recover.sh`, `etc/systemd/system-sleep/99-runtime-pm.sh`, `etc/tlp.d/01-firedragon.conf`, `etc/udev/rules.d/99-intel-ax210-btusb-power.rules` | Ansible `asus_laptop` | **Migrated** |
 | Hibernation | `hosts/firedragon/enable-sleep-hibernate.sh` | Ansible `hibernation` | **Migrated** |
 | Resolved DNS | `hosts/firedragon/etc/systemd/resolved.conf.d/dns.conf` | Ansible `resolved` | **Migrated** |
-| NetBird | `hosts/firedragon/setup.sh` | Ansible `netbird` | **Migrated** |
 | Session | `packages/hyprland/`, `packages/zsh/`, host dotfiles | Chezmoi manifests | **Migrated** |
-| NetBird DNS integration | `hosts/firedragon/docs/NETBIRD_DNS_INTEGRATION.md` | **Partial** | **Gap** |
 | kbd-backlight | User helper | **Undecided** | **Gap** |
 | Host zsh overlays | `hosts/firedragon/dotfiles/.config/zsh/` | Chezmoi `session-zsh` | **Migrated** |
 
 **Retired legacy scripts:** `fix-acpi-boot.sh`, `fix-lid-close-freeze.sh`, `enable-sleep-hibernate.sh` → migrated to Ansible roles.
 
-**Parity:** ~85% — best covered host. Minor gaps around NetBird DNS integration and kbd-backlight.
+**Historical parity estimate:** ~85%. The kbd-backlight helper remained a gap.
 
 ---
 
@@ -277,11 +276,10 @@ This repository is in the middle of a transition from a legacy **imperative bash
 | Domain | Legacy Sources | New Owner | Status |
 |--------|----------------|-----------|--------|
 | Base packages | `hosts/microdragon/setup.sh` | Ansible `packages` | **Migrated** |
-| NetBird | `hosts/microdragon/setup.sh` | Ansible `netbird` | **Migrated** |
 | Users | `hosts/microdragon/setup.sh` | Ansible `users` | **Migrated** |
 | User-state | None | N/A | N/A (server, no desktop) |
 
-**Parity:** ~90% — minimal host, well covered. Need Debian verification of NetBird role.
+**Historical parity estimate:** ~90% for this minimal host; not qualification.
 
 ---
 
@@ -320,7 +318,6 @@ This repository is in the middle of a transition from a legacy **imperative bash
 | 17 | Secure boot path | `goldendragon` secure boot still script-oriented | Ansible |
 | 18 | `battery-status` helper | Undecided ownership | Architecture |
 | 19 | `kbd-backlight` helper | Undecided ownership | Architecture |
-| 20 | NetBird DNS integration on `firedragon` | Host-specific DNS behavior outside role | Ansible |
 | 21 | `samba-usershare.sh` not migrated | SMB usershare still legacy | Ansible |
 | 22 | `steam.sh` not migrated | Steam setup still legacy | Ansible |
 | 23 | Migrations framework not replaced | One-time upgrade path undefined | Architecture |
@@ -354,7 +351,6 @@ This repository is in the middle of a transition from a legacy **imperative bash
 | 2.8 | **Port `steam.sh` into Ansible** — Steam installation and tweaks | desktop hosts | Small | **P1** |
 | 2.9 | **Implement `secure-boot` Ansible role** — port `setup-secure-boot.sh` from `goldendragon` | goldendragon | Medium | **P1** |
 | 2.10 | **Decide and implement PipeWire audio ownership** — either Ansible role or chezmoi for `dragon` drop-ins | dragon | Small | **P2** |
-| 2.11 | **Complete NetBird DNS integration** — fold `firedragon` host-specific DNS behavior into `netbird` role or `resolved` role | firedragon | Small | **P2** |
 | 2.12 | **Implement `v4l2loopback` Ansible role** — modprobe, modules-load for all hosts that need it | dragon, goldendragon | Small | **P2** |
 
 ### Phase 3: Expand Chezmoi User-State Coverage

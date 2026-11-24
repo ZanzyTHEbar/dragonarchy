@@ -1,8 +1,11 @@
 # ubuntu-mobile-dev: read-only host parity audit
 
-> Dated observations, not deployment or functional acceptance. [Reading guide](README.md) · [source catalogue](legacy-to-managed.md) · [308-row joined matrix](matrix.md).
+> Dated observations, not deployment or functional acceptance. [Reading guide](README.md) · [source catalogue](legacy-to-managed.md) · [joined matrix](matrix.md).
 >
-> Full producer final text is retained below, with the UFW classification normalized to its own clarification: disabled matches the new default but differs from legacy first-run intent. Bootvine work after the audit is separate and excluded.
+> This edited copy retains the producer's observations, except for a removed
+> retired-integration reference. The UFW classification was normalized to its
+> own clarification: disabled matches the new default but differs from legacy
+> first-run intent. Bootvine work after the audit is separate and excluded.
 
 **Cutover is not qualified.** The host has an active legacy-seeded desktop, but it does **not** have the current managed product deployed independently.
 
@@ -355,7 +358,7 @@ The live compositor’s default configuration resolution was **not independently
 | <a id="h351"></a> ASUS-specific controls | Not selected | QEMU DMI; no ASUS capability [C, source] | NOT APPLICABLE |
 | <a id="h352"></a> AMD-specific managed policy | `host_gpu_stack: []` | AMD display PCI device observed, but AMD role not selected [G, source] | NOT APPLICABLE |
 | <a id="h353"></a> Fingerprint/FIDO enrollment | Not selected | Relevant PAM/fprint packages absent; no enrollment attempted [B] | NOT APPLICABLE |
-| <a id="h354"></a> NetBird/OpenFortiVPN | Not selected for this host | Scoped packages/binaries absent; no VPN probe/enrollment [B,C] | NOT APPLICABLE |
+| <a id="h354"></a> OpenFortiVPN | Not selected for this host | Scoped packages/binaries absent; no VPN probe/enrollment [B,C] | NOT APPLICABLE |
 | <a id="h355"></a> Hardware thermal helper | Curated `thermals`; broader activation unowned | Legacy `thermals` link differs; thermal-init link remains [B,G] | DIFFERS FROM NEW |
 | <a id="h356"></a> Failed-unit baseline | Observe without reset | One system failed unit: suspend; no failed user units [C] | OBSERVED ACTIVE |
 

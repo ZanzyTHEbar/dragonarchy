@@ -1,6 +1,10 @@
 # Historical pre-merge reference — not an active contract
 
-This is the destination branch record at 3ad2bad before reconciliation. Later decisions and the current lifecycle ledger supersede its status, providers, examples and capability claims. NetBird was explicitly retired; this historical text does not authorize its operation. OpenFortiVPN was not retired by that decision. No native qualification is implied.
+This is an edited destination-branch record from before reconciliation. Later
+decisions and the current lifecycle ledger supersede its status, providers,
+examples and capability claims. A retired integration has been removed from
+this copy; Git history retains the original. OpenFortiVPN remains outside that
+retirement. No native qualification is implied.
 
 ---
 
@@ -101,15 +105,15 @@ Inventory hosts recorded in the historical r2 snapshot:
 
 ### `dragon`
 
-- groups: `arch`, `desktop`, `resolved`, `hyprland`, `sddm`, `amd_gpu`, `aio_cooler`, `netbird`, `v4l2loopback`, `power_sleep`
+- groups: `arch`, `desktop`, `resolved`, `hyprland`, `sddm`, `amd_gpu`, `aio_cooler`, `v4l2loopback`, `power_sleep`
 - host vars: `infra/ansible/inventory/host_vars/dragon.yml`
-- capabilities: `aio-cooler`, `netbird`, `v4l2loopback`, `power_sleep`
+- capabilities: `aio-cooler`, `v4l2loopback`, `power_sleep`
 
 ### `firedragon`
 
-- groups: `arch`, `desktop`, `laptop`, `tlp`, `asus`, `hibernation`, `resolved`, `hyprland`, `sddm`, `amd_gpu`, `netbird`
+- groups: `arch`, `desktop`, `laptop`, `tlp`, `asus`, `hibernation`, `resolved`, `hyprland`, `sddm`, `amd_gpu`
 - host vars: `infra/ansible/inventory/host_vars/firedragon.yml`
-- capabilities: `tlp`, `asus`, `hibernation`, `netbird`
+- capabilities: `tlp`, `asus`, `hibernation`
 
 ### `goldendragon`
 
@@ -119,9 +123,9 @@ Inventory hosts recorded in the historical r2 snapshot:
 
 ### `microdragon`
 
-- groups: `debian`, `server`, `netbird`
+- groups: `debian`, `server`
 - host vars: `infra/ansible/inventory/host_vars/microdragon.yml`
-- capabilities: `netbird`
+- capabilities: none listed
 
 ### `opencode-runtime`
 
@@ -159,7 +163,6 @@ Current role directories:
 - `asus_laptop`
 - `hibernation`
 - `resolved`
-- `netbird`
 - `openfortivpn`
 - `aio-cooler`
 - `v4l2loopback`
@@ -207,32 +210,13 @@ Legacy recovery/unmanaged bringup still exists under:
 
 **Remaining seams (incremental):** some roles still carry install lists for session/UI stacks (`hyprland`, `sddm`, `fingerprint`, `openfortivpn`) until those are folded into manifest-backed groups or host profiles in a later batch.
 
-### 3. NetBird has a role candidate, but is not parity-complete
-
-Hosts and capability mapping now have a candidate `roles/netbird`.
-
-That means:
-
-- `dragon`
-- `firedragon`
-- `microdragon`
-
-all have an observed Ansible candidate for NetBird installation and service
-state; this is not live or final ownership proof.
-
-The remaining gap is host-specific parity around surrounding behavior:
-
-- `microdragon` routing-peer behavior must stay verified
-- `firedragon` still has additional DNS integration behavior outside the basic NetBird role
-- legacy host setup scripts still remain as historical/reference paths until they are retired
-
-### 4. Chezmoi does not yet cover full host user-state
+### 3. Chezmoi does not yet cover full host user-state
 
 Current manifests cover the first session-oriented slices plus zsh overlays.
 
 Remaining gaps are other non-session host dotfiles and user-state that still sits outside the current manifests.
 
-### 5. Validation is still not a full behavioral proof
+### 4. Validation is still not a full behavioral proof
 
 The current managed-host parity gate is:
 
@@ -274,7 +258,6 @@ needs its named downstream decision and later behavioral verification.
 | laptop power policy                               | `scripts/install/setup/power-management.sh`, host TLP config under `hosts/*/etc/tlp.d/*`                                                               | `infra/ansible/roles/tlp/*`, `infra/ansible/roles/tlp/files/hosts/*`                                                | partial overlap  | Ansible `tlp` role                                                                         | retire shell-side service toggles for managed hosts and eventually delete or archive the legacy reference copy                                |
 | resolved DNS drop-ins                             | legacy host-tree DNS copies                                                                                                                            | `infra/ansible/roles/resolved/*`, `infra/ansible/roles/resolved/files/hosts/*`                                      | PENDING          | proposed: Ansible `resolved` role                                                         | leaf-1.1.6 source decision; keep DNS payloads role-local unless the decision changes                                                            |
 | OpenFortiVPN units and helper                     | `hosts/goldendragon/etc/systemd/system/openfortivpn*.service`, `hosts/goldendragon/dotfiles/.local/bin/avular-vpn-dns`                                 | `infra/ansible/roles/openfortivpn/*`, `infra/ansible/roles/openfortivpn/files/hosts/goldendragon/*`                 | partial overlap  | Ansible `openfortivpn` role                                                                | stop treating host files as a live source and eventually delete or archive the legacy reference copy                                          |
-| NetBird capability                                | legacy host setup NetBird paths                                                                                                                        | `infra/ansible/roles/netbird/*`                                                                                     | partial overlap  | Ansible `netbird` role                                                                     | retire host setup logic and finish any host-specific DNS or routing parity that still lives outside the role                                  |
 | declared system service enablement                | `scripts/install/setup/system-services.sh`, `hosts/<host>/setup.sh`                                                                                    | owning Ansible roles (`iwd`, `networkmanager`, `acpi_wakeup`, `power_sleep`, `asus_laptop`, `tlp`, `resolved`, …)    | partial overlap  | owning Ansible role                                                                        | do not port legacy opportunistic service detection; add explicit capabilities before owning generic Bluetooth, CUPS, Docker, or power-profile services |
 | timezone policy                                   | `scripts/install/first-run.sh`                                                                                                                         | `infra/ansible/roles/base/tasks/configure.yml`                                                                      | partial overlap  | Ansible `base` role                                                                        | set real per-host timezone vars and stop relying on first-run mutation for managed hosts                                                      |
 | secrets flow                                      | `scripts/utilities/secrets.sh`, `install.sh` secrets setup                                                                                             | no new-system replacement yet                                                                                       | migration seam   | explicit product decision required                                                         | choose out-of-band secrets, Ansible Vault, or chezmoi-backed secret rendering and document it                                                 |
@@ -302,7 +285,7 @@ These still need a hard decision before the repo can claim a full pivot:
 - whether `battery-status` and similar host helper binaries are chezmoi-owned user state or intentionally retired
 - whether generic desktop service enablement for Bluetooth, CUPS, Docker, and non-TLP `power-profiles-daemon` should become explicit inventory capabilities
 - whether user systemd enablement from `scripts/install/setup/user-services.sh` becomes chezmoi-owned user state or remains runtime/user-session setup outside Ansible
-- whether secure boot, NetBird, AIO cooler, ASUS laptop behavior, and other host-specific capabilities become first-class roles or remain documented exceptions
+- whether secure boot, AIO cooler, ASUS laptop behavior, and other host-specific capabilities become first-class roles or remain documented exceptions
 - whether secrets stay outside the new control plane or become a first-class part of it
 
 ## Pivot plan to reach 100% ownership clarity
@@ -364,7 +347,6 @@ Batch-12 progress:
 
 #### Stage 3. Close capability gaps
 
-- finish real-host parity verification for the `netbird` role
 - add explicit owners for secure boot and remaining laptop/runtime PM surfaces if they are part of parity
 - decide and implement ownership for fingerprint watchdog and other still-unowned host behavior
 
@@ -464,7 +446,6 @@ Roles currently applied to `dragon`:
 - `amd_gpu`
 - `aio-cooler`
 - `resolved`
-- `netbird`
 - `v4l2loopback`
 - `power_sleep`
 
@@ -488,13 +469,11 @@ Chezmoi:
 ### Missing or only partially represented
 
 - PipeWire host audio drop-ins under `hosts/dragon/pipewire/`
-- historical gap: NetBird convergence proof (archived host; no current execution)
 - generic desktop service enablement from `system-services.sh` still needs explicit capability decisions for Bluetooth, CUPS, Docker, and `power-profiles-daemon`
 
 ### Historical `dragon` parity topics (not current actions)
 
 - decide whether PipeWire host audio stays script-owned or moves to chezmoi
-- verify the `netbird` role against real Dragon behavior; legacy setup now skips NetBird
 - decide whether generic desktop services become explicit role-owned capabilities for `dragon`
 
 ## `firedragon`
@@ -555,7 +534,6 @@ Roles currently applied to `firedragon`:
 - `asus_laptop`
 - `hibernation`
 - `resolved`
-- `netbird`
 
 Chezmoi:
 
@@ -582,19 +560,16 @@ Chezmoi:
 - ASUS platform services via `roles/asus_laptop`
 - hibernation and swap/resume plumbing from `enable-sleep-hibernate.sh` via `roles/hibernation`
 - `etc/systemd/resolved.conf.d/dns.conf` via `roles/resolved` and role-local `roles/resolved/files/hosts/firedragon/`
-- NetBird installation and service ownership via `roles/netbird`
 - Hyprland and SDDM session substrate via `roles/hyprland` and `roles/sddm`
 
 ### Missing or only partially represented
 
-- NetBird DNS integration behavior beyond the dispatcher/resolved edge stack
 - generic CUPS and Docker service enablement from `system-services.sh` still needs explicit capability decisions
 - user `kbd-backlight` helper still lives outside chezmoi and explicit user-state ownership
 
 ### `firedragon` parity checklist
 
 - keep `roles/packages`, `roles/amd_gpu`, and `roles/asus_laptop` aligned with the firedragon package contract
-- preserve firedragon DNS integration behavior around NetBird while retiring the legacy installer path
 - keep the retired ACPI repair stubs reference-only while validating the Ansible-owned behavior through the disposable firedragon probe
 - decide whether generic desktop services become explicit role-owned capabilities for `firedragon`
 - decide whether `kbd-backlight` becomes chezmoi-owned user state or is intentionally retired
@@ -743,7 +718,6 @@ Roles currently applied to `microdragon`:
 - `base`
 - `packages`
 - `users`
-- `netbird`
 
 Chezmoi:
 
@@ -759,14 +733,10 @@ Chezmoi:
 
 ### Missing or only partially represented
 
-- NetBird parity verification on Debian beyond the new role contract
 - any host-specific user-state
-- legacy Debian setup mismatch has been superseded by the Ansible `netbird` role, but still needs real-host proof
 
 ### `microdragon` parity checklist
 
-- verify the new `netbird` role against real Debian behavior on `microdragon`
-- keep legacy setup's NetBird skip until the setup script is fully retired
 - decide whether `microdragon` should gain a `.traits` file and/or host dotfiles source
 
 ## Inventory extensions
@@ -810,10 +780,10 @@ the capability-specific proposed tuple and source list are in
 
 | Host/profile | Capability IDs | Proposed producer | Proposed writer | Proposed verifier | Recovery owner | Pending decision |
 |---|---|---|---|---|---|---|
-| `dragon` | `baseline-system`, `platform-arch`, `profile-desktop`, `desktop-hyprland`, `desktop-sddm`, `desktop-session-stack`, `desktop-audio-services`, `desktop-visual-integration`, `package-core-cli`, `package-development`, `package-host`, `package-fonts`, `package-aur`, `package-vendor`, `package-runtimes`, `optional-gui`, `optional-sharing`, `optional-creative`, `optional-gaming`, `optional-input`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `gpu-amd`, `hardware-aio`, `hardware-v4l2loopback`, `power-sleep`, `network-netbird`, `network-resolved`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `sddm-ownership`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `generated-state`, `theme-runtime`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml plus the capability-specific producer in capabilities` | `Ansible system writer plus selected chezmoi/runtime writers after decisions` | `leaf-1.6.3 qualification and leaf-1.7.1 cutover evidence` | `dragon cutover operator with physical/console recovery` | `leaf-1.1.2` |
-| `firedragon` | `baseline-system`, `platform-arch`, `profile-desktop`, `profile-laptop`, `desktop-hyprland`, `desktop-sddm`, `desktop-session-stack`, `desktop-audio-services`, `desktop-visual-integration`, `package-core-cli`, `package-development`, `package-host`, `package-fonts`, `package-aur`, `package-vendor`, `package-runtimes`, `optional-gui`, `optional-sharing`, `optional-creative`, `optional-gaming`, `optional-input`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `gpu-amd`, `hardware-asus`, `power-tlp`, `power-hibernation`, `network-netbird`, `network-resolved`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `sddm-ownership`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `generated-state`, `theme-runtime`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml plus the capability-specific producer in capabilities` | `Ansible system writer plus selected chezmoi/runtime writers after decisions` | `leaf-1.6.4 qualification and leaf-1.7.2 cutover evidence` | `firedragon cutover operator with physical/console recovery` | `leaf-1.1.2` |
+| `dragon` | `baseline-system`, `platform-arch`, `profile-desktop`, `desktop-hyprland`, `desktop-sddm`, `desktop-session-stack`, `desktop-audio-services`, `desktop-visual-integration`, `package-core-cli`, `package-development`, `package-host`, `package-fonts`, `package-aur`, `package-vendor`, `package-runtimes`, `optional-gui`, `optional-sharing`, `optional-creative`, `optional-gaming`, `optional-input`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `gpu-amd`, `hardware-aio`, `hardware-v4l2loopback`, `power-sleep`, `network-resolved`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `sddm-ownership`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `generated-state`, `theme-runtime`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml plus the capability-specific producer in capabilities` | `Ansible system writer plus selected chezmoi/runtime writers after decisions` | `leaf-1.6.3 qualification and leaf-1.7.1 cutover evidence` | `dragon cutover operator with physical/console recovery` | `leaf-1.1.2` |
+| `firedragon` | `baseline-system`, `platform-arch`, `profile-desktop`, `profile-laptop`, `desktop-hyprland`, `desktop-sddm`, `desktop-session-stack`, `desktop-audio-services`, `desktop-visual-integration`, `package-core-cli`, `package-development`, `package-host`, `package-fonts`, `package-aur`, `package-vendor`, `package-runtimes`, `optional-gui`, `optional-sharing`, `optional-creative`, `optional-gaming`, `optional-input`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `gpu-amd`, `hardware-asus`, `power-tlp`, `power-hibernation`, `network-resolved`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `sddm-ownership`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `generated-state`, `theme-runtime`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml plus the capability-specific producer in capabilities` | `Ansible system writer plus selected chezmoi/runtime writers after decisions` | `leaf-1.6.4 qualification and leaf-1.7.2 cutover evidence` | `firedragon cutover operator with physical/console recovery` | `leaf-1.1.2` |
 | `goldendragon` | `baseline-system`, `platform-arch`, `profile-desktop`, `profile-laptop`, `desktop-hyprland`, `desktop-sddm`, `desktop-session-stack`, `desktop-audio-services`, `desktop-visual-integration`, `package-core-cli`, `package-development`, `package-host`, `package-fonts`, `package-aur`, `package-vendor`, `package-runtimes`, `optional-gui`, `optional-sharing`, `optional-creative`, `optional-gaming`, `optional-input`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `user-host-watchdog`, `gpu-intel`, `gpu-nvidia`, `hardware-v4l2loopback`, `power-tlp`, `power-sleep`, `power-acpi`, `auth-fingerprint`, `network-resolved`, `network-iwd`, `network-networkmanager`, `network-fortinet`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `sddm-ownership`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `generated-state`, `theme-runtime`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml plus the capability-specific producer in capabilities` | `Ansible system writer plus selected chezmoi/runtime writers after decisions` | `leaf-1.6.5 qualification and leaf-1.7.3 cutover evidence` | `goldendragon cutover operator with physical/console recovery` | `leaf-1.1.2` |
-| `microdragon` | `baseline-system`, `platform-debian`, `profile-server`, `package-core-cli`, `package-runtimes`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `network-netbird`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml plus the capability-specific producer in capabilities` | `Ansible server writer plus selected chezmoi/runtime writers after decisions` | `leaf-1.6.6 qualification and leaf-1.7.4 cutover evidence` | `microdragon cutover operator with console recovery` | `leaf-1.1.2` |
+| `microdragon` | `baseline-system`, `platform-debian`, `profile-server`, `package-core-cli`, `package-runtimes`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml plus the capability-specific producer in capabilities` | `Ansible server writer plus selected chezmoi/runtime writers after decisions` | `leaf-1.6.6 qualification and leaf-1.7.4 cutover evidence` | `microdragon cutover operator with console recovery` | `leaf-1.1.2` |
 | `opencode-runtime` | `baseline-system`, `platform-debian`, `profile-server`, `package-core-cli`, `package-runtimes`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml with explicit local-runtime target binding` | `Ansible local-runtime writer plus chezmoi only after target resolution` | `leaf-1.6.7 qualification and leaf-1.7.5 cutover evidence` | `opencode-runtime operator with local container/host recovery` | `leaf-1.1.2` |
 | `ubuntu-mobile-dev` | `baseline-system`, `platform-debian`, `profile-desktop`, `desktop-hyprland`, `desktop-sddm`, `desktop-session-stack`, `desktop-audio-services`, `desktop-visual-integration`, `package-core-cli`, `package-development`, `package-fonts`, `package-runtimes`, `optional-gui`, `optional-sharing`, `optional-creative`, `optional-gaming`, `optional-input`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `sddm-ownership`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `generated-state`, `theme-runtime`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml plus Ubuntu-specific package/session providers` | `Ansible system writer plus selected chezmoi/runtime writers after decisions` | `leaf-1.6.8 qualification and leaf-1.7.6 cutover evidence` | `ubuntu-mobile-dev operator with physical/console recovery` | `leaf-1.1.2` |
 | `generic-desktop` | `generic-desktop`, `profile-desktop`, `desktop-hyprland`, `desktop-sddm`, `desktop-session-stack`, `desktop-audio-services`, `desktop-visual-integration`, `package-core-cli`, `package-fonts`, `package-aur`, `package-vendor`, `optional-gui`, `optional-sharing`, `optional-creative`, `optional-gaming`, `optional-input`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `sddm-ownership`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `generated-state`, `theme-runtime`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `leaf-1.1.4-selected generic desktop composition` | `install-selected Ansible/chezmoi composition` | `leaf-1.7.14 generic desktop final acceptance` | `generic desktop maintainer with disposable recovery procedure` | `leaf-1.1.4` |

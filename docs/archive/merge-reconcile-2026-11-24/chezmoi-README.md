@@ -1,6 +1,8 @@
 # Historical pre-merge reference — not an active contract
 
-This is the destination branch record at 3ad2bad before reconciliation. Later decisions and the current lifecycle ledger supersede its status, providers, examples and capability claims. NetBird was explicitly retired; this historical text does not authorize its operation. OpenFortiVPN was not retired by that decision. No native qualification is implied.
+This is an edited destination-branch record from before reconciliation.
+Later decisions and the current lifecycle ledger supersede its status,
+providers, examples and capability claims. No native qualification is implied.
 
 ---
 

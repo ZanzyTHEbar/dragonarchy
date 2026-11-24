@@ -1,9 +1,10 @@
 # Read-only legacy → managed capability audit
 
-> Dated source catalogue, not current deployment certification. [Reading guide and snapshot](README.md) · [all 308 capabilities joined to Ubuntu evidence](matrix.md) · [full host report](ubuntu-mobile-dev.md).
+> Dated source catalogue, not current deployment certification. [Reading guide and snapshot](README.md) · [remaining capabilities joined to Ubuntu evidence](matrix.md) · [full host report](ubuntu-mobile-dev.md).
 >
-> This document preserves the completed producer's full final-text report, with the pacman reporting correction below. No audit was rerun. Later Bootvine work is excluded from this baseline.
-> The owner's 2026-11-24 NetBird retirement supersedes all NetBird retention and owner claims in this historical report.
+> This is an edited copy of the producer's report; three retired integration
+> entries were removed. Git history retains the original. No audit was rerun.
+> Later Bootvine work is excluded from this baseline.
 
 **Result: source parity is incomplete. Do not infer installation or cutover readiness from the recently closed desktop package-provider gap.** The dirty primary tree contains substantial launcher/theme improvements, but retained desktop actions, application dependencies, hardware helpers, development bootstrap, authentication, Stow adoption/recovery and legacy-independent acceptance remain incomplete.
 
@@ -399,9 +400,6 @@ Evidence: `infra/ansible/roles/packages/files/elephant:9–25`; `PR:191–198`.
 | <a id="hardware-thermal-profile"></a> hardware-thermal-profile | Initialize/cycle power/liquidctl profiles: `scripts/hardware/thermal-profile-cycle:27–90` | Only thermal readout admitted `SC:96` | MISSING | C | Profile owner/provider differs between laptop and archived cooler host. |
 | <a id="hardware-hibernation"></a> hardware-hibernation | Legacy hibernation setup invoked `hosts/firedragon/setup.sh:698` | Selected role `infra/ansible/playbooks/edge-cases.yml:13–19`; role helper | IMPLEMENTED | N | Swap/resume UUID/offset/boot/initramfs and real resume remain native gates. |
 | <a id="hardware-bootloader-helper"></a> hardware-bootloader-helper | Shared GRUB/Limine/etc updates: `scripts/lib/bootloader.sh`; `system-config.sh:102` | Same helper installed by base/AMD/ASUS roles: respective configure tasks `:18–24` | PARTIAL | C | Retained shared payload, not obsolete wholesale; bootloader-specific qualification required. |
-| <a id="network-netbird-install"></a> network-netbird-install | Legacy host now skips retired installer: `hosts/microdragon/setup.sh:45–47` | Ansible upstream installer owner: `roles/netbird/tasks/install.yml:2–15` | PARTIAL | N/H | Moving installer is not pinned/reproducible; native install/service qualification absent. |
-| <a id="network-netbird-route-dns"></a> network-netbird-route-dns | Microdragon forwarding: `hosts/microdragon/setup.sh:54–59` | Service/stub/sysctl: `roles/netbird/tasks/configure.yml:2–61` | IMPLEMENTED | N/H | Login/enrollment/routes/actual connectivity are separate manual/native requirements. |
-| <a id="network-netbird-auth"></a> network-netbird-auth | README tells user to run netbird/login: `README.md:302–304` | No automated enrolled identity established | PARTIAL | C/H | Do not equate installed daemon with joined working VPN. |
 | <a id="network-resolved-home-dns"></a> network-resolved-home-dns | Firedragon dispatcher/resolved policy: `hosts/firedragon/setup.sh:231–374` | Resolved role `tasks/configure.yml:18–32`; ASUS dispatcher `defaults/main.yml:11–13` | IMPLEMENTED | N | Real resolver transitions/home network/recovery unqualified. |
 | <a id="network-nfs-manage"></a> network-nfs-manage | Add/replace/update/remove fstab + automount/status/test: `scripts/utilities/nfs.sh:354–699` | No managed system/helper installation owner | MISSING | Y/H | Preserve command modes, backups/conflict handling, mount dependencies and user tooling activation. |
 | <a id="network-nfs-tooling"></a> network-nfs-tooling | Mounted NFS tools/Flutter/Android PATH with precmd refresh: `packages/zsh/.config/zsh/hosts/shared/nfs-common.zsh:97–152` | Shared shell file copied by `ZS:4`; host hook applicability remains | PARTIAL | Y/H | Provision mounts/tools separately and verify selected host actually sources shared logic. |
@@ -525,7 +523,7 @@ This is a broad operational source catalogue, **not an assertion that every file
 
 ## 14. Provenance and command appendix
 
-The full final-text report above was extracted from the last JSON event with `type=text`, using only `part.text`, from this immutable local producer stdout:
+The original final-text report was extracted from the last JSON event with `type=text`, using only `part.text`, from this immutable local producer stdout. This copy was subsequently edited as noted above:
 
 `/home/ubuntu/.local/share/opencode/shell/0192587d635eb4e937d8724a867f532aa2471073/sh_1c2318fe6001oAMeeiSPQLt5Sl.out`
 
