@@ -1,5 +1,8 @@
 # NFS Automount Quick Reference
 
+> Historical legacy helper reference. Commands can change mounts and
+> `/etc/fstab`; do not run them without separate authorization.
+
 ## TL;DR Command Examples
 
 ```bash

@@ -6,19 +6,16 @@
       - display_manager == 'sddm'
       - sddm_enabled | bool
       - sddm_theme is defined
+      - sddm_theme is string
+      - sddm_theme is match('^[A-Za-z0-9][A-Za-z0-9_.-]*$')
       - host_platform_family in sddm_packages_by_platform
     fail_msg: >-
       Host '{{ inventory_hostname }}' does not satisfy the SDDM tranche-2 contract.
 
-- name: Check selected SDDM theme source Main.qml
-  ansible.builtin.stat:
-    path: "{{ sddm_theme_source_dir }}/{{ sddm_theme }}/Main.qml"
-  register: sddm_theme_main_qml_source
+- name: Inspect theme inputs and destinations before SDDM role package actions
+  ansible.builtin.import_tasks: theme-preflight.yml
+  when: not ansible_check_mode
 
-- name: Assert selected SDDM theme source exists
-  ansible.builtin.assert:
-    that:
-      - sddm_theme_main_qml_source.stat.exists
-      - not sddm_theme_main_qml_source.stat.islnk
-    fail_msg: >-
-      Selected SDDM theme '{{ sddm_theme }}' is missing Main.qml in {{ sddm_theme_source_dir }}.
+- name: Inspect SDDM ownership without mutation in check mode
+  ansible.builtin.import_tasks: check.yml
+  when: ansible_check_mode

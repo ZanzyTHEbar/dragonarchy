@@ -111,40 +111,31 @@ vim.o.autoread = true
 -- Don't show the mode, since it's already in the status line
 vim.o.showmode = false
 
--- Sync clipboard between OS and Neovim.
---  Schedule the setting after `UiEnter` because it can increase startup-time.
---  Remove this option if you want your OS clipboard to remain independent.
---  See `:help 'clipboard'`
+-- Use the Wayland clipboard when available, without breaking ordinary yanks
+-- on headless hosts. Keep an explicitly configured clipboard provider.
 vim.schedule(function()
-  vim.o.clipboard = 'unnamedplus'
-  vim.g.clipboard = {
-    name = 'wl-clipboard',
-    copy = {
-      ['+'] = { 'wl-copy', '--type', 'text/plain' },
-      ['*'] = { 'wl-copy', '--primary', '--type', 'text/plain' },
-    },
-    paste = {
-      ['+'] = { 'wl-paste', '--no-newline' },
-      ['*'] = { 'wl-paste', '--primary', '--no-newline' },
-    },
-    cache_enabled = 0,
-  }
+  if vim.g.clipboard == nil and vim.env.WAYLAND_DISPLAY and vim.env.WAYLAND_DISPLAY ~= ''
+      and vim.fn.executable 'wl-copy' == 1 and vim.fn.executable 'wl-paste' == 1 then
+    vim.g.clipboard = {
+      name = 'wl-clipboard',
+      copy = {
+        ['+'] = { 'wl-copy', '--type', 'text/plain' },
+        ['*'] = { 'wl-copy', '--primary', '--type', 'text/plain' },
+      },
+      paste = {
+        ['+'] = { 'wl-paste', '--no-newline' },
+        ['*'] = { 'wl-paste', '--primary', '--no-newline' },
+      },
+      cache_enabled = 0,
+    }
+  end
+  if type(vim.g.clipboard) == 'table' or type(vim.g.clipboard) == 'string' then
+    vim.o.clipboard = 'unnamedplus'
+  end
 
   -- Optional: Keymaps for explicit clipboard operations
   vim.keymap.set({ 'n', 'v' }, '<leader>y', [["+y]], { desc = 'Yank to system clipboard' })
   vim.keymap.set({ 'n', 'v' }, '<leader>p', [["+p]], { desc = 'Paste from system clipboard' })
-
-  -- Debug clipboard provider
-  vim.api.nvim_create_autocmd('VimEnter', {
-    callback = function()
-      vim.fn.system { 'wl-copy', '--version' }
-      if vim.v.shell_error == 0 then
-        print 'wl-clipboard detected successfully'
-      else
-        print 'wl-clipboard not detected'
-      end
-    end,
-  })
 end)
 
 -- Enable break indent

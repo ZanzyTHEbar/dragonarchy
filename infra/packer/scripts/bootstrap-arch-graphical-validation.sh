@@ -26,7 +26,6 @@ pacman -S --noconfirm --needed \
     spice-vdagent \
     vulkan-tools \
     vulkan-virtio \
-    waybar \
     wireplumber \
     wl-clipboard \
     xdg-desktop-portal \

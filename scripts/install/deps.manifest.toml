@@ -10,26 +10,46 @@
 #     requires_features = ["hyprland", ...]   (optional)
 #     requires_hosts    = ["dragon", ...]     (optional)
 #     exclude_hosts     = ["firedragon", ...] (optional)
-# - Tools live under: tools.<tooling>.*
 #
 # Canonical platforms used by the installer:
 #   arch   (covers: arch, cachyos, manjaro)
 #   debian (covers: debian, ubuntu)
 
+# Optional retained NFS client; no desktop/host restriction or fleet endpoint.
+# Package installation belongs exclusively to the canonical packages role.
+[platforms.arch.pacman.nfs_client]
+requires_features = ["nfs_client"]
+packages = ["nfs-utils"]
+
+[platforms.debian.apt.nfs_client]
+requires_features = ["nfs_client"]
+packages = ["nfs-common"]
+
 [platforms.arch.pacman.core_cli]
 packages = [
     "xdg-utils",
+    "kitty-terminfo", # xterm-kitty for remote clients, without the graphical terminal.
     "vim",
-    "kitty",
     "neovim",
     "btop",
     "coreutils",
+    # Passage and its managed provider require the standard shell/runtime tools.
+    "bash",
+    "diffutils",
+    "findutils",
+    "grep",
+    "sed",
+    "util-linux",
+    "procps-ng",
+    "python",
+    "ca-certificates",
     "dua-cli",
     "duf",
     "entr",
     "fastfetch",
     "fd",
     "fzf",
+    "less",
     "gdu",
     "lsd",
     "ripgrep",
@@ -45,6 +65,14 @@ packages = [
     "zoxide",
     "eza",
     "direnv",
+    # Required by the managed Git HTTPS helpers and mandatory LFS filters,
+    # including on core-only hosts; libsecret is a library, not a user service.
+    "git",
+    "github-cli",
+    "git-lfs",
+    "libsecret",
+    "age",
+    "sops",
     "git-delta",
     "lazygit",
     "htop",
@@ -52,8 +80,6 @@ packages = [
     "tree",
     "curl",
     "rsync",
-    "age",
-    "sops",
     "zsh",
     "zsh-autosuggestions",
     "zsh-syntax-highlighting",
@@ -61,56 +87,80 @@ packages = [
     "gum",
     "img2pdf",
     "cronie",
-    "feh",
     "perl-file-mimeinfo",
 ]
 
-# Required by the legacy installer, not selected by managed inventory.
+# The managed host plan does not select the legacy installer dependency.
 [platforms.arch.pacman.legacy_stow]
 packages = ["stow"]
 
-[platforms.arch.pacman.host_firedragon_laptop]
-requires_hosts = ["firedragon"]
+[platforms.arch.pacman.hardware_asus_platform]
+requires_features = ["asus"]
 packages = [
     "asusctl",
     "networkmanager",
-    "powertop",
     "acpid",
+]
+
+[platforms.arch.pacman.hardware_laptop_tools]
+requires_features = ["laptop_hardware_tools"]
+packages = [
+    "powertop",
     "acpi",
-    "acpi_call",
     "lm_sensors",
-    "brightnessctl",
     "laptop-detect",
     "libinput",
-    "amd-ucode",
-    "corectrl",
-    "radeontop",
     "glm",
     "cmake",
     "meson",
     "ninja",
-    # AMD GPU (repo); aligns with former amd_gpu role for this host
+]
+
+[platforms.arch.pacman.hardware_acpi_call]
+requires_features = ["acpi_call"]
+packages = ["acpi_call"]
+
+[platforms.arch.pacman.hardware_amd_microcode]
+requires_features = ["amd_microcode"]
+packages = ["amd-ucode"]
+
+[platforms.arch.pacman.hardware_amd_gpu]
+requires_features = ["amd_gpu"]
+packages = [
     "mesa",
     "vulkan-radeon",
     "libva-mesa-driver",
     "xf86-video-amdgpu",
-    "vulkan-tools",
-    "mesa-utils",
 ]
 
-# Host-specific opt-in AUR extra. The active Ansible inventory selects the
-# pacman laptop group, not this provider group; selecting it makes the AUR
-# requirement binding.
-[platforms.arch.paru.host_firedragon_gestures]
-requires_hosts = ["firedragon"]
+[platforms.arch.pacman.hardware_amd_gpu_tools]
+requires_features = ["amd_gpu_tools", "amd_gpu"]
+packages = ["corectrl", "radeontop", "vulkan-tools", "mesa-utils"]
+
+# Optional gesture provider; selected AUR requirements remain fail-closed.
+[platforms.arch.paru.hardware_libinput_gestures]
+requires_features = ["libinput_gestures"]
 packages = ["libinput-gestures"]
 
-# Shared laptop power management (TLP); hosts that use the Ansible `tlp` role
+# Explicit desktop PPD provider; never inherited by every Hyprland selection.
+[platforms.arch.pacman.desktop_power_ppd]
+requires_features = ["hyprland", "power_profiles"]
+packages = ["power-profiles-daemon"]
+
+[platforms.debian.apt.desktop_power_ppd]
+requires_features = ["hyprland", "power_profiles"]
+packages = ["power-profiles-daemon"]
+
+# TLP and desktop_power_ppd are mutually exclusive selected provider groups.
 [platforms.arch.pacman.laptop_power_tlp]
-requires_hosts = ["firedragon", "goldendragon"]
+requires_features = ["tlp"]
 packages = ["tlp", "tlp-rdw"]
 
 # NVIDIA proprietary stack for goldendragon (replaces role-local list)
+[platforms.arch.pacman.openfortivpn]
+requires_hosts = ["goldendragon"]
+packages = ["openfortivpn"]
+
 [platforms.arch.pacman.host_goldendragon_nvidia]
 requires_hosts = ["goldendragon"]
 packages = ["nvidia-dkms", "nvidia-utils"]
@@ -164,6 +214,10 @@ packages = [
     "unzip",
     "xz",
 ]
+
+[platforms.arch.script.core_cli]
+# The packages role installs the pinned Passage and private Rage provider.
+packages = ["passage"]
 
 [platforms.arch.script.dev]
 packages = ["node-lts", "fnm"]
@@ -223,6 +277,9 @@ packages = ["v4l2loopback-dkms"]
 [platforms.arch.pacman.hyprland_session]
 requires_features = ["hyprland"]
 packages = [
+    "desktop-file-utils", # Changed-only user web-app launcher database refresh.
+    "kitty", # Retained terminal for compositor bindings and session launchers.
+    "feh", # Retained graphical image-viewer option.
     # Retained desktop development engine; native defaults, desktop_services owner.
     "docker",
     "docker-buildx",
@@ -252,20 +309,33 @@ packages = [
     "uwsm",
     "xdg-desktop-portal-gtk",
     "xdg-desktop-portal-hyprland",
-    "polkit-gnome",
+    "mate-polkit",
     # Direct retained session runtimes; mappings already declared in hyprland_base.
     "fcitx5",
     "fcitx5-configtool",
     "fcitx5-gtk",
     "fcitx5-qt",
-    "waybar",
-    "swaync",
+    # Selected Hokum source inputs; incumbent notification cutover is separate.
+    "patch",
+    "libxkbcommon",
+    "wayland",
+    "vulkan-icd-loader",
+    # Quiet Orbit's selected native renderer and retained control boundaries.
+    "base-devel",
+    "pam",
+    "dbus",
+    "networkmanager", # nmtui; no backend guessing or iwd-only UI fallback.
+    "pavucontrol", # Native mixer replaces the unprovided Wiremix click target.
+    "yazi", # SUPER+E terminal file manager.
+    "file", # Yazi's required file-type detector.
+    "gnome-calculator", # Retained native compositor shortcut.
     "swayosd",
     "wl-clip-persist",
     # Official Arch extra mappings verified 2026-10-27 (not target qualification).
     "gnome-keyring",
     "wl-clipboard",
     "network-manager-applet",
+    "udiskie", # Selected dragon-udiskie.service removable-media owner.
     # Retained session-core launchers and explicit fontconfig families.
     "imv",
     "mpv",
@@ -273,6 +343,11 @@ packages = [
     "vivaldi", # Official extra; vivaldi-stable.desktop. Owner-selected clean browser.
     "fontconfig",
     "ttf-liberation",
+    # Native cursor discovery/parser and persistent GTK cursor preference API.
+    "libxcursor",
+    "glib2",
+    "gsettings-desktop-schemas",
+    "dconf",
     "gtk-update-icon-cache", # Changed-only managed user Dragon icon refresh.
     "ttf-cascadia-mono-nerd",
     "procps-ng", # pgrep used by the retained Clipse wrapper
@@ -282,10 +357,9 @@ packages = [
     "poppler-glib",
     "imagemagick",
     "libqalculate",
-    "bluez",
     "python",
     "swaybg", # Required owned wallpaper backend; existing swww remains optional.
-    # Retained desktop audio: ALSA routing, Bluetooth SPA, Pulse compatibility.
+    # Retained desktop audio: ALSA routing and Pulse compatibility.
     "pipewire",
     "pipewire-audio",
     "pipewire-alsa",
@@ -315,7 +389,7 @@ packages = []
 # Official pinned Clipse and coherent Walker/Elephant providers on both families.
 [platforms.arch.script.hyprland_session]
 requires_features = ["hyprland"]
-packages = ["clipse", "walker", "elephant", "wlogout", "wl-screenrec"]
+packages = ["clipse", "walker", "elephant", "wlogout", "wl-screenrec", "workspace-indicator", "bibata-cursors", "hokum", "pleamar"]
 
 [platforms.arch.pacman.sddm]
 requires_features = ["sddm"]
@@ -328,6 +402,8 @@ packages = ["sddm", "xserver-xorg"]
 [platforms.debian.apt.hyprland_session]
 requires_features = ["hyprland"]
 packages = [
+    "desktop-file-utils", # Changed-only user web-app launcher database refresh.
+    "kitty", # Retained terminal for compositor bindings and session launchers.
     "docker.io",
     "docker-buildx",
     # Debian 13 Compose v2; Ubuntu 26.04 virtual name provided by docker-compose-v2.
@@ -353,10 +429,11 @@ packages = [
     "fcitx5-frontend-gtk4",
     "fcitx5-frontend-qt5",
     "fcitx5-frontend-qt6",
-    "waybar",
     "wl-clipboard",
     # Existing hyprland_aur apt mapping (not an AUR provider on Debian).
     "gnome-keyring",
+    "gcr4", # Native gcr-ssh-agent.socket; Debian 13 and Ubuntu 26.04.
+    "udiskie", # Selected dragon-udiskie.service removable-media owner.
     # Native providers: see infra/ansible/roles/packages/README.md for provenance.
     "swappy",
     "xdg-user-dirs",
@@ -381,7 +458,22 @@ packages = [
     "procps",
     "util-linux",
     "network-manager-applet", # /usr/bin/nm-applet (not the transitional -gnome package)
-    "sway-notification-center", # /usr/bin/swaync and swaync-client
+    # Native build/runtime inputs for the single pinned patched Hokum owner.
+    "patch",
+    "libxkbcommon-dev",
+    "libwayland-dev",
+    "libvulkan1",
+    "mesa-vulkan-drivers",
+    # Current Pleamar source and concrete retained bar control commands.
+    "build-essential",
+    "libpam0g-dev",
+    "dbus-bin",
+    "network-manager", # Includes the nmtui control used by Orbit.
+    "pavucontrol",
+    "file", # Required by Yazi for file-type detection.
+    "binutils", # Inspect both selected Yazi executables before publication.
+    "unzip", # Extract the selected official Yazi archive.
+    "gnome-calculator", # Retained native compositor shortcut.
     "swayosd", # /usr/bin/swayosd-server and swayosd-client
     # Retained session-core launchers and Liberation Sans/Serif families.
     "imv",
@@ -389,6 +481,10 @@ packages = [
     "evince", # org.gnome.Evince.desktop, verified Ubuntu 26.04 file list.
     "fontconfig",
     "fonts-liberation",
+    "libxcursor1",
+    "libglib2.0-bin",
+    "gsettings-desktop-schemas",
+    "dconf-gsettings-backend",
     "gtk-update-icon-cache",
     # Official CaskaydiaMono font archive extraction.
     "xz-utils",
@@ -410,16 +506,13 @@ packages = [
     "libgraphene-1.0-0",
     "imagemagick",
     "qalc",
-    "bluez",
     "python3",
     "swaybg",
-    # Bluetooth SPA is a separate Debian package; do not rely on recommends.
     "pipewire",
     "pipewire-bin",
     "pipewire-alsa",
     "pipewire-pulse",
     "wireplumber",
-    "libspa-0.2-bluetooth",
     "alsa-utils",
     "pulseaudio-utils", # pactl client only
     "pamixer",
@@ -430,31 +523,51 @@ packages = [
 ]
 
 # Non-repo program requirements, NOT universal apt package names.
-# These selected non-repo requirements have concrete pinned managed providers.
-# Unknown identifiers still block the entire plan before any package action.
+# Known providers are implemented in the packages role. Unprovided identifiers
+# still block the entire plan before any package action.
 [platforms.debian.script.hyprland_session]
 requires_features = ["hyprland"]
-packages = ["walker", "elephant", "clipse", "wl-clip-persist", "hyprshot", "caskaydiamono-nerd-font", "satty", "wl-screenrec", "vivaldi-stable"]
+packages = ["walker", "elephant", "clipse", "wl-clip-persist", "hyprshot", "caskaydiamono-nerd-font", "satty", "wl-screenrec", "vivaldi-stable", "workspace-indicator", "bibata-cursors", "hokum", "pleamar", "yazi"]
 
 [platforms.arch.pacman.fingerprint]
-requires_hosts = ["goldendragon"]
+requires_features = ["fingerprint"]
 packages = ["fprintd", "libfprint", "usbutils"]
 
-[platforms.arch.pacman.openfortivpn]
-requires_hosts = ["goldendragon"]
-packages = ["openfortivpn"]
+# Native Arch Extra DKMS source; kernel headers are an explicit host prerequisite.
+[platforms.arch.pacman.hardware_v4l2loopback]
+requires_features = ["v4l2loopback"]
+packages = ["v4l2loopback-dkms"]
+
+[platforms.arch.pacman.bluetooth_service]
+requires_features = ["bluetooth"]
+packages = ["bluez"]
+
+[platforms.debian.apt.bluetooth_service]
+requires_features = ["bluetooth"]
+packages = ["bluez"]
+
+# Support for desktop controls does not select the Bluetooth service policy.
+[platforms.arch.pacman.desktop_bluetooth_support]
+requires_features = ["bluetooth_ui"]
+packages = ["blueman", "bluez"]
+
+[platforms.debian.apt.desktop_bluetooth_support]
+requires_features = ["bluetooth_ui"]
+packages = ["blueman", "bluez", "libspa-0.2-bluetooth"]
+
+[platforms.arch.pacman.desktop_brightness_support]
+requires_features = ["brightness_control"]
+packages = ["brightnessctl"]
+
+[platforms.debian.apt.desktop_brightness_support]
+requires_features = ["brightness_control"]
+packages = ["brightnessctl", "brightness-udev"]
 
 # Hyprland groups (Arch-family only)
 [platforms.arch.pacman.hyprland_base]
 requires_features = ["hyprland"]
 packages = [
     "bash-completion",
-    "blueberry-wayland",
-    # Provides blueman-manager (needed by many BT workflows; keep alongside blueberry)
-    "blueman",
-    "bluez",
-    "bluez-utils",
-    "brightnessctl",
     # One concrete distro toolchain owner; rustup conflicts with Arch rust.
     "rust",
     "clang",
@@ -499,8 +612,7 @@ packages = [
     "plocate",
     "playerctl",
     "polkit",
-    "polkit-gnome",
-    "power-profiles-daemon",
+    "mate-polkit",
     "qt6-svg",
     "qt6-declarative",
     "qt5-quickcontrols2",
@@ -514,17 +626,15 @@ packages = [
     "sushi",
     "swaybg",
     "swww",
-    "swaync",
     "swayosd",
-    # OSD bar used by Hyprland keybinds (writes to /tmp/$HYPRLAND_INSTANCE_SIGNATURE.wob)
+    # OSD bar owned by dragon-wob.service with a private XDG_RUNTIME_DIR FIFO.
     "wob",
     "swappy",
     "system-config-printer",
     "tree-sitter-cli",
     "ufw",
     "uwsm",
-    "waybar",
-    # Power menu UI used by waybar custom/session
+    # Retained power menu UI, also used by the managed desktop.
     "wlogout",
     "wf-recorder",
     "whois",
@@ -568,7 +678,6 @@ packages = [
     "libreoffice-fresh",
     "pinta",
     "spotify",
-    "swaync-widgets-git",
     "tealdeer",
     "typora",
     "ufw-docker-git",
@@ -579,7 +688,6 @@ packages = [
     "wl-screenrec-git",
     "xournalpp",
     "zoom",
-    "bibata-cursor-theme",
     "tzupdate",
     "clipse",
     "img2pdf",
@@ -616,12 +724,23 @@ packages = ["davinci-resolve", "reaper-bin"]
 
 [platforms.debian.apt.core_cli]
 packages = [
+    "kitty-terminfo", # xterm-kitty for remote clients, without the graphical terminal.
     "vim",
     "neovim",
     "btop",
     "coreutils",
+    # Passage and its managed provider require the standard shell/runtime tools.
+    "bash",
+    "diffutils",
+    "findutils",
+    "grep",
+    "sed",
+    "util-linux",
+    "procps",
+    "python3",
     "fd-find",
     "fzf",
+    "less",
     "lsd",
     "ripgrep",
     "unzip",
@@ -641,10 +760,23 @@ packages = [
     "tree",
     "rsync",
     "git",
+    # Retained core Git HTTPS/LFS contract, independent of the dev profile.
+    "gh",
+    "git-lfs",
+    # Build only Git's pinned standalone contrib/libsecret helper, not Git.
+    # libsecret-1-dev supplies GLib headers and the libsecret runtime library.
+    "gcc",
+    "libc6-dev",
+    "make",
+    "pkg-config",
+    "libsecret-1-dev",
+    "dpkg-dev",
+    "tar",
+    "xz-utils",
+    "ca-certificates",
     "sqlite3",
     "zsh-autosuggestions",
     "zsh-syntax-highlighting",
-    "kitty",
 ]
 
 [platforms.debian.apt.legacy_stow]
@@ -652,7 +784,7 @@ packages = ["stow"]
 
 [platforms.debian.apt.dev]
 packages = [
-    "git", "ansible", "pipx",
+    "git", "ansible", "pipx", "lazygit",
     "golang-go", "ruby", "ruby-dev", "bundler",
     "build-essential", "pkg-config", "libssl-dev", "zlib1g-dev", "libffi-dev", "libyaml-dev",
     "python3", "python3-poetry", "black", "flake8", "mypy",
@@ -672,9 +804,6 @@ packages = [
 requires_features = ["hyprland"]
 packages = [
     "bash-completion",
-    "blueman",
-    "bluez",
-    "brightnessctl",
     "cargo",
     "clang",
     "cups",
@@ -712,13 +841,11 @@ packages = [
     "plocate",
     "playerctl",
     "mate-polkit",
-    "power-profiles-daemon",
     "rtkit",
     "slurp",
     "swaybg",
     "system-config-printer",
     "ufw",
-    "waybar",
     "whois",
     "wireplumber",
     "wl-clipboard",
@@ -738,7 +865,6 @@ requires_features = ["hyprland", "track_debian_hyprland_archive"]
 packages = [
     "hyprland-qtutils",
     "hyprpaper",
-    "hyprpolkitagent",
     "uwsm",
     "xdg-desktop-portal-hyprland",
 ]
@@ -813,12 +939,14 @@ packages = [
     "mpv",
 ]
 
-# Concrete selected dev providers; core remains repo-native.
+# Concrete selected developer providers.
 [platforms.debian.script.dev]
 packages = ["node-lts", "fnm", "dua-cli"]
 
 [platforms.debian.script.core_cli]
-packages = []
+# Ubuntu metadata ships source only; do not infer a helper from the library.
+# Select the pinned official standalone contrib provider for Debian-family core.
+packages = ["git-credential-libsecret", "passage"]
 
 # Host-specific opt-in script extras. The active Ansible inventory does not
 # select these groups; the legacy installer still installs them on the matching
@@ -826,10 +954,6 @@ packages = []
 [platforms.debian.script.host_debian_installer_ui]
 requires_hosts = ["microdragon", "opencode-runtime", "ubuntu-mobile-dev"]
 packages = ["gum"]
-
-[platforms.debian.script.host_ubuntu_mobile_dev_github_cli]
-requires_hosts = ["ubuntu-mobile-dev"]
-packages = ["gh"]
 
 [platforms.debian.script.gui]
 packages = [
@@ -858,12 +982,12 @@ requires_features = ["creative_vendor_optin"]
 # download and targets RHEL/CentOS-style environments.
 packages = ["reaper"]
 
-[tools.pipx]
-packages = ["poetry", "black", "flake8", "mypy"]
-
 # ─── Bundle Compositions ───────────────────────────────────────
 # Bundles compose existing groups into named profiles.
 # Usage: install-deps.sh --bundle <name>
+
+[tools.pipx]
+packages = ["poetry", "black", "flake8", "mypy"]
 
 [bundles.desktop_base]
 description = "Shared Hyprland desktop foundation (SMB/fileshare excluded)"
@@ -898,6 +1022,10 @@ groups = ["nemo_share"]
 [bundles.minimal]
 description = "CLI-only server/container setup"
 groups = ["core_cli", "legacy_stow", "dev"]
+
+[bundles.core_only]
+description = "Core CLI without developer tools"
+groups = ["core_cli", "legacy_stow"]
 
 [bundles.creative]
 description = "Desktop + creative/multimedia tools (GIMP, Blender, OBS, Kdenlive, Ardour, etc.)"

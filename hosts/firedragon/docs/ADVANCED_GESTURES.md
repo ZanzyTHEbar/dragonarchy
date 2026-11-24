@@ -1,6 +1,8 @@
 # Advanced Touchpad Gestures Setup - FireDragon
 
 Historical Hyprland `.conf` examples. See the [managed gesture quick start](./GESTURES_QUICKSTART.md) for the current Lua configuration. These examples are not managed provisioning instructions.
+The selected desktop direction uses Quiet Orbit and Hokum; do not treat the
+historical Waybar or SwayNC controls as managed fallbacks.
 
 ## Overview
 

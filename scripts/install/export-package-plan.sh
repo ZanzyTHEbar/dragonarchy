@@ -3,7 +3,7 @@
 #
 # Usage:
 #   export-package-plan.sh --platform arch --host firedragon --feature-csv hyprland \
-#     --groups core_cli,dev,host_firedragon_laptop [--format json]
+#     --groups core_cli,dev,hardware_amd_gpu [--format json]
 #
 # Requires: yq v4 (mikefarah) and Python 3 (the managed controller interpreter).
 
@@ -11,7 +11,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Reuse only yq discovery and optional bootstrap, not the legacy query helpers.
+# Reuse only yq discovery, not the legacy query helpers.
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../lib/manifest-toml.sh"
 
@@ -21,7 +21,6 @@ HOST_NAME=""
 FEATURE_CSV=""
 GROUPS_CSV=""
 FORMAT="json"
-ALLOW_BOOTSTRAP=1
 
 fail() {
 	printf 'export-package-plan: %s\n' "$1" >&2
@@ -34,7 +33,7 @@ Usage: export-package-plan.sh --platform <arch|debian> --groups <comma-separated
   [--host <name>] [--feature-csv <csv>] [--manifest <path>] [--format json] \
   [--no-bootstrap]
 
---no-bootstrap refuses to download yq; the caller must provide yq v4.
+The caller must provide yq v4. --no-bootstrap remains accepted for compatibility.
 
 Outputs JSON with resolved groups, flat lists by manager tier, and ansible_install hints.
 EOF
@@ -72,7 +71,6 @@ while [[ $# -gt 0 ]]; do
 		shift 2
 		;;
 	--no-bootstrap)
-		ALLOW_BOOTSTRAP=0
 		shift
 		;;
 	-h | --help)
@@ -90,9 +88,6 @@ done
 [[ "$FORMAT" == "json" ]] || fail "Only --format json is supported"
 command -v python3 >/dev/null 2>&1 || fail "python3 is required"
 
-if [[ "$ALLOW_BOOTSTRAP" == "1" ]]; then
-	manifest_ensure_yq "$PLATFORM" >/dev/null 2>&1 || true
-fi
 YQ_BIN=$(manifest_yq_resolve_bin) || fail "yq v4 (mikefarah) is required"
 manifest_json=$("$YQ_BIN" -p=toml -o=json eval '.' - < "$MANIFEST_FILE") ||
 	fail "Could not decode TOML manifest: $MANIFEST_FILE"

@@ -16,6 +16,7 @@ hl.window_rule({ name = "message-opacity", match = { title = "^(QQ|Telegram)$" }
 hl.window_rule({ name = "music-opacity", match = { title = "^(NetEase Cloud Music Gtk4)$" }, opacity = "0.95" })
 hl.window_rule({ name = "picture-in-picture", match = { title = "^(Picture-in-Picture)$" }, float = true, size = "960 540", move = "25% 25%" })
 hl.window_rule({ name = "float-media-tools", match = { title = "^(imv|mpv|danmufloat|termfloat|nemo|ncmpcpp)$" }, float = true, size = "960 540", move = "25% 25%" })
+hl.window_rule({ name = "float-termfloat", match = { class = "^termfloat$" }, float = true, size = "960 540", move = "25% 25%" })
 hl.window_rule({ name = "pin-danmufloat", match = { title = "^(danmufloat)$" }, pin = true })
 hl.window_rule({ name = "round-float-tools", match = { title = "^(danmufloat|termfloat)$" }, rounding = 5 })
 hl.window_rule({ name = "terminal-slide", match = { class = "^(kitty|Alacritty)$" }, animation = "slide right" })

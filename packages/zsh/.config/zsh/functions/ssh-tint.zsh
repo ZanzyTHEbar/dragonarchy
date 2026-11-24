@@ -12,7 +12,7 @@ _ssh_tint_slot() {
     first="${encoded[1]}"
     local index=${alphabet[(ie)$first]}
     (( index > 0 )) || return 1
-    # ponytail: a 5-bit bucket gives 32 stable colors; fingerprint collisions are accepted.
+    # A 5-bit bucket gives 32 stable colors; fingerprint collisions are accepted.
     print -r -- "$(((index - 1) >> 1))"
 }
 
@@ -170,7 +170,7 @@ _ssh_tint_watch() {
 (( $+aliases[ssh] )) && unalias ssh
 
 ssh() {
-    if [[ "$TERM" != xterm-kitty || "${KITTY_WINDOW_ID:-}" != <-> || -n ${SSH_CONNECTION:-} || -n ${SSH_TTY:-} ]]; then
+    if [[ "$TERM" != xterm-kitty || "${KITTY_WINDOW_ID:-}" != <-> || -n ${SSH_CONNECTION:-} || -n ${SSH_TTY:-} ]] || (( ! $+commands[kitty] )); then
         command ssh "$@"
         return $?
     fi

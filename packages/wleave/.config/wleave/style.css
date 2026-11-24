@@ -1,4 +1,4 @@
-/* ponytail: use libadwaita's light/dark colors; no GTK3 wlogout CSS imports. */
+/* Use libadwaita's light/dark colors; no GTK3 wlogout CSS imports. */
 window {
     background-color: alpha(@window_bg_color, 0.9);
 }

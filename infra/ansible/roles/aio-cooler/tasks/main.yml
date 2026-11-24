@@ -2,9 +2,6 @@
 - name: Validate aio-cooler role inputs
   ansible.builtin.import_tasks: validate.yml
 
-- name: Install AIO cooler packages
-  ansible.builtin.import_tasks: install.yml
-
 - name: Configure AIO cooler state
   ansible.builtin.import_tasks: configure.yml
 

@@ -1,5 +1,8 @@
 # Full capability matrix applied to ubuntu-mobile-dev
 
+> Historical evidence only: the owner's 2026-11-24 NetBird retirement
+> supersedes NetBird retention and owner claims in this matrix.
+
 [Reading guide / snapshot](README.md) · [Full source catalogue](legacy-to-managed.md) · [Full host observations and commands](ubuntu-mobile-dev.md)
 
 **308 source capability rows; no completion percentages.** Each original stable ID occurs once below. Legacy action sets and actual managed owners are retained rather than collapsed into package or closure-ledger counts. Source citations use the [source report alias key](legacy-to-managed.md#evidence-notation); `HEAD:` means committed source rather than the inspected dirty replacement. Host Hnnn links identify the original final host-report line's observation, with A–H audit-batch references preserved. They are stable observation IDs, not line numbers in this expanded Markdown file.

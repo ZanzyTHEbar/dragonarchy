@@ -195,8 +195,6 @@ while IFS= read -r cap; do
         fingerprint) add_expected_role fingerprint ;;
         asus) add_expected_role asus_laptop ;;
         hibernation) add_expected_role hibernation ;;
-        netbird) add_expected_role netbird ;;
-        fortinet_vpn) add_expected_role openfortivpn ;;
         aio-cooler) add_expected_role aio-cooler ;;
         v4l2loopback) add_expected_role v4l2loopback ;;
         power_sleep) add_expected_role power_sleep ;;
@@ -214,8 +212,6 @@ while IFS= read -r group; do
         fingerprint) add_expected_role fingerprint ;;
         asus) add_expected_role asus_laptop ;;
         hibernation) add_expected_role hibernation ;;
-        netbird) add_expected_role netbird ;;
-        fortinet_vpn) add_expected_role openfortivpn ;;
         aio_cooler) add_expected_role aio-cooler ;;
         v4l2loopback) add_expected_role v4l2loopback ;;
         amd_gpu) add_expected_role amd_gpu ;;

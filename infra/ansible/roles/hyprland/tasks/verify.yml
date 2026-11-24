@@ -27,3 +27,24 @@
       - item.stat.exists
     fail_msg: "Expected {{ item.item.description }} at {{ item.item.path }}."
   loop: "{{ hyprland_path_checks.results }}"
+
+# A customized or fingerprint-owned profile is not adopted or rewritten. This
+# structural check does not establish which policy is active or prove unlock.
+- name: Inspect Hyprlock PAM service file metadata
+  ansible.builtin.stat:
+    path: /etc/pam.d/hyprlock
+    follow: true
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: hyprland_pam_service
+
+- name: Require a nonempty regular Hyprlock PAM service file
+  ansible.builtin.assert:
+    that:
+      - hyprland_pam_service.stat.isreg | default(false)
+      - hyprland_pam_service.stat.size | default(0) | int > 0
+    fail_msg: >-
+      The Hyprlock PAM service path must resolve to a nonempty regular file.
+      Preserve existing policy and investigate its owner; file metadata does not
+      prove that password authentication or unlock works.

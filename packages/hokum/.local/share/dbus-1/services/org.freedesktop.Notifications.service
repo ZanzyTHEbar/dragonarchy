@@ -1,0 +1,6 @@
+[D-BUS Service]
+Name=org.freedesktop.Notifications
+SystemdService=dragon-hokum.service
+# This desktop requires the curated systemd owner and its preparation guard.
+# No direct daemon launch or distributor SwayNC activation fallback.
+Exec=/usr/bin/false

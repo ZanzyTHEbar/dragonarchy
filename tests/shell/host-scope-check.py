@@ -26,7 +26,7 @@ class HostScope(unittest.TestCase):
         collect(inventory["all"])
         self.assertEqual(hosts, ACTIVE)
         for host in ACTIVE:
-            self.assertTrue((ROOT / "infra/ansible/inventory/host_vars" / f"{host}.yml").is_file())
+            self.assertTrue((ROOT / "infra/ansible/inventory/host_vars" / host / "00-defaults.yml").is_file())
         for host in ARCHIVED:
             archive = ROOT / "hosts/legacy" / host
             for payload in ("setup.sh", ".traits", "host_vars.yml",

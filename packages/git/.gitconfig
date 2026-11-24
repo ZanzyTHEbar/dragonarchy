@@ -1,5 +1,6 @@
 [include]
     path = ~/.config/git/config
+# User-owned identity and repository trust exceptions stay outside managed source.
 [include]
     path = ~/.gitconfig.local
 
@@ -9,18 +10,3 @@
 [credential "https://gist.github.com"]
 	helper = 
 	helper = !/usr/bin/gh auth git-credential
-
-[safe]
-	directory = /mnt/common/projects/ai/picoclaw
-	directory = /mnt/common/projects/ai/picoclaw
-	directory = /mnt/common/projects/ai/picoclaw
-	directory = /mnt/common/projects/ai/picoclaw
-	directory = /mnt/common/projects/ai/picoclaw
-	directory = /mnt/common/projects/ai/picoclaw
-	directory = /mnt/common/projects/ai/picoclaw
-	directory = /mnt/common/projects/ai/picoclaw
-	directory = /mnt/common/projects/ai/picoclaw
-	directory = /mnt/common/projects/ai/picoclaw
-	directory = /mnt/common/projects/ai/picoclaw
-	directory = /mnt/common/projects/ai/picoclaw
-	directory = /mnt/common/projects/ui/zenwriter

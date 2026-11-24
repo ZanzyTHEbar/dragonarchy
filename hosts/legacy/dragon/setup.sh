@@ -7,7 +7,7 @@
 #
 # System configuration for this host is now owned by Ansible roles:
 #   - common, base, packages, users
-#   - sddm, hyprland, amd_gpu, resolved, netbird
+#   - sddm, hyprland, amd_gpu, resolved
 #   - aio-cooler (liquidctl + dynamic_led)
 #
 # User configuration is owned by chezmoi manifests.
@@ -61,10 +61,6 @@ install_dragon_packages() {
             fi
         fi
     done
-}
-
-setup_netbird() {
-    log_warning "NetBird is now managed by the Ansible netbird role; legacy setup skips it."
 }
 
 apply_host_system_configs() {
@@ -177,13 +173,6 @@ main() {
 
     log_info "Skipping legacy Dragon package install; package truth is scripts/install/deps.manifest.toml via the Ansible packages role (host_dragon_workstation)."
     mark_step_completed "dragon-packages" || true
-    echo
-
-    if ! is_step_completed "dragon-install-netbird"; then
-        setup_netbird && mark_step_completed "dragon-install-netbird"
-    else
-        log_info "✓ NetBird legacy setup step already skipped"
-    fi
     echo
 
     # Always re-check configs (idempotent + picks up repo updates).

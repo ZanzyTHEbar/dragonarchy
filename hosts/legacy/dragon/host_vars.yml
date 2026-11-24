@@ -34,7 +34,6 @@ platform_maintainer_gate: G2_PENDING
 platform_evidence: repository-inventory-only
 host_capabilities:
   - aio-cooler
-  - netbird
   - v4l2loopback
   - power_sleep
 

@@ -1,0 +1,112 @@
+---
+- import_playbook: foundation.yml
+
+- name: Hot-path tranche 1
+  hosts: all
+  gather_facts: true
+  any_errors_fatal: true
+
+  pre_tasks:
+    # Base may install packages before the packages role runs. Admit these
+    # selected native CLI owners before that first package transaction.
+    - name: Validate package selection before base provisioning
+      ansible.builtin.import_role:
+        name: packages
+        tasks_from: validate
+    - name: Resolve package selection before base provisioning
+      ansible.builtin.import_role:
+        name: packages
+        tasks_from: resolve
+    - name: Admit selected package tiers before base package actions
+      ansible.builtin.import_role:
+        name: packages
+        tasks_from: tiers-preflight
+    - name: Admit coherent Arch upgrades before base package actions
+      ansible.builtin.import_role:
+        name: packages
+        tasks_from: arch-upgrade-admission
+      when: host_platform_family == 'arch'
+    - name: Preserve existing system Kitty terminfo before base package actions
+      ansible.builtin.import_role:
+        name: packages
+        tasks_from: kitty-terminfo-preflight
+      when: "'kitty-terminfo' in (resolved_package_list_pacman + resolved_package_list_apt)"
+    - name: Admit selected battery and power policy before base package actions
+      ansible.builtin.import_role:
+        name: thermal_control
+        tasks_from: preflight
+    - name: Admit selected desktop service owners before base package actions
+      ansible.builtin.import_role:
+        name: desktop_services
+        tasks_from: preflight
+      when: >-
+        (resolved_package_list_pacman + resolved_package_list_apt) | intersect(['cups', 'bluez', 'docker', 'docker.io', 'docker-ce']) | length > 0 or
+        host_capabilities | intersect(['bluetooth', 'docker']) | length > 0
+    - name: Admit selected native CLI owners before base package actions
+      ansible.builtin.import_role:
+        name: packages
+        tasks_from: native-cli-preflight
+      when:
+        - host_platform_family == 'debian'
+        - "'lazygit' in resolved_package_list_apt"
+
+    - name: Admit selected Passage provider before base package actions
+      ansible.builtin.import_role:
+        name: packages
+        tasks_from: passage-preflight
+
+    - name: Admit the selected Debian Git helper before base provisioning
+      ansible.builtin.import_role:
+        name: packages
+        tasks_from: git-libsecret-preflight
+      when:
+        - host_platform_family == 'debian'
+        - "'git-credential-libsecret' in packages_pending_script"
+
+    - name: Remember the helper state before base package actions
+      ansible.builtin.set_fact:
+        packages_git_libsecret_before_base: "{{ packages_git_libsecret_ready }}"
+      when:
+        - host_platform_family == 'debian'
+        - "'git-credential-libsecret' in packages_pending_script"
+
+    - name: Admit selected v4l2loopback kernel and ownership before base package actions
+      ansible.builtin.import_role:
+        name: v4l2loopback
+        tasks_from: preflight
+      when: "'v4l2loopback' in host_capabilities"
+
+    - name: Validate explicitly selected fingerprint hardware before base package actions
+      ansible.builtin.import_role:
+        name: fingerprint
+        tasks_from: validate
+      when: "'fingerprint' in host_capabilities"
+
+    - name: Validate selected ASUS payload before base package actions
+      ansible.builtin.import_role:
+        name: asus_laptop
+        tasks_from: validate
+      when: "'asus' in host_capabilities"
+
+    - name: Validate selected AMD GPU payload before base package actions
+      ansible.builtin.import_role:
+        name: amd_gpu
+        tasks_from: validate
+      when: "'amd-gpu' in host_gpu_stack"
+
+    - name: Validate selected TLP payload before base package actions
+      ansible.builtin.import_role:
+        name: tlp
+        tasks_from: validate
+      when: "'tlp' in host_capabilities"
+
+    - name: Validate selected resolved payload before base package actions
+      ansible.builtin.import_role:
+        name: resolved
+        tasks_from: validate
+      when: "'resolved' in host_capabilities"
+
+  roles:
+    - role: base
+    - role: packages
+    - role: users

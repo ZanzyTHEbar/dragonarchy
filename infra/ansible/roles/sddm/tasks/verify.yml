@@ -10,6 +10,18 @@
       - sddm_theme_config_stat.stat.exists
     fail_msg: "Expected /etc/sddm.conf.d/10-theme.conf to exist."
 
+- name: Verify owned SDDM configuration and administrator settings
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/check-admin-config.py verify {{ sddm_theme }}"
+    executable: python3
+  changed_when: false
+
+- name: Verify the complete anchored SDDM theme generation
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/publish-themes.py verify"
+    executable: python3
+  changed_when: false
+
 - name: Check selected SDDM theme main file
   ansible.builtin.stat:
     path: "/usr/share/sddm/themes/{{ sddm_theme }}/Main.qml"

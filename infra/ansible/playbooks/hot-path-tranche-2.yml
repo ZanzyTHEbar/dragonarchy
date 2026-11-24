@@ -1,0 +1,26 @@
+---
+- import_playbook: hot-path-tranche-1.yml
+
+- name: Hot-path tranche 2
+  hosts: all
+  gather_facts: true
+  any_errors_fatal: true
+
+  roles:
+    - role: sddm
+      when: display_manager == 'sddm'
+
+  post_tasks:
+    - name: Recheck the Git provider after optional SDDM package actions
+      ansible.builtin.import_role:
+        name: packages
+        tasks_from: git-libsecret-preflight
+      when:
+        - host_platform_family == 'debian'
+        - "'git-credential-libsecret' in packages_pending_script"
+    - name: Require the Git provider to remain enrolled
+      ansible.builtin.assert:
+        that: packages_git_libsecret_ready
+      when:
+        - host_platform_family == 'debian'
+        - "'git-credential-libsecret' in packages_pending_script"

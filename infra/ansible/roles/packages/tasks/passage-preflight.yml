@@ -1,0 +1,22 @@
+---
+- name: Require the supported Passage release platform
+  ansible.builtin.assert:
+    that:
+      - ansible_system == 'Linux'
+      - ansible_architecture in ['x86_64', 'aarch64']
+      - ansible_os_family == {'arch':'Archlinux', 'debian':'Debian'}[host_platform_family]
+      - "'core_cli' in packages_manifest_resolved_groups"
+      - >-
+        host_platform_family == 'arch'
+        or (ansible_distribution == 'Debian' and ansible_distribution_major_version == '13')
+        or (ansible_distribution == 'Ubuntu' and ansible_distribution_version == '26.04')
+    fail_msg: "Passage requires selected core_cli on Linux x86_64/aarch64 Arch, Debian 13 or Ubuntu 26.04."
+  when: "'passage' in packages_pending_script"
+
+- name: Inspect Passage and backend ownership before package mutation
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/passage-provider.py preflight {{ ansible_architecture }}"
+    executable: /usr/bin/python3
+  changed_when: false
+  check_mode: false
+  when: "'passage' in packages_pending_script"

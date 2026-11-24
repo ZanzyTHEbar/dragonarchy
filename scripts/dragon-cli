@@ -502,11 +502,6 @@ case "${1:-}" in
                 "$SCRIPT_DIR/utilities/deps-manifest.sh" "$@"
                 exit 0
             ;;
-            netbird)
-                shift
-                printf 'NetBird is managed by the Ansible netbird role. Use: cd %s && infra/ansible/run-playbook.sh infra/ansible/playbooks/site.yml --limit <host>\n' "$REPO_ROOT" >&2
-                exit 2
-            ;;
             *)
                 utilities_menu
                 exit 0

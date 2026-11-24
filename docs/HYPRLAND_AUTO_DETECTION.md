@@ -85,30 +85,14 @@ play #4 (hyprland): Hot-path tranche 3
 
 ## What Gets Installed for Hyprland Hosts
 
-When declared through inventory and host vars, these packages are installed by the Ansible package plan:
-
-### Desktop Environment (~70 packages)
-
-- Hyprland, waybar, hyprlock, hypridle
-- Swaync, swayosd, swaybg
-- File managers, utilities, theming
-
-### Applications (~25 AUR packages)
-
-- Joplin, Kdenlive, LibreOffice
-- Spotify, Zoom, Typora
-- Calculators, clipboard managers
-
-### Development Tools
-
-- **Rust toolchain:** rustup, stable toolchain
-- **Rust CLI tools:** lsd, bat, ripgrep, zoxide, eza, dua-cli, git-delta
-- **Cursor IDE**
-
-### Launchers
-
-- Elephant launcher and plugins
-- Walker, Impala
+The Ansible package plan resolves the explicit `host_profile_packages` and
+capability groups from inventory against `scripts/install/deps.manifest.toml`.
+The active desktop hosts select `hyprland_session`, including Hyprland,
+hyprlock, hypridle, swayosd and swaybg, plus the selected Walker/Elephant,
+Quiet Orbit/Pleamar and Hokum providers. Waybar and SwayNC are not fallback
+owners. Package selection alone does not establish native session readiness.
+The older desktop bundles are separate legacy package compositions, not the
+managed desktop provider.
 
 ## Workflow
 
@@ -120,7 +104,7 @@ mkdir -p hosts/newmachine
 touch hosts/newmachine/.hyprland
 
 # 2. Add the host to infra/ansible/inventory/hosts.yml and host_vars.
-# Hyprland, NetBird, and system DNS state are Ansible-owned on managed hosts.
+# Hyprland and system DNS state are Ansible-owned on managed hosts.
 
 # 3. Verify inventory membership and task graph from repo root
 ansible-inventory -i infra/ansible/inventory/hosts.yml --host newmachine

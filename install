@@ -29,7 +29,7 @@ else
     log_success() { echo "[OK]    $*"; }
 fi
 
-# yq resolution is read-only here; managed plan generation forbids auto-bootstrap.
+# Package plan parsing requires controller-provided mikefarah yq v4 on PATH.
 # shellcheck disable=SC1091
 source "${REPO_ROOT}/scripts/lib/manifest-toml.sh"
 
@@ -86,10 +86,10 @@ Options:
 
 Examples:
     $0 --host "$(hostname -s)" --user <name>                 # Full install/update
-    $0 --host goldendragon --user daofficialwizard             # Install for specific host
-    $0 --host goldendragon --user daofficialwizard --system-only --dry-run
+    $0 --host firedragon --user <name>                         # Install for specific host
+    $0 --host firedragon --user <name> --system-only --dry-run
                                                                # Preview system changes
-    $0 --host goldendragon --user daofficialwizard --user-only # Update dotfiles only
+    $0 --host firedragon --user <name> --user-only              # Update dotfiles only
 EOF
 }
 
@@ -379,9 +379,9 @@ check_cmd python3 "inventory tuple validation"
 if [[ "${USER_ONLY}" != "true" ]]; then
     check_cmd ansible-playbook "Ansible system provisioning"
 fi
-if [[ "${USER_ONLY}" != "true" && "${UPDATE}" != "true" ]]; then
+if [[ "${USER_ONLY}" != "true" && ( "${UPDATE}" != "true" || "${DRY_RUN}" != "true" ) ]]; then
     if ! manifest_yq_resolve_bin >/dev/null 2>&1; then
-        log_fatal "mikefarah yq v4 is required for package plan resolution; install it explicitly (managed plan generation does not auto-bootstrap)."
+        log_fatal "mikefarah yq v4 is required on PATH for package plan resolution; install it on the controller before continuing."
     fi
 fi
 
@@ -458,7 +458,7 @@ apply_system_state() {
         return 0
     fi
 
-    # Site imports foundation before running the system roles.
+    # Site already imports foundation through the tranche graph.
     log_info "Running site playbook for ${HOST_NAME}..."
     "${wrapper}" "${playbook_dir}/site.yml" \
         --limit "${HOST_NAME}" \
@@ -542,24 +542,20 @@ apply_user_state() {
         )
         log_success "User state previewed"
     else
+        local desktop_stack zoom_external
+        desktop_stack="$(INVENTORY_JSON="${INVENTORY_JSON}" python3 -c 'import json, os; print(json.loads(os.environ["INVENTORY_JSON"])["host_desktop_stack"])')"
+        zoom_external="$(INVENTORY_JSON="${INVENTORY_JSON}" python3 -c 'import json, os; print(json.loads(os.environ["INVENTORY_JSON"]).get("host_zoom_external", False))')"
+        local -a apply_args=(--user "${TARGET_USER}" --home "${TARGET_HOME}" --source "${chezmoi_source}" --desktop-stack "${desktop_stack}")
+        [[ "${zoom_external}" != True ]] || apply_args+=(--zoom-external)
+        python3 -B "${REPO_ROOT}/infra/chezmoi/lib/guarded_apply.py" "${apply_args[@]}" --preflight-only
         # Sync manifest-declared dotfiles into chezmoi source
         log_info "Syncing dotfiles from repo to chezmoi source..."
         INVENTORY_JSON="${INVENTORY_JSON}" "${CHEZMOI_SYNC_COMMAND}" \
             --host "${HOST_NAME}" \
             --source-dir "${chezmoi_source}"
 
-        log_info "Applying chezmoi state..."
-        chezmoi --source "${chezmoi_source}" --destination "${TARGET_HOME}" apply
-        local desktop_stack
-        desktop_stack="$(INVENTORY_JSON="${INVENTORY_JSON}" python3 -c 'import json, os; print(json.loads(os.environ["INVENTORY_JSON"])["host_desktop_stack"])')"
-        if [[ "${desktop_stack}" == hyprland ]]; then
-            HOME="${TARGET_HOME}" XDG_CONFIG_HOME="${TARGET_HOME}/.config" XDG_DATA_HOME="${TARGET_HOME}/.local/share" \
-                "${TARGET_HOME}/.local/libexec/dragon/mime-defaults"
-            HOME="${TARGET_HOME}" XDG_STATE_HOME="${TARGET_HOME}/.local/state" \
-                "${TARGET_HOME}/.local/libexec/dragon/user-icon-cache"
-            HOME="${TARGET_HOME}" XDG_CONFIG_HOME="${TARGET_HOME}/.config" \
-                "${TARGET_HOME}/.local/bin/theme-bootstrap"
-        fi
+        log_info "Applying chezmoi state under the source lock..."
+        python3 -B "${REPO_ROOT}/infra/chezmoi/lib/guarded_apply.py" "${apply_args[@]}"
         log_success "User state applied"
     fi
 }

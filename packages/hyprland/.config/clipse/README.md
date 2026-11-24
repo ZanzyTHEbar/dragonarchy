@@ -1,8 +1,8 @@
 # Clipse 1.2.1 Wayland inputs
 
 The retained fast clipboard path is Super+V → Kitty `clipse-enhanced` →
-`clipse-wrapper` → `clipse -enable-real-time`. After the existing graphical
-environment import, `dragon-launcher-session` requests `dragon-clipboard-session`.
+`clipse-wrapper` → `clipse -enable-real-time`. After graphical environment
+import, `dragon-desktop-session` requests `dragon-clipboard-session`.
 The same owner handles wrapper startup, compatibility `launch-clipse.sh` and
 explicit restart. Clipse 1.2.1 `-listen` detaches text and image `wl-paste --watch`
 processes; instead, `clipse-text.service` and `clipse-image.service` own those
@@ -46,6 +46,10 @@ Enter chooses; Space previews; `/` filters; p pins; Tab filters pinned entries;
 arrows/j/k navigate; s selects; Shift+arrows extends selection; d/Backspace removes;
 q/Esc quits. Upstream's `S` clears selected entries, not all history.
 Auto-paste remains disabled; no uinput permissions are granted.
+
+The selected managed clear action uses the guarded Clipse provider's
+`-dragon-clear` flow and requires confirmation. It does not clear Elephant's
+independent history. Native behavior remains unqualified.
 
 `custom_theme.json` is **generated runtime state**, excluded from static
 reconciliation along with `config.json`, history, log and temporary image data.

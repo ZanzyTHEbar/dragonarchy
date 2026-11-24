@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Initialize missing Zoom preferences for an explicitly selected native client."""
+import configparser
+import fcntl
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import sys
+import tempfile
+
+
+def directory(path):
+    if not path.is_absolute() or '..' in path.parts:
+        raise ValueError(f'Expected absolute canonical directory: {path}')
+    for parent in (*reversed(path.parents), path):
+        if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+            raise ValueError(f'Preserve redirected/conflicting directory: {parent}')
+
+
+def personal(path):
+    directory(path.parent)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+        raise ValueError(f'Preserve conflicting personal file: {path}')
+    return info, path.read_bytes()
+
+
+def parse(content, path):
+    parser = configparser.ConfigParser(interpolation=None, delimiters=('=',),
+                                       comment_prefixes=('#', ';'), strict=True)
+    parser.optionxform = str
+    try:
+        parser.read_string(content.decode('utf-8'), source=str(path))
+    except (UnicodeError, configparser.Error):
+        # Parser diagnostics can contain personal preference values.
+        raise ValueError(f'Unsupported INI structure; preserve and inspect: {path}') from None
+    if parser.defaults():
+        raise ValueError(f'Unsupported DEFAULT section: {path}')
+    return parser
+
+
+def provided():
+    # This deliberately supports one native layout, not Flatpak/Snap, old
+    # releases, arbitrary wrappers, a PATH search or a download/install route.
+    executable = Path('/opt/zoom/zoom')
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        raise ValueError('Selected external Zoom requires executable /opt/zoom/zoom')
+    if not Path('/opt/zoom/platforms/libqxcb.so').is_file():
+        raise ValueError('Selected external Zoom requires its native Qt XCB platform plugin')
+    if not os.access('/usr/bin/Xwayland', os.X_OK):
+        raise ValueError('Selected external Zoom requires the provided XWayland runtime')
+    desktop = Path('/usr/share/applications/Zoom.desktop')
+    parser = parse(desktop.read_bytes(), desktop)
+    entry = parser['Desktop Entry']
+    command = shlex.split(entry.get('Exec', ''))
+    if (entry.get('Type') != 'Application' or
+            entry.get('Hidden', 'false').lower() == 'true' or
+            command not in (['/usr/bin/zoom', '%U'], ['/opt/zoom/zoom', '%U']) or
+            not os.access(command[0], os.X_OK)):
+        raise ValueError('Selected external Zoom requires compatible native Zoom.desktop')
+    types = {'x-scheme-handler/zoommtg', 'x-scheme-handler/zoomphonecall',
+             'x-scheme-handler/zoomus'}
+    if not types <= set(entry.get('MimeType', '').split(';')):
+        raise ValueError('Native Zoom.desktop is missing retained Zoom URI handlers')
+
+
+def publish(path, original, content):
+    directory(path.parent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix='.zoom-configure-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as output:
+            os.fchmod(output.fileno(), stat.S_IMODE(original[0].st_mode) if original else 0o600)
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        current = personal(path)
+        fields = ('st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_gid', 'st_nlink',
+                  'st_size', 'st_mtime_ns', 'st_ctime_ns')
+        if (original is None) != (current is None) or (
+                original is not None and
+                (original[1] != current[1] or any(
+                    getattr(original[0], key) != getattr(current[0], key) for key in fields))):
+            raise ValueError(f'Concurrent Zoom preference edit; preserve and retry: {path}')
+        if original is None:
+            os.link(temporary, path)
+        else:
+            os.replace(temporary, path)
+        print(f'zoom-configure: initialized missing preferences in {path.name}')
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def initialize(config, data):
+    provided()  # Validate the external boundary before any preference mutation.
+    target = config / 'zoomus.conf'
+    original = personal(target)
+    content = original[1] if original else b''
+    parser = parse(content, target)
+    defaults_path = config / 'dragon/zoom.defaults.ini'
+    defaults = parse(defaults_path.read_bytes(), defaults_path)['General']
+    additions = [f'{key}={value}\n' for key, value in defaults.items()
+                 if not parser.has_option('General', key)]
+    launcher = data / 'applications/Zoom.desktop'
+    previous_launcher = personal(launcher)
+    # A lowercase incumbent can shadow URI handling or be the old personal
+    # launcher. Preserve that choice rather than introduce a second launcher.
+    lower_launcher = personal(data / 'applications/zoom.desktop')
+    launcher_content = (config / 'dragon/zoom.desktop').read_bytes()
+    if additions:
+        lines = content.decode('utf-8').splitlines(keepends=True)
+        section = False
+        insertion = None
+        for index, line in enumerate(lines):
+            header = re.fullmatch(r'\s*\[([^\]]+)\]\s*', line)
+            if header:
+                if section:
+                    insertion = index
+                    break
+                section = header[1] == 'General'
+        if section and insertion is None:
+            insertion = len(lines)
+        if insertion is None:
+            lines.append(('\n' if content and not content.endswith(b'\n') else '') + '[General]\n')
+            insertion = len(lines)
+        elif insertion and not lines[insertion - 1].endswith('\n'):
+            additions.insert(0, '\n')
+        lines[insertion:insertion] = additions
+        result = ''.join(lines).encode('utf-8')
+        parse(result, target)
+        publish(target, original, result)
+    if previous_launcher is None and lower_launcher is None:
+        publish(launcher, None, launcher_content)
+    # No app launch, backend probe, compositor reload, MIME default replacement,
+    # private-state import or readiness claim. GUI edits require a quiescent app.
+
+
+def main():
+    if len(sys.argv) != 1 or os.getuid() == 0:
+        raise ValueError('Run zoom-configure without arguments as the selected desktop user')
+    config = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
+    data = Path(os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local/share')))
+    directory(config)
+    directory(data)
+    lock = config / 'dragon/zoom-configure.lock'
+    personal(lock)
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'r+') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise ValueError(f'Preserve conflicting lock: {lock}')
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        current = personal(lock)
+        if current is None or (current[0].st_dev, current[0].st_ino) != (info.st_dev, info.st_ino):
+            raise ValueError(f'Lock changed; preserve and retry: {lock}')
+        initialize(config, data)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, configparser.Error) as error:
+        print(f'zoom-configure: {error}', file=sys.stderr)
+        sys.exit(1)

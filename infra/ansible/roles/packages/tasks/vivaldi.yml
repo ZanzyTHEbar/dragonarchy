@@ -7,7 +7,136 @@
     state: present
     update_cache: true
     fail_on_autoremove: true
-  when: "'vivaldi-stable' not in ansible_facts.packages"
+  when:
+    - "'vivaldi-stable' not in ansible_facts.packages"
+    - >-
+      ansible_check_mode or
+      'git-credential-libsecret' not in packages_pending_script
+
+- name: Reinspect the selected Git provider before Vivaldi enrollment
+  ansible.builtin.import_tasks: git-libsecret-preflight.yml
+  when:
+    - "'vivaldi-stable' not in ansible_facts.packages"
+    - "'git-credential-libsecret' in packages_pending_script"
+    - not ansible_check_mode
+
+- name: Require the selected Git provider before Vivaldi enrollment
+  ansible.builtin.assert:
+    that: packages_git_libsecret_ready | bool
+    fail_msg: "The selected Git helper must be verified enrolled before Vivaldi; preserve state for review."
+  when:
+    - "'vivaldi-stable' not in ansible_facts.packages"
+    - "'git-credential-libsecret' in packages_pending_script"
+    - not ansible_check_mode
+
+- name: Require system python-apt before the Vivaldi cache refresh
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -c, "import apt, apt.debfile, apt_pkg"]
+  changed_when: false
+  when:
+    - "'vivaldi-stable' not in ansible_facts.packages"
+    - "'git-credential-libsecret' in packages_pending_script"
+    - not ansible_check_mode
+
+- name: Refresh apt cache before guarded Vivaldi enrollment
+  ansible.builtin.apt:
+    update_cache: true
+  when:
+    - "'vivaldi-stable' not in ansible_facts.packages"
+    - "'git-credential-libsecret' in packages_pending_script"
+    - not ansible_check_mode
+
+- name: Install the verified Vivaldi deb with the enrolled Git provider protected
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/files/git-libsecret-apt-upgrade.py') | quote }} --install-vivaldi"
+    executable: /usr/bin/python3
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+    DEBIAN_PRIORITY: critical
+  register: packages_vivaldi_guarded_install
+  changed_when: "'DRAGONARCHY_APT_CHANGED=true' in packages_vivaldi_guarded_install.stdout_lines"
+  failed_when: >-
+    packages_vivaldi_guarded_install.rc != 0 or
+    packages_vivaldi_guarded_install.stdout_lines |
+    select('equalto', 'DRAGONARCHY_APT_CHANGED=true') | list | length != 1
+  when:
+    - "'vivaldi-stable' not in ansible_facts.packages"
+    - "'git-credential-libsecret' in packages_pending_script"
+    - not ansible_check_mode
+
+- name: Reinspect the Git provider after guarded Vivaldi enrollment
+  ansible.builtin.import_tasks: git-libsecret-preflight.yml
+  when:
+    - "'vivaldi-stable' not in ansible_facts.packages"
+    - "'git-credential-libsecret' in packages_pending_script"
+    - not ansible_check_mode
+
+- name: Require the Git provider after guarded Vivaldi enrollment
+  ansible.builtin.assert:
+    that: packages_git_libsecret_ready | bool
+    fail_msg: "Git helper ownership changed during Vivaldi enrollment; preserve state for review."
+  when:
+    - "'vivaldi-stable' not in ansible_facts.packages"
+    - "'git-credential-libsecret' in packages_pending_script"
+    - not ansible_check_mode
+
+- name: Verify the installed browser before recording enrollment
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/dpkg-query
+      - --admindir=/var/lib/dpkg
+      - -W
+      - '-f=${Status}\t${Version}\t${Architecture}\n'
+      - vivaldi-stable:amd64
+  register: packages_vivaldi_final_status
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Require an installed native browser before recording enrollment
+  ansible.builtin.assert:
+    that: packages_vivaldi_final_status.stdout is match('^(install|hold) ok installed\t[^\t\n]+\tamd64$')
+    fail_msg: "Vivaldi is not fully installed for amd64; preserve state without a new receipt."
+  when: not ansible_check_mode
+
+- name: Reinspect the browser receipt directory after package actions
+  ansible.builtin.stat:
+    path: /var/lib/dragonarchy
+    follow: false
+  register: packages_vivaldi_final_receipt_directory
+
+- name: Preserve an unknown or writable browser receipt directory after package actions
+  ansible.builtin.assert:
+    that: >-
+      (not packages_vivaldi_final_receipt_directory.stat.exists and not (packages_vivaldi_final_receipt_directory.stat.islnk | default(false)))
+      or (packages_vivaldi_final_receipt_directory.stat.isdir | default(false)
+          and not (packages_vivaldi_final_receipt_directory.stat.islnk | default(false))
+          and packages_vivaldi_final_receipt_directory.stat.uid == 0
+          and not packages_vivaldi_final_receipt_directory.stat.wgrp
+          and not packages_vivaldi_final_receipt_directory.stat.woth)
+    fail_msg: "Browser receipt directory changed or is unsafe; preserve it for review."
+
+- name: Reinspect the browser receipt after package actions
+  ansible.builtin.stat:
+    path: /var/lib/dragonarchy/vivaldi-package-owner
+    follow: false
+    checksum_algorithm: sha256
+  register: packages_vivaldi_final_receipt
+
+- name: Require the browser receipt to match its preflight admission
+  ansible.builtin.assert:
+    that: >-
+      (not packages_vivaldi_receipt.stat.exists
+       and not packages_vivaldi_final_receipt.stat.exists
+       and not (packages_vivaldi_final_receipt.stat.islnk | default(false)))
+      or (packages_vivaldi_receipt.stat.exists
+          and packages_vivaldi_final_receipt.stat.isreg | default(false)
+          and not (packages_vivaldi_final_receipt.stat.islnk | default(false))
+          and packages_vivaldi_final_receipt.stat.uid == 0
+          and packages_vivaldi_final_receipt.stat.nlink == 1
+          and not packages_vivaldi_final_receipt.stat.wgrp
+          and not packages_vivaldi_final_receipt.stat.woth
+          and packages_vivaldi_final_receipt.stat.checksum | default('') == ('dragonarchy: vivaldi-stable official deb -> vendor apt\n' | hash('sha256')))
+    fail_msg: "Browser receipt changed during package actions; preserve it for review."
 
 - name: Create system package enrollment directory
   ansible.builtin.file:
@@ -16,6 +145,7 @@
     owner: root
     group: root
     mode: '0755'
+  when: not packages_vivaldi_final_receipt_directory.stat.exists
 
 - name: Record completed standard-package enrollment without owning vendor configuration
   ansible.builtin.copy:
@@ -25,6 +155,7 @@
     group: root
     mode: '0644'
     force: false
+  when: not packages_vivaldi_final_receipt.stat.exists
 
 # Subsequent convergence never replays the old deb or downgrades newer packages.
 # Vendor postinst/cron own vivaldi.sources and scoped keys; upgrade.yml's ordinary

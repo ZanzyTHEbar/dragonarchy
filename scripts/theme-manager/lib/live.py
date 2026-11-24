@@ -169,21 +169,35 @@ def run(args):
 def refresh(config, current, *, restart_walker):
     # No guessed installation roots or process-name restart fallbacks. Color
     # files are already regular-file publications by the one engine transaction.
-    if (config / 'wayle/config.toml').is_file():
-        run([HELPERS / 'wayle-theme-apply', current / 'hyprland-palette.conf'])
-    run([HELPERS / 'wallpaper-apply'])
     failures = []
-    commands = [['hyprctl', 'reload'], ['swaync-client', '-rs'], ['swaync-client', '-R'],
+    if (config / 'wayle/config.toml').is_file():
+        try:
+            run([HELPERS / 'wayle-theme-apply', current / 'hyprland-palette.conf'])
+        except (OSError, subprocess.SubprocessError):
+            failures.append('wayle-theme-apply')
+    try:
+        run([HELPERS / 'wallpaper-apply'])
+    except (OSError, subprocess.SubprocessError):
+        failures.append('wallpaper-apply')
+    commands = [['hyprctl', 'reload'], [Path.home() / '.local/bin/dragon-notifications', 'reload'],
                 ['pkill', '-USR1', '-u', str(os.getuid()), '-x', 'kitty'],
                 ['pkill', '-USR2', '-u', str(os.getuid()), '-x', 'btop']]
     if restart_walker and os.environ.get('DRAGON_SKIP_WALKER_RESTART') != '1':
         commands.append(['systemctl', '--user', 'try-restart', 'walker.service'])
+    # TryRestart never starts an inactive selected owner or the incumbent bar.
+    # The palette import has already been published by the engine transaction.
+    commands.append(['systemctl', '--user', 'try-restart', 'dragon-quiet-orbit.service'])
     for cmd in commands:
         if shutil.which(cmd[0]) is None:
+            failures.append(str(cmd[0]))
             continue
-        result = subprocess.run(cmd, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            result = subprocess.run(cmd, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        except (OSError, subprocess.SubprocessError):
+            failures.append(str(cmd[0]))
+            continue
         if result.returncode and cmd[0] != 'pkill':
-            failures.append(cmd[0])
+            failures.append(str(cmd[0]))
     # GTK base preferences remain user-owned; only derived settings and native
     # refresh keys change. Never quit/restart Nemo or alter SDDM/Plymouth.
     if shutil.which('gsettings'):
@@ -194,12 +208,18 @@ def refresh(config, current, *, restart_walker):
         for key, value in [('color-scheme', scheme), ('gtk-theme', parser.get('Settings', 'gtk-theme-name', fallback='Adwaita'))]:
             # Toggle to request a reread, then publish the actual selected value.
             for setting in (('default' if key == 'color-scheme' else 'Adwaita'), value):
-                result = subprocess.run(['gsettings', 'set', 'org.gnome.desktop.interface', key, setting],
-                                        timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                try:
+                    result = subprocess.run(['gsettings', 'set', 'org.gnome.desktop.interface', key, setting],
+                                            timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                except (OSError, subprocess.SubprocessError):
+                    failures.append('gsettings:' + key)
+                    continue
                 if result.returncode:
                     failures.append('gsettings:' + key)
     if failures:
-        raise RuntimeError('Generation committed; live refresh failed for ' + ', '.join(sorted(set(failures))) + '; retry theme-set for this selection')
+        raise RuntimeError('Generation committed; live refresh failed or was not acknowledged for '
+                           + ', '.join(sorted(set(failures)))
+                           + '; inspect session state before retrying affected effects')
 
 
 def select(api, config, root, action, identifier, no_gui):
@@ -266,7 +286,7 @@ def select(api, config, root, action, identifier, no_gui):
         chosen = old_bg
     set_background(api, config, root, chosen, remember=mode not in ('preview', 'restore'))
     if not no_gui:
-        refresh(config, ready, restart_walker=action == 'set')
+        return lambda: refresh(config, ready, restart_walker=action == 'set')
 
 
 def catalog(api, config):
@@ -374,7 +394,7 @@ def install(api, config, root, url, name, no_gui):
               'commit:', git(source, 'rev-parse', 'HEAD', capture=True).strip())
         publish_directory(source, destination)
     # Failure to apply leaves the successfully installed source intact, not rm -rf.
-    select(api, config, root, 'apply', 'personal:' + slug, no_gui)
+    return select(api, config, root, 'apply', 'personal:' + slug, no_gui)
 
 
 def update(api, config, identifier):
@@ -452,7 +472,7 @@ def command(api, config, args):
     elif action in ('set', 'apply', 'preview', 'undo', 'revert'):
         if len(args) != (0 if action in ('undo', 'revert') else 1):
             raise ValueError('Theme command requires exactly one installed ID (undo/revert take none)')
-        select(api, config, root, action, args[0] if args else None, no_gui)
+        return select(api, config, root, action, args[0] if args else None, no_gui)
     elif action == 'commit-preview':
         if args:
             raise ValueError('theme-preview-clear takes no arguments')
@@ -495,7 +515,7 @@ def command(api, config, args):
             value = previous.decode().strip()
         set_background(api, config, root, value, remember=preview is None)
         if not no_gui:
-            run([HELPERS / 'wallpaper-apply'])
+            return lambda: run([HELPERS / 'wallpaper-apply'])
     elif action == 'favorite':
         if len(args) != 1 or args[0] not in api.theme_sources(config):
             raise ValueError('Choose an installed theme ID')
@@ -520,7 +540,7 @@ def command(api, config, args):
             name, args = args[2], args[:1]
         if len(args) != 1:
             raise ValueError('Usage: theme-install URL [--name SLUG]')
-        install(api, config, root, args[0], name, no_gui)
+        return install(api, config, root, args[0], name, no_gui)
     elif action == 'update':
         if len(args) > 1 or any(x.startswith('-') for x in args):
             raise ValueError('Usage: theme-update [personal:SLUG]; control-plane updates use install --update')

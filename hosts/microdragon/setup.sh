@@ -4,7 +4,7 @@
 # DEPRECATED: This entry point refuses legacy setup.
 #
 # System configuration for this host is now owned by Ansible roles:
-#   - common, base, packages, users, netbird
+#   - common, base, packages, users
 #
 # User configuration is owned by chezmoi manifests.
 #

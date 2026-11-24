@@ -15,6 +15,8 @@
             if (display_manager | default('none')) == 'sddm'
             else []
           )
+          + host_capabilities
+          + (['amd_gpu'] if 'amd-gpu' in host_gpu_stack else [])
         ) | join(',')
       }}
 
@@ -22,15 +24,26 @@
   ansible.builtin.set_fact:
     packages_manifest_resolved_groups: []
 
-- name: Map inventory profiles to manifest group keys
+- name: Select inventory package profiles
   ansible.builtin.set_fact:
-    packages_manifest_resolved_groups: "{{ packages_manifest_resolved_groups | default([]) + [ (packages_manifest_group_aliases | default({}))[item] | default(item) ] }}"
+    packages_manifest_resolved_groups: "{{ packages_manifest_resolved_groups + [item] }}"
   loop: "{{ host_profile_packages }}"
 
 - name: Add SDDM package group for SDDM hosts
   ansible.builtin.set_fact:
     packages_manifest_resolved_groups: "{{ (packages_manifest_resolved_groups | default([]) + ['sddm']) | unique }}"
   when: display_manager | default('none') == 'sddm'
+
+- name: Select optional package groups from capabilities
+  ansible.builtin.set_fact:
+    packages_manifest_resolved_groups: "{{ (packages_manifest_resolved_groups + [item.value]) | unique }}"
+  loop: "{{ packages_capability_groups | dict2items }}"
+  when: item.key in host_capabilities
+
+- name: Select AMD graphics packages from the declared GPU stack
+  ansible.builtin.set_fact:
+    packages_manifest_resolved_groups: "{{ (packages_manifest_resolved_groups + ['hardware_amd_gpu']) | unique }}"
+  when: "'amd-gpu' in host_gpu_stack"
 
 - name: Resolve package plan from canonical manifest (JSON)
   ansible.builtin.command:
@@ -47,7 +60,6 @@
       - "{{ packages_manifest_feature_csv }}"
       - --groups
       - "{{ packages_manifest_resolved_groups | join(',') }}"
-      - --no-bootstrap
       - --format
       - json
   delegate_to: localhost
@@ -135,3 +147,11 @@
     resolved_package_list_apt: "{{ packages_manifest_plan.ansible_install.apt }}"
     packages_pending_paru: "{{ packages_manifest_plan.pending.paru }}"
     packages_pending_script: "{{ packages_manifest_plan.pending.script }}"
+
+- name: Require the selected Bluetooth and brightness package owners
+  ansible.builtin.assert:
+    that:
+      - "'bluetooth' not in host_capabilities or ('bluetooth_service' in packages_manifest_resolved_groups and 'bluez' in (resolved_package_list_pacman + resolved_package_list_apt))"
+      - "'bluetooth_ui' not in host_capabilities or ('desktop_bluetooth_support' in packages_manifest_resolved_groups and (['blueman', 'bluez'] + (['libspa-0.2-bluetooth'] if host_platform_family == 'debian' else [])) | difference(resolved_package_list_pacman + resolved_package_list_apt) | length == 0)"
+      - "'brightness_control' not in host_capabilities or ('desktop_brightness_support' in packages_manifest_resolved_groups and (['brightnessctl'] + (['brightness-udev'] if host_platform_family == 'debian' else [])) | difference(resolved_package_list_pacman + resolved_package_list_apt) | length == 0)"
+    fail_msg: "Selected Bluetooth or brightness support lacks its canonical native package group or required packages."

@@ -1,0 +1,38 @@
+---
+- import_playbook: hot-path-tranche-3.yml
+
+- name: Hot-path tranche 4 fingerprint
+  hosts: all
+  gather_facts: true
+  any_errors_fatal: true
+
+  roles:
+    - role: fingerprint
+      when: "'fingerprint' in host_capabilities"
+
+- name: Hot-path tranche 4 NVIDIA
+  hosts: all
+  gather_facts: true
+  any_errors_fatal: true
+
+  roles:
+    - role: nvidia
+      when: "'nvidia' in host_gpu_stack"
+
+- name: Hot-path tranche 4 Intel GPU
+  hosts: all
+  gather_facts: true
+  any_errors_fatal: true
+
+  roles:
+    - role: intel_gpu
+      when: "'intel' in host_gpu_stack"
+
+- name: Hot-path tranche 4 AMD GPU
+  hosts: all
+  gather_facts: true
+  any_errors_fatal: true
+
+  roles:
+    - role: amd_gpu
+      when: "'amd-gpu' in host_gpu_stack"

@@ -1,0 +1,8 @@
+---
+- name: Install the pinned Passage script and Rage backend without touching personal state
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/passage-provider.py install {{ ansible_architecture }}"
+    executable: /usr/bin/python3
+  register: packages_passage_install
+  changed_when: "'PASSAGE_CHANGED' in packages_passage_install.stdout"
+  when: "'passage' in packages_pending_script"

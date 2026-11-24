@@ -10,7 +10,6 @@ dragon-cli
 
 # Direct commands
 dragon-cli theme        # Theme management
-dragon-cli sddm         # SDDM theme management
 dragon-cli cursors      # Cursor theme selection
 dragon-cli fonts        # Font selection
 dragon-cli keybindings  # Keybindings reference
@@ -21,27 +20,12 @@ dragon-cli background   # Change wallpaper
 ## Features
 
 ### Theme Management
+- On the managed desktop, `dragon-cli theme` opens the Walker theme gallery.
 - **Pick**: Choose from installed themes
 - **Install**: Install new themes from git repositories
 - **Update**: Update existing themes
 - **Remove**: Remove installed themes
 - **Change Background**: Set wallpaper
-- **SDDM Themes**: Manage login screen themes
-
-### SDDM Theme Management (NEW!)
-Complete SDDM theme management integrated into the CLI:
-- **List Themes**: View all available themes and their status
-- **Select Theme**: Interactively choose and apply SDDM themes
-- **Refresh/Update**: Install themes from dotfiles to system
-- **Verify Setup**: Check SDDM configuration and theme installation
-
-Available SDDM themes:
-- catppuccin-mocha-sky-sddm (default)
-- chili
-- darkevil
-- flateos
-- sugar-dark
-- sugar-light
 
 ### Cursor Themes
 - Browse and select cursor themes
@@ -49,10 +33,9 @@ Available SDDM themes:
 - Apply system-wide or per-user
 
 ### Utilities
-- **NFS**: NFS mount management
 - **Web Apps**: Web application launcher
 - **Docker DBs**: Database container management
-- **Secrets**: Age-encrypted secrets management
+- **Secrets**: Passage is the managed password manager.
 - **Add Migration**: Migration script generator
 
 ### System Management
@@ -82,9 +65,6 @@ Access specific features directly:
 # Theme management
 dragon-cli theme
 
-# SDDM login screen themes
-dragon-cli sddm
-
 # Cursor themes
 dragon-cli cursor
 dragon-cli cursors
@@ -105,54 +85,9 @@ dragon-cli power
 
 ## SDDM Theme Management
 
-### Quick Access
-
-```bash
-dragon-cli sddm
-```
-
-### Features
-
-1. **List Themes**
-   - Shows all themes from dotfiles
-   - Indicates which are installed on system
-   - Highlights currently active theme
-   - Visual status indicators (✓ installed, ○ not installed)
-
-2. **Select Theme**
-   - Interactive theme picker
-   - Automatically configures SDDM
-   - Changes take effect on next login
-
-3. **Refresh/Update Themes**
-   - Copies themes from dotfiles to `/usr/share/sddm/themes/`
-   - Updates existing themes
-   - Requires sudo access
-
-4. **Verify Setup**
-   - Comprehensive system check
-   - Validates SDDM installation
-   - Checks theme configuration
-   - Verifies service status
-
-### Example Workflow
-
-```bash
-# 1. Check current status
-dragon-cli sddm → Verify Setup
-
-# 2. Install themes from dotfiles
-dragon-cli sddm → Refresh/Update Themes
-
-# 3. List available themes
-dragon-cli sddm → List Themes
-
-# 4. Select a theme
-dragon-cli sddm → Select Theme
-
-# 5. Apply changes (reboot or restart SDDM)
-sudo systemctl restart sddm  # Warning: ends current session
-```
+SDDM is not a `dragon-cli` runtime action. Select it on the controller and
+converge the explicit inventory host as described in
+[SDDM Theme Selection](../../docs/SDDM_THEME.md).
 
 ## Requirements
 
@@ -199,10 +134,6 @@ packages/dragon-cli/
 scripts/
 ├── dragon-cli (main script)
 ├── theme-manager/
-│   ├── sddm-menu
-│   ├── sddm-set
-│   ├── refresh-sddm
-│   ├── theme-menu
 │   ├── theme-set
 │   ├── theme-install
 │   ├── theme-update
@@ -211,7 +142,6 @@ scripts/
 │       └── cursor-menu
 └── utilities/
     ├── verify-sddm-setup.sh
-    ├── nfs.sh
     ├── web-apps.sh
     ├── docker-dbs.sh
     └── secrets.sh
@@ -227,14 +157,8 @@ Main Menu
 │   ├── Update
 │   ├── Remove
 │   ├── Change Background
-│   └── SDDM Themes ←─ NEW!
-│       ├── List Themes
-│       ├── Select Theme
-│       ├── Refresh/Update Themes
-│       └── Verify Setup
 ├── Cursors
 ├── Utilities
-│   ├── NFS
 │   ├── Web Apps
 │   ├── Docker DBs
 │   ├── Secrets
@@ -251,10 +175,8 @@ Main Menu
 
 Dragon CLI automatically detects script locations using symlink resolution. No manual configuration is required.
 
-The SDDM theme configuration is stored in:
-```
-/etc/sddm.conf.d/10-theme.conf
-```
+The managed SDDM role owns its system configuration; see the controller
+selection guide above.
 
 ## Troubleshooting
 
@@ -280,29 +202,6 @@ Install the gum dependency:
 ```bash
 sudo pacman -S gum  # Arch Linux
 # Or see: https://github.com/charmbracelet/gum
-```
-
-### "SDDM is not installed"
-
-Install SDDM if you want to use SDDM theme features:
-
-```bash
-sudo pacman -S sddm  # Arch Linux
-sudo systemctl enable sddm.service
-```
-
-### SDDM themes not appearing
-
-Run the refresh command to install themes:
-
-```bash
-dragon-cli sddm → Refresh/Update Themes
-```
-
-Or manually:
-
-```bash
-~/dotfiles/scripts/theme-manager/refresh-sddm
 ```
 
 ### Scripts not found
@@ -335,22 +234,9 @@ Edit `scripts/dragon-cli` (changes automatically reflect in the package due to s
 3. Create handler function if needed
 4. Test with `bash scripts/dragon-cli`
 
-### Adding New Themes
-
-SDDM themes should be placed in:
-```
-packages/sddm/usr/share/sddm/themes/your-theme-name/
-```
-
-Then refresh to install:
-```bash
-dragon-cli sddm → Refresh/Update Themes
-```
-
 ## See Also
 
 - [DRAGON_CLI_SDDM_THEMES.md](../../docs/DRAGON_CLI_SDDM_THEMES.md) - Detailed SDDM feature documentation
-- [SDDM_THEME_FIX.md](../../docs/SDDM_THEME_FIX.md) - Technical details about SDDM setup
 - Main dotfiles README: [../../README.md](../../README.md)
 
 ## License

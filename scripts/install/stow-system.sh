@@ -35,6 +35,8 @@ while IFS= read -r -d '' marker; do
     pkg_dir="$(dirname "$marker")"
     if is_system_scoped_package "$pkg_dir"; then
         pkg_name="$(basename "$pkg_dir")"
+        # SDDM themes have one system owner: the managed Ansible role.
+        [[ "$pkg_name" != "sddm" ]] || continue
         SYSTEM_PACKAGES+=("$pkg_name")
     fi
 done < <(find "$PACKAGES_DIR" -maxdepth 2 -type f -name ".package" -print0 2>/dev/null | sort -z)
@@ -59,12 +61,7 @@ for package in "${SYSTEM_PACKAGES[@]}"; do
     if [ -d "$package" ]; then
         log_info "Stowing $package to /"
         stow -D "$package" -t / 2>/dev/null || true
-        # Use --adopt to take over existing files safely; ignore sddm/vendor so it doesn't create /vendor
-        if [[ "$package" == "sddm" ]]; then
-            sudo stow --adopt -t / --ignore='^vendor(/|$)' "$package"
-        else
-            sudo stow --adopt -t / "$package"
-        fi
+        sudo stow --adopt -t / "$package"
     else
         log_warning "Package $package not found in $PACKAGES_DIR"
     fi

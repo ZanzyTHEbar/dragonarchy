@@ -1,0 +1,150 @@
+---
+- name: Require the declared native DKMS and kernel policy
+  ansible.builtin.assert:
+    that:
+      - "'v4l2loopback' in (host_capabilities | default([]))"
+      - v4l2loopback_enabled | bool
+      - host_platform_family == 'arch'
+      - ansible_os_family == 'Archlinux'
+      - ansible_distribution in ['Archlinux', 'CachyOS']
+      - ansible_system == 'Linux'
+      - ansible_architecture == 'x86_64'
+      - ansible_service_mgr == 'systemd'
+      - target_profile | default('') != 'container'
+      - ansible_virtualization_type | default('') not in ['docker', 'podman', 'containerd', 'container', 'lxc', 'lxd', 'systemd-nspawn', 'openvz', 'chroot']
+      - platform_boot_firmware | default('UNKNOWN') in ['bios', 'uefi']
+      - platform_secure_boot | default('UNKNOWN') == 'disabled'
+      - v4l2loopback_header_package is string
+      - v4l2loopback_header_package is match('^[a-z0-9][a-z0-9@._+-]*$')
+      - ansible_kernel is match('^[A-Za-z0-9][A-Za-z0-9_.+-]*$')
+      - packages_manifest_resolved_groups is defined
+      - "'hardware_v4l2loopback' in packages_manifest_resolved_groups"
+      - "'v4l2loopback-dkms' in resolved_package_list_pacman"
+      - >-
+        v4l2loopback_managed_paths ==
+        [{'src': role_path ~ '/files/etc/modprobe.d/v4l2loopback.conf',
+          'dest': '/etc/modprobe.d/v4l2loopback.conf', 'mode': '0644'}]
+    fail_msg: >-
+      v4l2loopback requires a selected Arch x86_64 native plan, systemd,
+      explicit BIOS/UEFI and disabled Secure Boot policy, and an explicitly
+      named already-installed package owning the running kernel's matching
+      headers. Containers and unknown signing policies are not admitted.
+
+- name: Verify Secure Boot is disabled or the system uses legacy firmware
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import glob, os, pathlib, sys
+        if not os.path.isdir("/sys/firmware"):
+            sys.exit(1)
+        efi = os.path.isdir("/sys/firmware/efi")
+        if sys.argv[1] == "bios":
+            sys.exit(1 if efi else 0)
+        if not efi:
+            sys.exit(1)
+        paths = glob.glob("/sys/firmware/efi/efivars/SecureBoot-*")
+        if len(paths) != 1:
+            sys.exit(1)
+        value = pathlib.Path(paths[0]).read_bytes()
+        sys.exit(0 if len(value) == 5 and value[4] == 0 else 1)
+      - "{{ platform_boot_firmware }}"
+  changed_when: false
+  check_mode: false
+
+- name: Inspect the existing native repository candidate without refreshing
+  ansible.builtin.command:
+    argv: [/usr/bin/pacman, -Si, v4l2loopback-dkms]
+  environment:
+    LC_ALL: C
+  register: v4l2loopback_repo_candidate
+  changed_when: false
+  check_mode: false
+
+- name: Require the Arch Extra DKMS source provider
+  ansible.builtin.assert:
+    that:
+      - v4l2loopback_repo_candidate.stdout is regex('(?m)^Repository\\s*:\\s*extra\\s*$')
+      - v4l2loopback_repo_candidate.stdout is regex('(?m)^Name\\s*:\\s*v4l2loopback-dkms\\s*$')
+    fail_msg: "The selected v4l2loopback-dkms candidate is not from Arch Extra; do not substitute another provider."
+
+- name: Read native package ownership for selected kernel headers
+  ansible.builtin.package_facts:
+    manager: pacman
+
+- name: Require the declared kernel headers package already installed
+  ansible.builtin.assert:
+    that: v4l2loopback_header_package in ansible_facts.packages
+    fail_msg: "Install and qualify the exact running-kernel headers separately before selecting v4l2loopback."
+
+- name: Inspect the running kernel's header Makefile
+  ansible.builtin.stat:
+    path: "/usr/lib/modules/{{ ansible_kernel }}/build/Makefile"
+    follow: true
+  register: v4l2loopback_header_makefile
+
+- name: Require a root-owned running-kernel header Makefile
+  ansible.builtin.assert:
+    that:
+      - v4l2loopback_header_makefile.stat.isreg | default(false)
+      - v4l2loopback_header_makefile.stat.uid == 0
+      - not (v4l2loopback_header_makefile.stat.wgrp | default(false))
+      - not (v4l2loopback_header_makefile.stat.woth | default(false))
+    fail_msg: "Running-kernel headers are missing or unsafe; no DKMS package action is authorized."
+
+- name: Read the native owner of the running-kernel header Makefile
+  ansible.builtin.command:
+    argv: [/usr/bin/pacman, -Qqo, "/usr/lib/modules/{{ ansible_kernel }}/build/Makefile"]
+  environment:
+    LC_ALL: C
+  register: v4l2loopback_header_owner
+  changed_when: false
+  check_mode: false
+
+- name: Require the selected native header package owner
+  ansible.builtin.assert:
+    that: v4l2loopback_header_owner.stdout | trim == v4l2loopback_header_package
+    fail_msg: "The running-kernel headers have a different package owner; preserve them for reconciliation."
+
+- name: Read the running-kernel headers release declaration
+  ansible.builtin.slurp:
+    src: "/usr/lib/modules/{{ ansible_kernel }}/build/include/config/kernel.release"
+  register: v4l2loopback_header_release
+
+- name: Require an exact running-kernel headers release
+  ansible.builtin.assert:
+    that: (v4l2loopback_header_release.content | b64decode | trim) == ansible_kernel
+    fail_msg: "The installed header release does not match the running kernel."
+
+- name: Inspect the managed module-options source
+  ansible.builtin.stat:
+    path: "{{ role_path }}/files/etc/modprobe.d/v4l2loopback.conf"
+    checksum_algorithm: sha256
+    follow: false
+  delegate_to: localhost
+  become: false
+  register: v4l2loopback_options_source
+
+- name: Inspect an existing module-options owner without following links
+  ansible.builtin.stat:
+    path: /etc/modprobe.d/v4l2loopback.conf
+    checksum_algorithm: sha256
+    follow: false
+  register: v4l2loopback_options_existing
+
+- name: Refuse foreign or modified module options
+  ansible.builtin.assert:
+    that:
+      - v4l2loopback_options_source.stat.isreg | default(false)
+      - not (v4l2loopback_options_source.stat.islnk | default(false))
+      - >-
+        (not v4l2loopback_options_existing.stat.exists and
+         not (v4l2loopback_options_existing.stat.islnk | default(false))) or
+        (v4l2loopback_options_existing.stat.isreg | default(false) and
+         not (v4l2loopback_options_existing.stat.islnk | default(false)) and
+         v4l2loopback_options_existing.stat.uid == 0 and
+         v4l2loopback_options_existing.stat.nlink == 1 and
+         v4l2loopback_options_existing.stat.mode == '0644' and
+         v4l2loopback_options_existing.stat.checksum == v4l2loopback_options_source.stat.checksum)
+    fail_msg: "Existing v4l2loopback options are foreign or modified; preserve them for explicit reconciliation."

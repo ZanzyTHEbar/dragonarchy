@@ -145,7 +145,7 @@ Current batch result:
 Current expected warning classes for Debian `desktop_base`:
 
 - no user SSH config
-- no user Age keys / `.sops.yaml`
+- Passage provider requires native qualification
 - large vendor binaries in `$HOME`
 - missing Hyprland runtime components that belong to deferred `hyprland_core`
 

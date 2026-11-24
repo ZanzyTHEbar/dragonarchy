@@ -66,3 +66,6 @@ tools/pkgsolve/.git/
 /docs/architecture/ansible-chezmoi-retirement/
 /tests/retirement/
 /tests/shell/retirement/
+
+# Private host account and connection overrides (loaded after 00-defaults.yml).
+/infra/ansible/inventory/host_vars/*/90-local.yml

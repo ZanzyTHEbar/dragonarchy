@@ -9,8 +9,8 @@
 
 - name: Install host-specific TLP configuration
   ansible.builtin.copy:
-    src: "{{ tlp_role_files_root }}/etc/tlp.d/01-{{ inventory_hostname }}.conf"
-    dest: "/etc/tlp.d/01-{{ inventory_hostname }}.conf"
+    src: "{{ tlp_config_source }}"
+    dest: "/etc/tlp.d/{{ tlp_config_name }}"
     backup: true
     owner: root
     group: root
@@ -27,6 +27,12 @@
     enabled: false
   loop: "{{ tlp_conflict_services }}"
   when: item in ansible_facts.services
+
+- name: Prevent D-Bus reactivation of the declared conflicting PPD owner
+  ansible.builtin.systemd_service:
+    name: power-profiles-daemon.service
+    masked: true
+  when: "'power-profiles-daemon.service' in tlp_conflict_services"
 
 - name: Mask conflicting rfkill services
   ansible.builtin.systemd_service:

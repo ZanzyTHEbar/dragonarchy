@@ -34,7 +34,14 @@ echo "scope=system" > packages/some-system-package/.package
 System-scoped packages are:
 
 - Skipped by the normal dotfiles stow pass (so they never create things like `~/usr`)
-- Auto-detected and installed by `scripts/install/stow-system.sh` (target: `/`)
+- Auto-detected by `scripts/install/stow-system.sh` (target: `/`), except
+  `sddm`, whose bundled themes are supplied to the managed Ansible role
+
+The remaining `polkit` system package is still used by legacy system Stow. Its
+rule names the `wheel` admin group; the managed base role uses each host's
+declared identities instead (the active Debian hosts declare `sudo`). A managed
+role's presence does not establish safe retirement or cutover of a legacy
+Stow-owned rule.
 
 **Why this works:**
 

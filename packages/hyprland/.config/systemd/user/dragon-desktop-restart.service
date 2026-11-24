@@ -1,0 +1,12 @@
+[Unit]
+Description=Restart the selected Dragon desktop owners
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Separate from Orbit's control group, so restarting the bar cannot kill this job.
+ExecStart=%h/.local/bin/dragon-desktop-session restart
+TimeoutStartSec=15min
+UMask=0077

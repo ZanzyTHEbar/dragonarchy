@@ -1,0 +1,15 @@
+[Unit]
+Description=Dragon native NetworkManager applet owner
+After=graphical-session.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=30
+StartLimitBurst=3
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/nm-applet --indicator
+KillMode=control-group
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=2
+UMask=0077

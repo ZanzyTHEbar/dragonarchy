@@ -1,57 +1,56 @@
 ---
-- name: Ensure SDDM theme destination exists
+- name: Recheck theme inputs and destinations after package actions
+  ansible.builtin.import_tasks: theme-preflight.yml
+
+- name: Create missing SDDM theme destination
   ansible.builtin.file:
     path: /usr/share/sddm/themes
     state: directory
     owner: root
     group: root
     mode: "0755"
+  when: not (sddm_theme_parents.results[3].stat.exists | default(false))
 
-- name: Find stale symlinked SDDM theme files
-  ansible.builtin.find:
-    paths: /usr/share/sddm/themes
-    file_type: link
-    recurse: true
-  register: sddm_theme_symlinks
-
-- name: Remove stale symlinked SDDM theme files
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: absent
-  loop: "{{ sddm_theme_symlinks.files }}"
-
-- name: Install managed SDDM themes
-  ansible.builtin.copy:
-    src: "{{ sddm_theme_source_dir }}"
-    dest: /usr/share/sddm/themes/
-    owner: root
-    group: root
-    mode: "0644"
-    directory_mode: "0755"
-    local_follow: true
-  notify: Restart sddm
-
-- name: Ensure SDDM configuration directory exists
+- name: Create missing SDDM configuration directory
   ansible.builtin.file:
     path: /etc/sddm.conf.d
     state: directory
     owner: root
     group: root
     mode: "0755"
+  when: not (sddm_theme_parents.results[5].stat.exists | default(false))
 
-- name: Configure active SDDM theme
+- name: Prepare an exclusive SDDM theme staging directory and recover publication
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/publish-themes.py prepare"
+    executable: python3
+  register: sddm_theme_stage
+  changed_when: (sddm_theme_stage.stdout | from_json).recovered | bool
+
+- name: Stage controller theme trees under the protected owner
   ansible.builtin.copy:
-    dest: /etc/sddm.conf.d/10-theme.conf
+    src: "{{ item.path }}/"
+    dest: "/usr/share/sddm/.dragon-theme-owner/state/staging/{{ (sddm_theme_stage.stdout | from_json).stage }}/{{ item.path | basename }}/"
     owner: root
     group: root
     mode: "0644"
-    content: |
-      [Theme]
-      Current={{ sddm_theme }}
-  notify: Restart sddm
+    directory_mode: "0755"
+    local_follow: false
+    follow: false
+    force: false
+  loop: "{{ sddm_theme_sources.files }}"
+  changed_when: false
 
-- name: Enable and start SDDM
-  ansible.builtin.service:
-    name: sddm
-    enabled: true
-    state: started
+- name: Publish the verified SDDM theme generation
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/publish-themes.py publish {{ (sddm_theme_stage.stdout | from_json).stage }}"
+    executable: python3
+  register: sddm_theme_publication
+  changed_when: (sddm_theme_publication.stdout | from_json).changed | bool
+
+- name: Publish the selected SDDM theme configuration
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/check-admin-config.py publish {{ sddm_theme }}"
+    executable: python3
+  register: sddm_config_publication
+  changed_when: (sddm_config_publication.stdout | from_json).changed | bool

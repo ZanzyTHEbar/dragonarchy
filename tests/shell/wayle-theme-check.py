@@ -26,7 +26,7 @@ def apply(palette, config, *, check=True, path=None):
                           capture_output=True, check=check)
 
 
-with tempfile.TemporaryDirectory(prefix='wayle-theme-', dir='/tmp/opencode') as tmp:
+with tempfile.TemporaryDirectory(prefix='wayle-theme-') as tmp:
     work = Path(tmp)
     config = work / 'config'
     dest = config / 'wayle/palette.toml'
@@ -114,25 +114,34 @@ with tempfile.TemporaryDirectory(prefix='wayle-theme-', dir='/tmp/opencode') as 
         assert f'exclude||dot_config/wayle/{name}' in manifest.splitlines()
 
     # A failed Wayle palette preflight must not select the new global theme.
-    fixture = work / 'repo'
-    manager = fixture / 'scripts/theme-manager'
-    manager.mkdir(parents=True)
-    for name in ('theme-set', 'wayle-theme-apply'):
-        shutil.copy2(ROOT / 'scripts/theme-manager' / name, manager / name)
-    bad_theme = fixture / 'packages/themes/.config/themes/bad'
+    home = work / 'home'
+    commands = home / '.local/bin'
+    commands.mkdir(parents=True)
+    for name in ('theme-set', 'theme-bootstrap'):
+        shutil.copy2(ROOT / 'packages/theme-runtime/.local/bin' / name, commands / name)
+    library = home / '.local/libexec/dragon/theme-manager/lib'
+    library.mkdir(parents=True)
+    shutil.copy2(ROOT / 'scripts/theme-manager/lib/live.py', library / 'live.py')
+    bad_theme = config / 'themes/bad'
     bad_theme.mkdir(parents=True)
     (bad_theme / 'hyprland-palette.conf').write_text('$background = rgba(broken)\n')
     current = config / 'current/theme'
     current.parent.mkdir(parents=True)
-    current.symlink_to(THEMES / 'gruvbox')
+    # Supply the existing generation's on-disk contract, not a legacy selection
+    # that would refuse before reaching the invalid-palette boundary.
+    retained = config / 'current/.theme-snapshots/fixture/gruvbox'
+    retained.mkdir(parents=True)
+    shutil.copy2(THEMES / 'gruvbox/hyprland-palette.conf', retained)
+    (retained.parent / 'source').write_text(str(THEMES / 'gruvbox'))
+    current.symlink_to(retained)
     (config / 'wayle/config.toml').write_text('imports = ["palette.toml"]\n')
-    home = work / 'home'
-    home.mkdir()
-    failed = subprocess.run([str(manager / 'theme-set'), '--no-gui', 'bad'],
+    failed = subprocess.run([str(commands / 'theme-set'), '--no-gui', 'bad'],
                             env=dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(config),
                                      XDG_STATE_HOME=str(work / 'state')), text=True, capture_output=True)
     assert failed.returncode != 0
-    assert 'missing or invalid palette colors' in failed.stderr
-    assert current.resolve() == THEMES / 'gruvbox', 'failed palette changed selected theme'
+    assert 'Unsupported or duplicate palette declaration' in failed.stderr, failed.stderr
+    assert current.resolve() == retained, 'failed palette changed selected theme'
+    assert dest.read_bytes() == previous, 'failed theme selection changed the Wayle palette'
+    assert (bad_theme / 'hyprland-palette.conf').read_text() == '$background = rgba(broken)\n'
 
 print(f'WAYLE_THEME_TESTS_PASS ({len(palettes)} palettes)')

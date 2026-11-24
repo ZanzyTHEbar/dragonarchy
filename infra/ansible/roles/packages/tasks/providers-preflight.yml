@@ -1,4 +1,49 @@
 ---
+- name: Check selected standalone Git helper ownership before any package mutation
+  ansible.builtin.import_tasks: git-libsecret-preflight.yml
+  when:
+    - host_platform_family == 'debian'
+    - "'git-credential-libsecret' in packages_pending_script"
+
+- name: Admit the selected Passage provider before package mutation
+  ansible.builtin.import_tasks: passage-preflight.yml
+
+- name: Admit the selected Hokum source platform and dedicated installation owner
+  ansible.builtin.import_tasks: hokum-preflight.yml
+  when: "'hokum' in packages_pending_script"
+
+- name: Admit the selected Pleamar source platform, native compiler and dedicated owner
+  ansible.builtin.import_tasks: pleamar-preflight.yml
+  when: "'pleamar' in packages_pending_script"
+
+- name: Check selected Bibata provider ownership before any package mutation
+  ansible.builtin.import_tasks: bibata-preflight.yml
+  when: "'bibata-cursors' in packages_pending_script"
+
+- name: Check selected Yazi platform and ownership before any package mutation
+  ansible.builtin.import_tasks: yazi-preflight.yml
+  when:
+    - host_platform_family == 'debian'
+    - "'yazi' in packages_pending_script"
+
+- name: Require selected supported native desktop facts for the workspace indicator
+  ansible.builtin.assert:
+    that:
+      - ansible_system == 'Linux'
+      - ansible_architecture in ['x86_64', 'aarch64']
+      - ansible_os_family == {'arch':'Archlinux', 'debian':'Debian'}[host_platform_family]
+      - host_desktop_stack | default('none') == 'hyprland'
+      - "'hyprland_session' in packages_manifest_resolved_groups"
+      - >-
+        host_platform_family == 'arch'
+        or (ansible_distribution == 'Debian' and ansible_distribution_major_version == '13')
+        or (ansible_distribution == 'Ubuntu' and ansible_distribution_version == '26.04')
+    fail_msg: >-
+      Workspace indicator 0.7.1 requires a selected Hyprland Linux desktop on
+      x86_64/aarch64 Arch family, Debian 13 or Ubuntu 26.04. Unsupported or missing
+      facts cannot authorize any package mutation. Native qualification is deferred.
+  when: "'workspace-indicator' in packages_pending_script"
+
 - name: Require supported capture source platform before any package mutation
   ansible.builtin.assert:
     that:
@@ -60,16 +105,20 @@
     fail_msg: "Official Walker 2.17.2 requires glibc >= 2.39; refusing all package actions."
   when: "'walker' in packages_pending_script or 'elephant' in packages_pending_script"
 
-- name: Require supported Clipse Wayland artifact architecture before mutation
+- name: Require supported Clipse Wayland source-build architecture before mutation
   ansible.builtin.assert:
     that:
       - ansible_system == 'Linux'
       - ansible_os_family == {'arch':'Archlinux', 'debian':'Debian'}[host_platform_family]
       - ansible_architecture in ['x86_64', 'aarch64']
     fail_msg: >-
-      Host '{{ inventory_hostname }}': Clipse 1.2.1 Wayland artifacts support only
+      Host '{{ inventory_hostname }}': Clipse 1.2.1 Wayland source builds support only
       Linux x86_64/aarch64 on the declared Arch/Debian family. Missing or unsupported
       gathered target facts cannot authorize any package/provider action.
+  when: "'clipse' in packages_pending_script"
+
+- name: Preserve incumbent Clipse providers before package mutation
+  ansible.builtin.import_tasks: clipse-preflight.yml
   when: "'clipse' in packages_pending_script"
 
 - name: Require supported native build platform for wl-clip-persist before mutation

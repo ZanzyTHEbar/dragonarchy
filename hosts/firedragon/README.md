@@ -36,7 +36,6 @@ flowchart TD
     
     E --> E1[NetworkManager]
     E --> E2[Bluetooth]
-    E --> E3[NetBird VPN]
     E --> E4[Custom DNS]
     
     style A fill:#ff6b6b,stroke:#333,stroke-width:2px
@@ -117,11 +116,8 @@ Comprehensive power profiles optimized for AMD hardware:
 
 - **WiFi**: NetworkManager with power saving
 - **Bluetooth**: Enabled with power management
-- **VPN**: NetBird for secure mesh networking
 - **DNS**: Home resolver first (`192.168.0.218`) with public fallback and a NetworkManager dispatcher that strips router DNS when the home resolver is present
 - **Commands**:
-  - `netbird-status` or `nb` - Check VPN connection
-  - `netbird-up` / `netbird-down` - Connect/disconnect VPN
   - `wifi` / `wifi-list` - WiFi management
 
 ### 💻 System Optimizations

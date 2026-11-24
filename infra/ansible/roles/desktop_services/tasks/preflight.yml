@@ -13,6 +13,7 @@
   ansible.builtin.set_fact:
     desktop_services_printing: "{{ 'cups' in (resolved_package_list_pacman + resolved_package_list_apt) }}"
     desktop_services_bluetooth: "{{ 'bluetooth' in (host_capabilities | default([])) }}"
+    desktop_services_bluez_package: "{{ 'bluez' in (resolved_package_list_pacman + resolved_package_list_apt) }}"
     desktop_services_docker: "{{ (resolved_package_list_pacman + resolved_package_list_apt) | intersect(['docker', 'docker.io', 'docker-ce']) | length > 0 or 'docker' in (host_capabilities | default([])) }}"
 
 - name: Require the retained native Docker engine and CLI plugins together
@@ -40,11 +41,11 @@
       - not desktop_services_bluetooth or 'bluez' in (resolved_package_list_pacman + resolved_package_list_apt)
       - not desktop_services_printing or 'cups' in (resolved_package_list_pacman + resolved_package_list_apt)
     fail_msg: Selected printing/Bluetooth/Docker requires supported native systemd units and providers in the canonical plan.
-  when: desktop_services_printing or desktop_services_bluetooth or desktop_services_docker
+  when: desktop_services_printing or desktop_services_bluetooth or desktop_services_bluez_package or desktop_services_docker
 
 - name: Select the vendor unit families to inspect without changing their state
   ansible.builtin.set_fact:
-    desktop_services_units: "{{ (['cups.service', 'cups.socket', 'cups.path'] if desktop_services_printing else []) + (['bluetooth.service'] if desktop_services_bluetooth else []) + (['docker.service', 'docker.socket', 'containerd.service'] if desktop_services_docker else []) }}"
+    desktop_services_units: "{{ (['cups.service', 'cups.socket', 'cups.path'] if desktop_services_printing else []) + (['bluetooth.service'] if desktop_services_bluez_package else []) + (['docker.service', 'docker.socket', 'containerd.service'] if desktop_services_docker else []) }}"
 
 - name: Check native Docker incumbent configuration and package ownership
   ansible.builtin.import_tasks: docker-preflight.yml

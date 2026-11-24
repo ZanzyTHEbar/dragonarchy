@@ -1,0 +1,42 @@
+---
+- name: Enable and start SDDM after verifying owned state
+  ansible.builtin.service:
+    name: sddm
+    enabled: true
+    state: started
+
+- name: Read pending theme activation token
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/publish-themes.py pending"
+    executable: python3
+  register: sddm_theme_pending
+  changed_when: false
+
+- name: Read pending config activation token
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/check-admin-config.py pending"
+    executable: python3
+  register: sddm_config_pending
+  changed_when: false
+
+- name: Restart SDDM for pending owned changes
+  ansible.builtin.service:
+    name: sddm
+    state: restarted
+  when: >-
+    (sddm_theme_pending.stdout | from_json).pending is not none or
+    (sddm_config_pending.stdout | from_json).pending is not none
+
+- name: Acknowledge the restarted theme generation
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/publish-themes.py ack {{ (sddm_theme_pending.stdout | from_json).pending }}"
+    executable: python3
+  when: (sddm_theme_pending.stdout | from_json).pending is not none
+  changed_when: false
+
+- name: Acknowledge the restarted configuration
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/check-admin-config.py ack {{ (sddm_config_pending.stdout | from_json).pending }}"
+    executable: python3
+  when: (sddm_config_pending.stdout | from_json).pending is not none
+  changed_when: false

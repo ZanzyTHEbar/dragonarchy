@@ -254,7 +254,8 @@ Implemented as a follow-up round after the core 5 phases:
 
 ### Trait System
 
-Each host directory contains a `.traits` file listing capabilities, one per line:
+Historical example from the legacy trait system, not current inventory or
+supported capabilities. NetBird has been retired.
 
 ```
 # hosts/dragon/.traits
@@ -262,7 +263,6 @@ amd-gpu
 aio-cooler
 hyprland
 desktop
-netbird
 ```
 
 Available traits and what they validate:
@@ -270,7 +270,7 @@ Available traits and what they validate:
 | Trait | Validation Checks |
 |---|---|
 | `desktop` | systemd-resolved running |
-| `hyprland` | Hyprland, hyprctl, waybar, hyprlock, hypridle, hyprpaper |
+| `hyprland` | Track-dependent Hyprland, hyprctl, hyprlock, hypridle, hyprpaper and portal checks; Waybar is retired |
 | `tlp` | TLP available, tlp service running, systemd-rfkill masked |
 | `aio-cooler` | liquidctl available, cooler + LED services running |
 | `asus` | asusd service running |

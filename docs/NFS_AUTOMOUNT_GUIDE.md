@@ -1,5 +1,9 @@
 # NFS Automount Multi-Mode Configuration Guide
 
+> Historical legacy helper reference, not a managed provisioning or cutover
+> procedure. Its commands can change mounts and `/etc/fstab`; live use requires
+> separate authorization. The managed NFS role has its own unqualified boundary.
+
 ## Overview
 
 The `nfs.sh` script provides robust, idempotent NFS mount management with multiple operation modes. It uses managed section markers in `/etc/fstab` for safe re-configuration and supports complex scenarios like server migration, mount point changes, and cleanup operations.

@@ -241,6 +241,6 @@ Do not promote directly from the virtualized lanes to any real host.
 
 The next step after Debian, Arch, and graphical validation is:
 
-1. complete `docs/architecture/host-bringup-parity-catalog.md` for the exact target and required capabilities
-2. adapt the archived rollout gate in `docs/archive/migration-2026-05/first-safe-cutover-rollout-gate.md` to the current `chezmoi-sync` model
-3. execute the first cutover only on a safe non-production target
+1. consult the current inventory and `hosts/README.md` for the target's declared capabilities; the old host bringup catalog is historical
+2. establish current managed clean-home, cutover, recovery and repeat-convergence qualification for the exact target; the archived rollout gate is historical reference only
+3. obtain separate authorization before any native validation or cutover

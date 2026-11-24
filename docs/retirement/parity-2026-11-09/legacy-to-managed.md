@@ -3,6 +3,7 @@
 > Dated source catalogue, not current deployment certification. [Reading guide and snapshot](README.md) · [all 308 capabilities joined to Ubuntu evidence](matrix.md) · [full host report](ubuntu-mobile-dev.md).
 >
 > This document preserves the completed producer's full final-text report, with the pacman reporting correction below. No audit was rerun. Later Bootvine work is excluded from this baseline.
+> The owner's 2026-11-24 NetBird retirement supersedes all NetBird retention and owner claims in this historical report.
 
 **Result: source parity is incomplete. Do not infer installation or cutover readiness from the recently closed desktop package-provider gap.** The dirty primary tree contains substantial launcher/theme improvements, but retained desktop actions, application dependencies, hardware helpers, development bootstrap, authentication, Stow adoption/recovery and legacy-independent acceptance remain incomplete.
 

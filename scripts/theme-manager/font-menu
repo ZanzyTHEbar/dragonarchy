@@ -1,56 +1,137 @@
-#!/bin/bash
-# A script to select and set the terminal font for Alacritty and Kitty.
+#!/usr/bin/env python3
+"""Select installed terminal fonts without rewriting static configuration."""
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+import tomllib
 
-set -e
 
-# --- Header and Logging ---
-BLUE='\033[0;34m'
-RED='\033[0;31m'
-NC='\033[0m'
+def families():
+    result = subprocess.run(['fc-list', ':spacing=100', '--format', '%{family[0]}\n'],
+                            check=True, capture_output=True, text=True)
+    names = sorted({name for name in result.stdout.split('\n')
+                    if name and name == name.strip() and
+                    all(char.isprintable() for char in name)}, key=str.casefold)
+    if not names:
+        raise ValueError('Fontconfig reported no installed monospaced families')
+    return names
 
-# --- Configuration ---
-ALACRITTY_CONFIG="$HOME/.config/alacritty/alacritty.toml"
-KITTY_CONFIG="$HOME/.config/kitty/kitty.conf"
 
-log_info() {
-  echo -e "\n${BLUE}[INFO]${NC} $1"
-}
+def personal_file(path):
+    for parent in reversed(path.parents):
+        if parent.is_symlink() or not parent.is_dir():
+            raise ValueError(f'Font input directory must not redirect writes: {parent}')
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError(f'Font input must be a regular personal file: {path}')
+    return path.read_text()
 
-log_error() {
-  echo -e "${RED}[ERROR]${NC} $1"
-}
 
-# --- Main Logic ---
-log_info "Searching for available monospace fonts..."
+def set_family(family):
+    config = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
+    if not config.is_absolute() or '..' in config.parts:
+        raise ValueError('XDG_CONFIG_HOME must be absolute without parent traversal')
+    kitty = config / 'kitty/font.conf'
+    alacritty = config / 'alacritty/font.toml'
+    # Initialization belongs to theme-bootstrap's initialize-absent transaction.
+    # Read/validate both personal inputs before writing either.
+    kitty_text = personal_file(kitty)
+    parsed = tomllib.loads(personal_file(alacritty))
+    font = parsed.get('font', {})
+    if (set(parsed) != {'font'} or not isinstance(font, dict) or
+            set(font) - {'normal', 'bold', 'italic', 'bold_italic'} or
+            any(not isinstance(value, dict) or set(value) != {'family'} or
+                not isinstance(value['family'], str) for value in font.values())):
+        raise ValueError(f'{alacritty} is a family-only input; preserve unrelated '
+                         'settings elsewhere before selecting a font')
+    # Native Kitty key=value fields use shell quoting. JSON basic strings also
+    # supply TOML's quote/backslash escaping for these printable family names.
+    declaration = 'font_family family=' + shlex.quote(family) + '\n'
+    kitty_lines = []
+    removing_family = False
+    for line in kitty_text.splitlines(keepends=True):
+        if line.lstrip().startswith('\\'):
+            if not removing_family:
+                kitty_lines.append(line)
+            continue
+        removing_family = bool(re.match(r'^\s*font_family(?:\s|$)', line))
+        if not removing_family:
+            kitty_lines.append(line)
+    kitty_new = ''.join(kitty_lines)
+    if kitty_new and not kitty_new.endswith('\n'):
+        kitty_new += '\n'
+    kitty_new += declaration
+    alacritty_new = ''.join(f'font.{face}.family = {json.dumps(family, ensure_ascii=False)}\n'
+                            for face in ('normal', 'bold', 'italic', 'bold_italic'))
+    staged = []
+    try:
+        for path, content in ((kitty, kitty_new), (alacritty, alacritty_new)):
+            fd, temporary = tempfile.mkstemp(prefix='.font-', dir=path.parent)
+            staged.append((path, Path(temporary)))
+            with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+        for path, temporary in staged:
+            os.replace(temporary, path)
+    except OSError:
+        print('Font publication failed; inspect both personal font inputs before retrying. '
+              'They may differ; no terminal reload was requested.', file=sys.stderr)
+        raise
+    finally:
+        for _, temporary in staged:
+            temporary.unlink(missing_ok=True)
+    print(f'Kitty and Alacritty font family: {family}\n'
+          'Saved personal font inputs. Reopen terminals or use their native config reload; '
+          'no live reload was requested.')
 
-font=$(
-  fc-list :spacing=100 -f "%{family[0]}\n" |
-    grep -v -i -E 'emoji|signwriting|symbols' |
-    sort -u |
-    gum choose --header "Choose a terminal font"
-)
 
-if [[ -n "$font" ]]; then
-  # Update Alacritty config
-  if [ -f "$ALACRITTY_CONFIG" ]; then
-    sed -i "s/family = \".*\"/family = \"$font\"/g" "$ALACRITTY_CONFIG"
-    log_info "Alacritty font set to: $font"
-  else
-    log_error "Alacritty config file not found at: $ALACRITTY_CONFIG"
-  fi
+def main(args):
+    if args in (['--help'], ['-h'], ['help']):
+        print('Usage: font-menu [list | set FAMILY]\n'
+              'No arguments: terminal picker (TTY required).\n'
+              'Selects an installed monospaced family for Kitty and Alacritty; no installation.')
+        return 0
+    if args and args != ['list'] and not (len(args) == 2 and args[0] == 'set'):
+        raise ValueError('use font-menu list or font-menu set "Family Name"')
+    if not args and (not sys.stdin.isatty() or not sys.stdout.isatty()):
+        raise ValueError('font selection requires a TTY; use list or set "Family Name"')
+    names = families()
+    if args == ['list']:
+        print('\n'.join(names))
+        return 0
+    if args:
+        family = args[1]
+        if family not in names:
+            raise ValueError('family is not an installed monospaced font; use font-menu list')
+    else:
+        for number, name in enumerate(names, 1):
+            print(f'{number}. {name}')
+        while True:
+            answer = input('Font number for both terminals (Enter/q cancels): ').strip()
+            if answer in ('', 'q'):
+                return 0
+            if answer.isascii() and answer.isdecimal() and 1 <= int(answer) <= len(names):
+                family = names[int(answer) - 1]
+                break
+            print('Choose a listed number.', file=sys.stderr)
+    set_family(family)
+    return 0
 
-  # Update Kitty config
-  if [ -f "$KITTY_CONFIG" ]; then
-    # Use sed to replace or add the font_family line in Kitty config
-    if grep -q "^font_family" "$KITTY_CONFIG"; then
-      # If font_family line exists, replace it
-      sed -i "s/^font_family.*/font_family $font/" "$KITTY_CONFIG"
-    else
-      # If font_family line doesn't exist, add it at the end
-      echo "font_family $font" >>"$KITTY_CONFIG"
-    fi
-    log_info "Kitty font set to: $font"
-  else
-    log_error "Kitty config file not found at: $KITTY_CONFIG"
-  fi
-fi
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except EOFError:
+        sys.exit(0)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f'font-menu: {error}', file=sys.stderr)
+        sys.exit(2)

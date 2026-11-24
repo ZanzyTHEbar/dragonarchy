@@ -1,0 +1,1 @@
+-- dragon-cursor-menu: managed preferences v1

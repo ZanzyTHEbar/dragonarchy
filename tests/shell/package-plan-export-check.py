@@ -13,12 +13,18 @@ ROOT = Path(__file__).resolve().parents[2]
 ENV = dict(os.environ, LC_ALL="C.UTF-8")
 TIERS = {"pacman": "repo", "apt": "repo", "paru": "aur", "script": "script"}
 ACTIVE_SELECTIONS = {
-    "firedragon": ("arch", "hyprland,sddm", [
-        "core_cli", "dev", "host_firedragon_laptop", "laptop_power_tlp", "hyprland_session", "sddm",
+    "firedragon": ("arch", "hyprland,sddm,battery,bluetooth,bluetooth_ui,brightness_control,resolved,tlp,asus,laptop_hardware_tools,acpi_call,amd_microcode,amd_gpu_tools,amd_gpu", [
+        "core_cli", "dev", "hyprland_session", "sddm", "hardware_asus_platform",
+        "hardware_laptop_tools", "hardware_acpi_call", "hardware_amd_microcode",
+        "hardware_amd_gpu_tools", "laptop_power_tlp", "bluetooth_service",
+        "desktop_bluetooth_support", "desktop_brightness_support", "hardware_amd_gpu",
     ]),
     "microdragon": ("debian", "", ["core_cli"]),
     "opencode-runtime": ("debian", "", ["core_cli"]),
-    "ubuntu-mobile-dev": ("debian", "hyprland,sddm", ["core_cli", "dev", "hyprland_session", "sddm"]),
+    "ubuntu-mobile-dev": ("debian", "hyprland,sddm,power_profiles,bluetooth_ui,brightness_control", [
+        "core_cli", "dev", "hyprland_session", "sddm", "desktop_power_ppd",
+        "desktop_bluetooth_support", "desktop_brightness_support",
+    ]),
 }
 
 
@@ -40,16 +46,25 @@ class PackagePlanExport(unittest.TestCase):
         hosts = json.loads(raw)["_meta"]["hostvars"]
         self.assertEqual(set(hosts), set(ACTIVE_SELECTIONS))
         defaults = ROOT / "infra/ansible/roles/packages/defaults/main.yml"
-        aliases = yaml.safe_load(defaults.read_text())["packages_manifest_group_aliases"]
+        capability_groups = yaml.safe_load(defaults.read_text())["packages_capability_groups"]
         for host, selection in hosts.items():
             with self.subTest(host=host):
                 platform = selection["host_platform_family"]
                 desktop = selection.get("host_desktop_stack") == "hyprland"
                 features = ["hyprland"] if desktop else []
-                groups = [aliases.get(group, group) for group in selection["host_profile_packages"]]
+                groups = list(selection["host_profile_packages"])
                 if selection.get("display_manager") == "sddm":
                     features.append("sddm")
                     groups = list(dict.fromkeys([*groups, "sddm"]))
+                features.extend(selection["host_capabilities"])
+                if "amd-gpu" in selection["host_gpu_stack"]:
+                    features.append("amd_gpu")
+                groups = list(dict.fromkeys([
+                    *groups,
+                    *(group for capability, group in capability_groups.items()
+                      if capability in selection["host_capabilities"]),
+                    *(["hardware_amd_gpu"] if "amd-gpu" in selection["host_gpu_stack"] else []),
+                ]))
                 feature_csv = ",".join(features)
                 self.assertEqual((platform, feature_csv, groups), ACTIVE_SELECTIONS[host])
                 result = export(platform, host, feature_csv, ",".join(groups))
@@ -71,7 +86,9 @@ class PackagePlanExport(unittest.TestCase):
                 self.assertEqual(plan["ansible_install"], {m: flat[m] for m in ("pacman", "apt")})
                 self.assertEqual(plan["pending"], {m: flat[m] for m in ("paru", "script")})
                 if not desktop:
-                    self.assertEqual(plan["pending"], {"paru": [], "script": []})
+                    self.assertEqual(plan["pending"], {
+                        "paru": [], "script": ["git-credential-libsecret", "passage"],
+                    })
 
     def test_selected_pending_siblings_are_preserved(self):
         with tempfile.TemporaryDirectory() as directory:

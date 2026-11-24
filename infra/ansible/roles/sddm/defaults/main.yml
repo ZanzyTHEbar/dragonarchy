@@ -1,6 +1,7 @@
 ---
-sddm_enabled: false
+sddm_enabled: "{{ display_manager | default('none') == 'sddm' }}"
 sddm_theme: catppuccin-mocha-sky-sddm
+sddm_controller_selection_required: false
 
 # Packages are owned by scripts/install/deps.manifest.toml (sddm) and installed
 # by the packages role.

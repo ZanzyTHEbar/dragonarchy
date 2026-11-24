@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Named scene control; never starts a fallback or chooses a different shell."""
+import os
+import sys
+
+commands = {
+    "peek": ["/usr/local/bin/pleamar", "--say", "orbit", "emit", "peek"],
+    "reload": ["systemctl", "--user", "try-restart", "dragon-quiet-orbit.service"],
+}
+if len(sys.argv) != 2 or sys.argv[1] not in commands:
+    sys.exit("usage: dragon-orbit peek|reload")
+command = commands[sys.argv[1]]
+os.execvp(command[0], command)

@@ -1,13 +1,14 @@
 -- Existing installed owners only; no checkout commands or compatibility dispatch.
+-- Native 0.57.2 events, not topology polling or an extra socket watcher.
+-- try-restart cannot start an owner before the session importer has run.
+for _, event in ipairs({"monitor.added", "monitor.removed"}) do
+    hl.on(event, function()
+        hl.exec_cmd("systemctl --user try-restart dynamic-monitors.service")
+    end)
+end
+hl.on("hyprland.shutdown", function()
+    hl.exec_cmd('"$HOME/.local/bin/dragon-desktop-session" stop')
+end)
 hl.on("hyprland.start", function()
-    hl.exec_cmd('"$HOME/.local/bin/dragon-launcher-session"')
-    hl.exec_cmd('uwsm app -- "$HOME/.local/bin/theme-bg-apply"')
-    hl.exec_cmd("uwsm app -- waybar")
-    hl.exec_cmd("uwsm app -- fcitx5")
-    hl.exec_cmd("uwsm app -- swaync")
-    hl.exec_cmd("uwsm app -- swayosd-server")
-    hl.exec_cmd("/usr/bin/gnome-keyring-daemon --start --components=pkcs11,secrets,ssh")
-    hl.exec_cmd("nm-applet --indicator")
-    hl.exec_cmd("udiskie --tray --notify --automount")
-    hl.exec_cmd([[bash -lc 'if command -v wob >/dev/null 2>&1; then rm -f "/tmp/$HYPRLAND_INSTANCE_SIGNATURE.wob"; mkfifo -m 600 "/tmp/$HYPRLAND_INSTANCE_SIGNATURE.wob"; tail -f "/tmp/$HYPRLAND_INSTANCE_SIGNATURE.wob" | wob & disown; fi']])
+    hl.exec_cmd('"$HOME/.local/bin/dragon-desktop-session" start')
 end)

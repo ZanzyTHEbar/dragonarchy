@@ -1,55 +1,289 @@
 ---
-- name: Select official Clipse 1.2.1 Wayland artifact from gathered architecture
-  ansible.builtin.set_fact:
-    packages_clipse_arch: "{{ {'x86_64':'amd64', 'aarch64':'arm64'}[ansible_architecture] }}"
-    packages_clipse_checksum: "{{ {'x86_64':'0853240cbfa8efc1a73baebf4e202f70dc14c832bb5a8b74c650ab410e294003', 'aarch64':'976b4d255c92a8e9ba4e2e4448069e128a74e98a3cd89a6814cdc9e2381991cc'}[ansible_architecture] }}"
+# Recheck immediately before publication work. An existing official release is
+# not an owned source build and is never replaced by this recipe.
+- name: Recheck Clipse provider ownership
+  ansible.builtin.import_tasks: clipse-preflight.yml
 
-- name: Ensure root-owned Clipse artifact and executable directories exist
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: directory
-    owner: root
-    group: root
-    mode: '0755'
-  loop:
-    - /var/cache/dragonarchy
-    - /var/cache/dragonarchy/clipse-1.2.1
-    - /usr/local/bin
-    - /usr/local/share/doc/clipse
+- name: Build and publish Clipse only on a fresh managed install
+  when: not packages_clipse_owned | bool
+  block:
+    - name: Select the official Go 1.24.7 Linux toolchain checksum
+      ansible.builtin.set_fact:
+        packages_clipse_go_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_architecture] }}"
+        packages_clipse_go_sha256: "{{ {'x86_64': 'da18191ddb7db8a9339816f3e2b54bdded8047cdc2a5d67059478f8d1595c43f', 'aarch64': 'fd2bccce882e29369f56c86487663bb78ba7ea9e02188a5b0269303a0c3d33ab'}[ansible_architecture] }}"
 
-- name: Download checksum-pinned official Clipse Wayland release
-  ansible.builtin.get_url:
-    url: "https://github.com/savedra1/clipse/releases/download/v1.2.1/clipse_v1.2.1_linux_wayland_{{ packages_clipse_arch }}.tar.gz"
-    checksum: "sha256:{{ packages_clipse_checksum }}"
-    dest: "/var/cache/dragonarchy/clipse-1.2.1/clipse-{{ packages_clipse_arch }}.tar.gz"
-    owner: root
-    group: root
-    mode: '0644'
+    - name: Create the dedicated Clipse build group
+      ansible.builtin.group:
+        name: dragonarchy-clipse-build
+        system: true
 
-- name: Extract official Clipse executable without executing it
-  ansible.builtin.unarchive:
-    src: "/var/cache/dragonarchy/clipse-1.2.1/clipse-{{ packages_clipse_arch }}.tar.gz"
-    dest: /var/cache/dragonarchy/clipse-1.2.1
-    remote_src: true
-    owner: root
-    group: root
-    include:
-      - "clipse-linux-wayland-{{ packages_clipse_arch }}"
+    - name: Create the dedicated unprivileged Clipse build identity
+      ansible.builtin.user:
+        name: dragonarchy-clipse-build
+        group: dragonarchy-clipse-build
+        system: true
+        create_home: false
+        home: /var/cache/dragonarchy/clipse-source-v1
+        shell: /usr/sbin/nologin
+        password_lock: true
 
-- name: Install official Clipse executable
-  ansible.builtin.copy:
-    src: "/var/cache/dragonarchy/clipse-1.2.1/clipse-linux-wayland-{{ packages_clipse_arch }}"
-    dest: /usr/local/bin/clipse
-    remote_src: true
-    owner: root
-    group: root
-    mode: '0755'
+    - name: Create missing protected Clipse build roots
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - {path: /var/cache/dragonarchy, index: 5}
+        - {path: /var/cache/dragonarchy/clipse-source-v1, index: 6}
+        - {path: /usr/local/bin, index: 1}
+        - {path: /usr/local/lib, index: 2}
+      when: not packages_clipse_directories.results[item.index].stat.exists
 
-- name: Install checksum-pinned upstream Clipse license
-  ansible.builtin.get_url:
-    url: https://raw.githubusercontent.com/savedra1/clipse/95d666b6cd8cbaec22732d605bc838365f144617/LICENSE
-    checksum: sha256:7a2e32b86e825be38f8d6582261c0d60617e1cc2b8171ff6e5fed1e03a788638
-    dest: /usr/local/share/doc/clipse/LICENSE
-    owner: root
-    group: root
-    mode: '0644'
+    - name: Record the dedicated Clipse build owner
+      ansible.builtin.copy:
+        content: "dragonarchy-clipse-build-v1\n"
+        dest: /var/cache/dragonarchy/clipse-source-v1/owner
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Allocate a new private Clipse build job
+      ansible.builtin.tempfile:
+        path: /var/cache/dragonarchy/clipse-source-v1
+        prefix: job-
+        state: directory
+      register: packages_clipse_job
+
+    - name: Permit the isolated build identity to reach its job
+      ansible.builtin.file:
+        path: "{{ packages_clipse_job.path }}"
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Create the isolated unprivileged Clipse work directory
+      ansible.builtin.file:
+        path: "{{ packages_clipse_job.path }}/work"
+        state: directory
+        owner: dragonarchy-clipse-build
+        group: dragonarchy-clipse-build
+        mode: '0700'
+
+    - name: Download checksum-pinned official Go 1.24.7
+      ansible.builtin.get_url:
+        url: "https://go.dev/dl/go1.24.7.linux-{{ packages_clipse_go_arch }}.tar.gz"
+        checksum: "sha256:{{ packages_clipse_go_sha256 }}"
+        dest: "{{ packages_clipse_job.path }}/go.tar.gz"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Extract the official Go toolchain into this job
+      ansible.builtin.unarchive:
+        src: "{{ packages_clipse_job.path }}/go.tar.gz"
+        dest: "{{ packages_clipse_job.path }}"
+        remote_src: true
+        owner: root
+        group: root
+
+    - name: Check out the exact official Clipse source commit
+      become: true
+      become_user: dragonarchy-clipse-build
+      ansible.builtin.git:
+        repo: https://github.com/savedra1/clipse.git
+        version: 95d666b6cd8cbaec22732d605bc838365f144617
+        dest: "{{ packages_clipse_job.path }}/work/source"
+        update: false
+      environment:
+        HOME: "{{ packages_clipse_job.path }}/work"
+        GIT_CONFIG_NOSYSTEM: '1'
+        GIT_CONFIG_GLOBAL: /dev/null
+        GIT_TERMINAL_PROMPT: '0'
+
+    - name: Verify the exact source commit and clean checkout
+      become: true
+      become_user: dragonarchy-clipse-build
+      ansible.builtin.command:
+        argv: "{{ item }}"
+        chdir: "{{ packages_clipse_job.path }}/work/source"
+      loop:
+        - [/usr/bin/git, rev-parse, HEAD]
+        - [/usr/bin/git, status, --porcelain, --untracked-files=all]
+        - [/usr/bin/git, hash-object, go.sum]
+        - [/usr/bin/git, hash-object, go.mod]
+      register: packages_clipse_source_checks
+      changed_when: false
+      environment:
+        HOME: "{{ packages_clipse_job.path }}/work"
+        GIT_CONFIG_NOSYSTEM: '1'
+        GIT_CONFIG_GLOBAL: /dev/null
+
+    - name: Require pinned source and official go.sum
+      ansible.builtin.assert:
+        that:
+          - packages_clipse_source_checks.results[0].stdout == '95d666b6cd8cbaec22732d605bc838365f144617'
+          - packages_clipse_source_checks.results[1].stdout == ''
+          - packages_clipse_source_checks.results[2].stdout == '8ff71fc40964b41b06d14721af7b30c1de937475'
+          - packages_clipse_source_checks.results[3].stdout == 'b81dce063f24490e273f09b02268b7d906707e91'
+        fail_msg: "Clipse checkout or its official go.sum differs from the pinned source."
+
+    - name: Install the maintained pinned-source overlays
+      become: true
+      become_user: dragonarchy-clipse-build
+      ansible.builtin.copy:
+        src: "clipse-1.2.1/{{ item }}"
+        dest: "{{ packages_clipse_job.path }}/work/source/{{ item }}"
+        mode: '0644'
+      loop:
+        - config/history.go
+        - config/clear.go
+        - cmd/dragon_clear.go
+        - config/image.go
+        - handlers/common.go
+        - handlers/wayland.go
+        - shell/wayland.go
+        - display/ds.go
+        - display/wayland.go
+        - display/x11.go
+        - display/darwin.go
+
+    - name: Place the pinned caller changes in the private build job
+      ansible.builtin.copy:
+        src: clipse-1.2.1/callers.patch
+        dest: "{{ packages_clipse_job.path }}/callers.patch"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Apply the pinned caller changes in the unprivileged checkout
+      become: true
+      become_user: dragonarchy-clipse-build
+      ansible.builtin.command:
+        argv: [/usr/bin/git, apply, --whitespace=nowarn, "{{ packages_clipse_job.path }}/callers.patch"]
+        chdir: "{{ packages_clipse_job.path }}/work/source"
+      environment:
+        HOME: "{{ packages_clipse_job.path }}/work"
+        GIT_CONFIG_NOSYSTEM: '1'
+        GIT_CONFIG_GLOBAL: /dev/null
+
+    - name: Build Clipse Wayland with pinned Go and immutable module metadata
+      become: true
+      become_user: dragonarchy-clipse-build
+      ansible.builtin.command:
+        argv:
+          - "{{ packages_clipse_job.path }}/go/bin/go"
+          - build
+          - -mod=readonly
+          - -trimpath
+          - -buildvcs=false
+          - -tags=wayland
+          - -o
+          - "{{ packages_clipse_job.path }}/work/clipse"
+          - .
+        chdir: "{{ packages_clipse_job.path }}/work/source"
+      environment:
+        HOME: "{{ packages_clipse_job.path }}/work"
+        TMPDIR: "{{ packages_clipse_job.path }}/work"
+        GOCACHE: "{{ packages_clipse_job.path }}/work/gocache"
+        GOMODCACHE: "{{ packages_clipse_job.path }}/work/gomodcache"
+        GOPATH: "{{ packages_clipse_job.path }}/work/gopath"
+        GOPROXY: https://proxy.golang.org
+        GOSUMDB: sum.golang.org
+        GOPRIVATE: ''
+        GONOSUMDB: ''
+        GONOPROXY: ''
+        GOINSECURE: ''
+        GOFLAGS: ''
+        GOTOOLCHAIN: local
+        GOWORK: 'off'
+        GOENV: 'off'
+        CGO_ENABLED: '0'
+        PATH: /usr/bin:/bin
+
+    - name: Check that the official module metadata remained unchanged
+      become: true
+      become_user: dragonarchy-clipse-build
+      ansible.builtin.command:
+        argv: [/usr/bin/git, hash-object, "{{ item }}"]
+        chdir: "{{ packages_clipse_job.path }}/work/source"
+      loop: [go.sum, go.mod]
+      register: packages_clipse_module_after
+      changed_when: false
+      environment:
+        HOME: "{{ packages_clipse_job.path }}/work"
+        GIT_CONFIG_NOSYSTEM: '1'
+        GIT_CONFIG_GLOBAL: /dev/null
+
+    - name: Refuse changed dependency metadata
+      ansible.builtin.assert:
+        that:
+          - packages_clipse_module_after.results[0].stdout == '8ff71fc40964b41b06d14721af7b30c1de937475'
+          - packages_clipse_module_after.results[1].stdout == 'b81dce063f24490e273f09b02268b7d906707e91'
+        fail_msg: "Clipse's pinned go.sum or go.mod changed during the build; nothing will be published."
+
+    - name: Recheck the incumbent before publishing
+      ansible.builtin.import_tasks: clipse-preflight.yml
+
+    - name: Require the destination still to be fresh
+      ansible.builtin.assert:
+        that: not packages_clipse_owned | bool
+        fail_msg: "Clipse provider state changed during the build; preserve it for review."
+
+    - name: Create the dedicated Clipse provider record directory
+      ansible.builtin.file:
+        path: /usr/local/lib/dragon-clipse
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Preserve the pinned upstream Clipse license
+      ansible.builtin.copy:
+        src: "{{ packages_clipse_job.path }}/work/source/LICENSE"
+        dest: /usr/local/lib/dragon-clipse/LICENSE
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Allocate a root-owned executable publication file
+      ansible.builtin.tempfile:
+        path: /usr/local/bin
+        prefix: .dragon-clipse-
+        state: file
+      register: packages_clipse_publication
+
+    - name: Stage the built Clipse executable
+      ansible.builtin.copy:
+        src: "{{ packages_clipse_job.path }}/work/clipse"
+        dest: "{{ packages_clipse_publication.path }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Inspect the staged source-built executable
+      ansible.builtin.stat:
+        path: "{{ packages_clipse_publication.path }}"
+        follow: false
+        checksum_algorithm: sha256
+      register: packages_clipse_staged
+
+    - name: Publish only if no Clipse executable appeared
+      ansible.builtin.command:
+        argv: [/usr/bin/ln, -T, "{{ packages_clipse_publication.path }}", /usr/local/bin/clipse]
+
+    - name: Record the exact installed executable identity
+      ansible.builtin.copy:
+        content: "dragonarchy-clipse-source-v3\nsha256:{{ packages_clipse_staged.stat.checksum }}\n"
+        dest: /usr/local/lib/dragon-clipse/owner
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Remove only this job's staged executable link
+      ansible.builtin.file:
+        path: "{{ packages_clipse_publication.path }}"
+        state: absent

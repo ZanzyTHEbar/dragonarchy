@@ -39,6 +39,11 @@ class Closure(unittest.TestCase):
         self.actions = []
         values = dict(load("defaults/main.yml"), inventory_hostname="closure-host",
                       host_platform_family=exported.get("platform", "arch"),
+                      host_role="server", host_desktop_stack="none", display_manager="none",
+                      host_capabilities=[], host_gpu_stack=[],
+                      dotfiles_group_capability_map={}, dotfiles_group_gpu_map={},
+                      ansible_check_mode=False, dotfiles_target_user="fixture",
+                      dotfiles_target_home="/home/fixture",
                       host_profile_packages=["core_cli"], playbook_dir="/repo/infra/ansible/playbooks")
         values.update(overrides)
 
@@ -57,11 +62,13 @@ class Closure(unittest.TestCase):
                 return templar.evaluate_conditional(trust_as_template(expr))
             return templar.template("{{ " + expr + " }}")
 
-        # Only this role's assertion/fact/loop subset; all module actions are spies.
-        def tasks(filename):
-            for task in load("tasks/" + filename):
-                module = next(key for key in task if key.startswith("ansible.builtin."))
-                args = task[module]
+        # Interpret the role's control flow; external roles and module actions
+        # are spies, not real package or host operations.
+        def tasks(filename, entries=None):
+            for task in load("tasks/" + filename) if entries is None else entries:
+                module = next((key for key in task if key.startswith(
+                    ("ansible.builtin.", "community.general."))), None)
+                args = task[module] if module else None
                 items = render(task["loop"]) if "loop" in task else [None]
                 for item in items:
                     values["item"] = item
@@ -70,10 +77,17 @@ class Closure(unittest.TestCase):
                         when = [when]
                     if not all(condition(expr) for expr in when):
                         continue
-                    if module.endswith(".import_tasks"):
+                    if "block" in task:
+                        tasks(filename, task["block"])
+                    elif module.endswith(".import_tasks"):
                         tasks(args)
+                    elif module.endswith(".import_role"):
+                        self.actions.append(("preflight", args["name"]))
                     elif module.endswith(".assert"):
-                        for expr in args["that"]:
+                        expressions = args["that"]
+                        if isinstance(expressions, str):
+                            expressions = [expressions]
+                        for expr in expressions:
                             if not condition(expr):
                                 raise AssertionError(render(args.get("fail_msg", task["name"])))
                     elif module.endswith(".fail"):
@@ -81,18 +95,34 @@ class Closure(unittest.TestCase):
                     elif module.endswith(".set_fact"):
                         values.update(render(args))
                     elif module.endswith(".command"):
-                        self.actions.append("resolve")
-                        values[task["register"]] = {"stdout": json.dumps(exported)}
-                    elif module in ("ansible.builtin.package", "ansible.builtin.apt"):
+                        argv = render(args["argv"])
+                        if task.get("register") == "packages_manifest_plan_cmd":
+                            self.actions.append("resolve")
+                            values[task["register"]] = {"stdout": json.dumps(exported)}
+                        elif task.get("register") == "upgrade_uid":
+                            values["upgrade_uid"] = {"stdout": "1000"}
+                        elif task.get("register") == "upgrade_foreign":
+                            values["upgrade_foreign"] = {"rc": 1, "stdout": "", "stderr": ""}
+                        else:
+                            self.actions.append(("command", argv))
+                    elif module.endswith(".shell") and task.get("register") == "upgrade_paru":
+                        values["upgrade_paru"] = {"rc": 1, "stdout": ""}
+                    elif module.endswith(".stat") and task.get("register") == "packages_git_contract":
+                        values["packages_git_contract"] = {"results": [
+                            {"item": path, "stat": {"isreg": True, "executable": True}}
+                            for path in render(task["loop"])]}
+                        break
+                    elif module in ("community.general.pacman", "ansible.builtin.apt"):
                         self.actions.append((module, render(args["name"])))
                     elif module != "ansible.builtin.debug":
                         self.fail("Unexpected module: " + module)
         tasks("main.yml")
 
-    def rejected(self, exported, *diagnostics, **overrides):
+    def rejected(self, exported, *diagnostics, before_resolution=False, **overrides):
         with self.assertRaises(AssertionError) as error:
             self.run_tasks(exported, **overrides)
         self.assertTrue(all(action == "resolve" for action in self.actions), self.actions)
+        self.assertEqual(bool(self.actions), not before_resolution, self.actions)
         for diagnostic in diagnostics:
             self.assertIn(diagnostic, str(error.exception))
 
@@ -108,16 +138,23 @@ class Closure(unittest.TestCase):
     def test_report_override_is_rejected_even_without_pending(self):
         for tier in ("paru", "script"):
             with self.subTest(tier=tier):
-                self.rejected(plan(), "closure-host", "report", **{
+                self.rejected(plan(), "closure-host", "report", before_resolution=True, **{
                     "packages_pending_" + tier + "_policy": "report"})
                 self.assertEqual(self.actions, [])
 
     def test_native_action_order_and_platform(self):
-        for platform, manager, module in (("arch", "pacman", "package"),
-                                          ("debian", "apt", "apt")):
+        for platform, manager in (("arch", "pacman"), ("debian", "apt")):
             with self.subTest(platform=platform):
                 self.run_tasks(plan(platform, manager))
-                self.assertEqual(self.actions, ["resolve", ("ansible.builtin." + module, ["git"])])
+                preflights = [("preflight", "thermal_control"), ("preflight", "nfs_client")]
+                if platform == "arch":
+                    expected = ["resolve", *preflights,
+                                ("command", ["pacman", "-Syu", "--noconfirm"]),
+                                ("community.general.pacman", ["git"])]
+                else:
+                    expected = ["resolve", "resolve", *preflights,
+                                ("ansible.builtin.apt", ["git"])]
+                self.assertEqual(self.actions, expected)
 
     def test_malformed_plans_stop_before_install(self):
         paths = [(key,) for key in plan()]
@@ -136,7 +173,8 @@ class Closure(unittest.TestCase):
                         del parent[path[-1]]
                     else:
                         parent[path[-1]] = replacement
-                    self.rejected(exported, "closure-host", "core_cli")
+                    self.rejected(exported, "closure-host", "core_cli",
+                                  host_platform_family="arch")
 
     def test_inconsistent_or_invalid_content_is_rejected(self):
         changes = [(("platform",), "debian"), (("host",), "other"),
@@ -174,14 +212,27 @@ class Closure(unittest.TestCase):
         exported["by_manager"]["apt"] = ["ansible", "git"]
         exported["ansible_install"]["apt"] = ["ansible", "git"]
         self.run_tasks(exported, host_profile_packages=["core_cli", "dev"])
-        self.assertEqual(self.actions, ["resolve", ("ansible.builtin.apt", ["ansible", "git"])])
+        self.assertEqual(self.actions, ["resolve", "resolve",
+                                        ("preflight", "thermal_control"), ("preflight", "nfs_client"),
+                                        ("ansible.builtin.apt", ["ansible", "git"])])
 
     def test_resolver_is_controller_local_and_runs_in_check_mode(self):
         task = next(task for task in load("tasks/resolve.yml")
                     if task["name"].startswith("Resolve package plan"))
+        self.assertEqual(task.get("delegate_to"), "localhost")
         self.assertIs(task.get("become"), False)
         self.assertIs(task.get("check_mode"), False)
-        self.assertIn("--no-bootstrap", task["ansible.builtin.command"]["argv"])
+        argv = task["ansible.builtin.command"]["argv"]
+        self.assertIn("{{ packages_dotfiles_repo_root }}/scripts/install/export-package-plan.sh", argv)
+        self.assertIn("--host", argv)
+        self.assertIn("{{ inventory_hostname }}", argv)
+        root = ROLE.parents[3]
+        exporter = (root / "scripts/install/export-package-plan.sh").read_text()
+        manifest_lib = (root / "scripts/lib/manifest-toml.sh").read_text()
+        self.assertIn("manifest_yq_resolve_bin", exporter)
+        for text in (exporter, manifest_lib):
+            self.assertNotRegex(text, r"(?m)^[ \t]*(?:curl|wget|sudo)\s")
+            self.assertNotRegex(text, r"(?m)^[ \t]*(?:apt(?:-get)?|pacman)\s+-")
 
 
 if __name__ == "__main__":

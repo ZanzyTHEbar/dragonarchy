@@ -1,0 +1,101 @@
+---
+# Inspect only the native system path; personal terminfo remains unmanaged.
+- name: Inspect native terminfo parents without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: [/usr, /usr/share, /usr/share/terminfo, /usr/share/terminfo/x, /usr/share/terminfo/78]
+  register: packages_kitty_terminfo_parents
+
+- name: Refuse redirected or unsafe native terminfo parents
+  ansible.builtin.assert:
+    that: >-
+      (not item.stat.exists and not (item.stat.islnk | default(false)))
+      or (item.stat.isdir | default(false) and not (item.stat.islnk | default(false))
+          and item.stat.uid == 0 and not (item.stat.wgrp | default(false))
+          and not (item.stat.woth | default(false)))
+    fail_msg: "Preserve {{ item.item }}; native terminfo parent ownership needs reconciliation."
+  loop: "{{ packages_kitty_terminfo_parents.results }}"
+
+- name: Inspect existing system xterm-kitty candidates without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - /usr/share/terminfo/x/xterm-kitty
+    - /usr/share/terminfo/78/xterm-kitty
+  register: packages_kitty_terminfo_existing
+
+- name: Refuse an unsafe system xterm-kitty file
+  ansible.builtin.assert:
+    that: >-
+      (not item.stat.exists and not (item.stat.islnk | default(false)))
+      or (item.stat.isreg | default(false)
+          and not (item.stat.islnk | default(false))
+          and item.stat.uid == 0 and item.stat.nlink == 1
+          and not (item.stat.wgrp | default(false))
+          and not (item.stat.woth | default(false)))
+    fail_msg: "Preserve {{ item.item }}; explicit reconciliation is required."
+  loop: "{{ packages_kitty_terminfo_existing.results }}"
+
+- name: Read the existing system xterm-kitty package owner
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/pacman', '-Qqo', item.item] if host_platform_family == 'arch' else ['/usr/bin/dpkg-query', '--search', item.item] }}"
+  environment:
+    LC_ALL: C
+  register: packages_kitty_terminfo_owner
+  changed_when: false
+  check_mode: false
+  loop: "{{ packages_kitty_terminfo_existing.results }}"
+  when: item.stat.exists
+
+- name: Require the native kitty-terminfo package owner
+  ansible.builtin.assert:
+    that: >-
+      item.stdout | trim ==
+      ('kitty-terminfo' if host_platform_family == 'arch'
+       else 'kitty-terminfo: ' ~ item.item.item)
+    fail_msg: "Existing {{ item.item.item }} has a foreign owner; preserve it without adoption."
+  loop: "{{ packages_kitty_terminfo_owner.results }}"
+  when: not (item.skipped | default(false))
+
+- name: Read Debian package checksum coverage for system xterm-kitty
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg-query, --control-show, kitty-terminfo, md5sums]
+  register: packages_kitty_terminfo_checksums
+  changed_when: false
+  check_mode: false
+  when:
+    - host_platform_family == 'debian'
+    - packages_kitty_terminfo_existing.results | selectattr('stat.exists') | list | length > 0
+
+- name: Require Debian checksum coverage for system xterm-kitty
+  ansible.builtin.assert:
+    that: packages_kitty_terminfo_checksums.stdout is search('(?m)^[0-9a-fA-F]{32}  ' ~ (item.item[1:] | regex_escape) ~ '$')
+    fail_msg: "Native {{ item.item }} lacks package checksum coverage; preserve it for reconciliation."
+  loop: "{{ packages_kitty_terminfo_existing.results }}"
+  when:
+    - host_platform_family == 'debian'
+    - item.stat.exists
+
+- name: Verify existing native kitty-terminfo package contents
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/pacman', '-Qkk', 'kitty-terminfo'] if host_platform_family == 'arch' else ['/usr/bin/dpkg', '--verify', 'kitty-terminfo'] }}"
+  environment:
+    LC_ALL: C
+  register: packages_kitty_terminfo_verify
+  changed_when: false
+  check_mode: false
+  when: packages_kitty_terminfo_existing.results | selectattr('stat.exists') | list | length > 0
+
+- name: Refuse modified native kitty-terminfo contents
+  ansible.builtin.assert:
+    that:
+      - packages_kitty_terminfo_verify.rc == 0
+      - >-
+        (packages_kitty_terminfo_verify.stdout is search('0 altered files')
+         and packages_kitty_terminfo_verify.stderr | trim | length == 0)
+        if host_platform_family == 'arch'
+        else packages_kitty_terminfo_verify.stdout | trim | length == 0
+    fail_msg: "Native kitty-terminfo differs from package metadata; preserve it for reconciliation."
+  when: packages_kitty_terminfo_existing.results | selectattr('stat.exists') | list | length > 0

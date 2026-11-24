@@ -1,5 +1,8 @@
 # FireDragon Touchpad Gestures - Quick Start Guide
 
+The selected desktop direction uses Quiet Orbit and Hokum. Native gesture and
+session behavior remains unqualified.
+
 ## Managed Configuration
 
 The managed Hyprland Lua configuration declares native gestures. It does not install optional gesture plugins or generate a plugin loader.

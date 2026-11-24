@@ -15,7 +15,7 @@ echo "hyprlock running: $(pgrep -x hyprlock >/dev/null && echo "✅ YES" || echo
 # Check configuration files
 echo ""
 echo "📁 Configuration Files:"
-HYPRIDLE_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/config/hypridle.conf"
+HYPRIDLE_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hypridle.conf"
 HYPRLOCK_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprlock.conf"
 
 if [[ -f "$HYPRIDLE_CONF" ]]; then

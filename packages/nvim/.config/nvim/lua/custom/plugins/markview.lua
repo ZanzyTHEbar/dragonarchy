@@ -1,5 +1,5 @@
 -- In-buffer markdown preview with markview.nvim (not glow, not browser).
--- ponytail: do NOT lazy-load this plugin (upstream requirement) and do NOT
+-- Do NOT lazy-load this plugin (upstream requirement) and do NOT
 -- enable render-markdown.nvim alongside it (conceal/extmark fight).
 return {
   {

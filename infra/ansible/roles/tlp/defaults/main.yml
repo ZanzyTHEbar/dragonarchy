@@ -16,4 +16,5 @@ tlp_masked_services:
   - systemd-rfkill.service
   - systemd-rfkill.socket
 
-tlp_host_source_dir: "{{ playbook_dir | dirname | dirname | dirname }}/hosts"
+tlp_config_source: ""
+tlp_config_name: ""

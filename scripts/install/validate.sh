@@ -123,11 +123,6 @@ hyprland_component_available() {
                 || [[ -x "/usr/lib/xdg-desktop-portal-hyprland" ]] \
                 || [[ -f "/usr/lib/systemd/user/xdg-desktop-portal-hyprland.service" ]]
             ;;
-        hyprpolkitagent)
-            command_exists "$component" \
-                || [[ -x "/usr/libexec/hyprpolkitagent" ]] \
-                || [[ -f "/usr/lib/systemd/user/hyprpolkitagent.service" ]]
-            ;;
         *)
             command_exists "$component"
             ;;
@@ -219,8 +214,7 @@ check_modern_tools() {
         "fd"
         "zoxide"
         "direnv"
-        "age"
-        "sops"
+        "passage"
     )
 
     for tool in "${modern_tools[@]}"; do
@@ -377,38 +371,10 @@ check_ssh_config() {
 check_secrets() {
     section_info "Checking secrets management..."
 
-    ensure_validation_tier
-    # Check if age and sops are available
-    if command_exists age && command_exists sops; then
-        check_pass "Secrets management tools are available"
-        
-        # Check age keys
-        if [[ -f "$HOME/.config/sops/age/keys.txt" ]]; then
-            check_pass "Age keys are configured"
-        elif validation_tier_is_minimal || validation_is_ci; then
-            if validation_is_ci; then
-                check_pass "Age keys are optional in CI"
-            else
-            check_pass "Age keys are optional for headless profile"
-            fi
-        else
-            check_warn "Age keys not found"
-        fi
-        
-        # Check SOPS config
-        if [[ -f ".sops.yaml" ]]; then
-            check_pass "SOPS configuration exists"
-        elif validation_tier_is_minimal || validation_is_ci; then
-            if validation_is_ci; then
-                check_pass "SOPS configuration is optional in CI"
-            else
-            check_pass "SOPS configuration is optional for headless profile"
-            fi
-        else
-            check_warn "SOPS configuration not found"
-        fi
+    if command_exists passage; then
+        check_pass "Passage command is available"
     else
-        check_warn "Secrets management tools not available"
+        check_fail "Required Passage command is not available"
     fi
 }
 
@@ -571,19 +537,16 @@ validation_track_required_hyprland_tools() {
             printf '%s\n' \
                 "Hyprland" \
                 "hyprctl" \
-                "waybar" \
                 "hyprlock" \
                 "hypridle" \
                 "hyprpaper" \
                 "xdg-desktop-portal-hyprland" \
-                "uwsm" \
-                "hyprpolkitagent"
+                "uwsm"
             ;;
         ubuntu_hyprland_archive)
             printf '%s\n' \
                 "Hyprland" \
                 "hyprctl" \
-                "waybar" \
                 "hypridle" \
                 "hyprpaper" \
                 "xdg-desktop-portal-hyprland"
@@ -780,10 +743,10 @@ check_host_config() {
     if host_has_trait "$hosts_dir" "$host" "hyprland"; then
         check_pass "Host '${host}' has Hyprland trait"
 
-        if [[ -x "$HOME/.local/bin/start-polkit-agent" ]]; then
-            check_pass "Polkit launcher helper present: ~/.local/bin/start-polkit-agent"
+        if [[ -f "$HOME/.config/systemd/user/polkit-agent.service.d/provider.conf" ]]; then
+            check_pass "Polkit native provider declaration present"
         else
-            check_fail "Polkit launcher helper missing: ~/.local/bin/start-polkit-agent"
+            check_fail "Polkit native provider declaration missing"
         fi
 
         if [[ -f "$HOME/.config/systemd/user/polkit-agent.service" ]]; then

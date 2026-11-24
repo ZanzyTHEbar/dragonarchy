@@ -9,6 +9,17 @@
 
 set -euo pipefail
 
+# install-state.sh creates its state directory when sourced. Reject this retired
+# mode before sourcing libraries or performing any other installer work.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    for arg in "$@"; do
+        if [[ "$arg" == "--secrets-only" ]]; then
+            printf '%s\n' 'Error: --secrets-only is obsolete; this installer no longer sets up secrets.' >&2
+            exit 1
+        fi
+    done
+fi
+
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -60,8 +71,6 @@ HEADLESS_MODE=false
 RESET_PACKAGES=false
 # Fresh-machine mode: purge conflicting dotfile targets before stowing
 FRESH_MODE=false
-# SDDM theme to set during installation (empty = use default/interactive)
-SDDM_THEME=""
 # Pass-through flags for install-deps.sh (e.g., --cursor/--no-cursor)
 INSTALL_DEPS_FLAGS=()
 
@@ -86,21 +95,20 @@ OPTIONS:
     --host HOST             Setup for specific host (any hostname supported)
     --packages-only         Only install packages
     --dotfiles-only         Only setup dotfiles
-    --secrets-only          Only setup secrets
+    --secrets-only          Rejected: secrets setup is no longer provided
     --no-packages           Skip package installation
     --no-dotfiles           Skip dotfiles setup
     --no-secrets            Skip secrets setup
     --no-system-config      Skip system-level configuration (PAM, services, etc.)
     --no-theme              Skip theme refresh (plymouth)
-    --sddm-theme THEME      Set SDDM theme during installation (e.g., catppuccin-mocha-sky-sddm)
     --no-shell              Skip shell configuration
     --no-first-run          Skip first-run tasks (firewall, timezone, themes, welcome)
     --no-post-setup         Skip post-setup tasks
     --utilities             Symlink selected utilities to ~/.local/bin
     --no-utilities          Do not symlink utilities
     --bundle NAME           Install only package groups in a named bundle
-    --headless              Terminal-only install mode (defaults bundle to minimal)
-    --best-effort           Allow pkgsolve to install the satisfiable Debian subset
+    --headless              Terminal-only mode (defaults to minimal, core_only for fleet servers)
+    --best-effort           Rejected for Debian: selected packages are required
     --cursor                Force install Cursor editor (pass-through to deps installer)
     --no-cursor             Skip installing Cursor editor (pass-through to deps installer)
     --vendor-creative       Enable official vendor installers for opt-in creative apps
@@ -193,10 +201,8 @@ parse_args() {
                 shift
             ;;
             --secrets-only)
-                SECRETS_ONLY=true
-                INSTALL_PACKAGES=false
-                INSTALL_DOTFILES=false
-                shift
+                log_error "--secrets-only is obsolete; this installer no longer sets up secrets."
+                exit 1
             ;;
             --no-packages)
                 INSTALL_PACKAGES=false
@@ -218,14 +224,6 @@ parse_args() {
             --no-theme)
                 RUN_THEME=false
                 shift
-            ;;
-            --sddm-theme)
-                if [[ $# -lt 2 || "$2" == --* ]]; then
-                    log_error "--sddm-theme requires a theme name argument"
-                    exit 1
-                fi
-                SDDM_THEME="$2"
-                shift 2
             ;;
             --no-shell)
                 RUN_SHELL_CONFIG=false
@@ -297,16 +295,15 @@ reset_host_package_steps() {
 
 packages_sanity_ok() {
     local host="$1"
-    if [[ "$HEADLESS_MODE" == "true" && -n "${BUNDLE_NAME:-}" && "${BUNDLE_NAME}" == "minimal" ]]; then
+    if [[ "$HEADLESS_MODE" == "true" && ( "${BUNDLE_NAME:-}" == "minimal" || "${BUNDLE_NAME:-}" == "core_only" ) ]]; then
         command -v zsh >/dev/null 2>&1 || return 1
         command -v git >/dev/null 2>&1 || return 1
         command -v stow >/dev/null 2>&1 || return 1
         return 0
     fi
 
-    # On Hyprland hosts, waybar is a hard requirement for this setup.
+    # Retain the compositor check on supported archive tracks.
     if [[ -n "${host:-}" ]] && is_hyprland_host "$HOSTS_DIR" "$host" >/dev/null 2>&1; then
-        command -v waybar >/dev/null 2>&1 || return 1
         local provider_track
         provider_track="$(platform_provider_track "$(detect_platform)")"
         if platform_track_supports_hyprland_archive "$provider_track"; then
@@ -371,7 +368,7 @@ install_packages() {
     fi
 
     # Include installer logic fingerprint so changes to install-deps.sh invalidate cached "packages installed"
-    # (prevents stale state from hiding missing packages like waybar).
+    # (prevents stale state from hiding changes to installer logic).
     local install_script="$SCRIPTS_DIR/install/install-deps.sh"
     local installer_fingerprint="no-installer"
     if [[ -f "$install_script" ]]; then
@@ -427,13 +424,7 @@ install_packages() {
         # Ensure the script is executable
         chmod +x "$install_script"
 
-        # IMPORTANT: `install-deps.sh` runs setup scripts which may create dotfiles under ~/.config.
-        # When we intend to stow dotfiles in this run, we skip that phase and run it *after* stow
-        # so stow-managed files don't conflict with pre-created regular files.
         local deps_flags=("${INSTALL_DEPS_FLAGS[@]}")
-        if [[ "$INSTALL_DOTFILES" == "true" ]]; then
-            deps_flags+=("--no-setup")
-        fi
         if [[ -n "$BUNDLE_NAME" ]]; then
             deps_flags+=("--bundle" "$BUNDLE_NAME")
         fi
@@ -462,21 +453,8 @@ setup_utilities() {
     log_step "Setting up utilities (symlinking into ~/.local/bin)..."
     mkdir -p "$HOME/.local/bin"
 
-    local retired_netbird_link="$HOME/.local/bin/netbird-install"
-    local retired_netbird_target
-    if [[ -L "$retired_netbird_link" ]]; then
-        retired_netbird_target=$(readlink "$retired_netbird_link" || true)
-        if [[ "$retired_netbird_target" == "$SCRIPTS_DIR/utilities/netbird-install.sh" ]]; then
-            rm -f "$retired_netbird_link"
-            log_info "Removed retired netbird-install utility symlink; NetBird is Ansible-owned."
-        fi
-    fi
-
     declare -A util_map=(
         ["launch-clipse.sh"]="launch-clipse"
-        ["web-apps.sh"]="web-apps"
-        ["docker-dbs.sh"]="docker-dbs"
-        ["nfs.sh"]="nfs-utils"
     )
     
     for src in "${!util_map[@]}"; do
@@ -568,7 +546,7 @@ setup_dotfiles() {
             # Safety: never stow system-scoped packages into $HOME.
             # Packages are enabled by `.package`; system packages declare `scope=system` inside that file.
             if [[ -f "$PACKAGES_DIR/$package/.package" ]] && grep -Eq '^[[:space:]]*scope[[:space:]]*[:=][[:space:]]*system[[:space:]]*$' "$PACKAGES_DIR/$package/.package"; then
-                log_info "Skipping '$package' for user-level stow (scope=system; handled by stow-system.sh)"
+                log_info "Skipping '$package' for user-level stow (scope=system)"
                 continue
             fi
 
@@ -913,23 +891,6 @@ setup_host_config() {
 # Functions refresh_icon_cache, deploy_dragon_icons, deploy_icon_aliases,
 #   deploy_icon_png_fallbacks sourced from scripts/lib/icons.sh
 
-# Setup secrets management
-setup_secrets() {
-    if [[ "$SETUP_SECRETS" != "true" || "$SKIP_SECRETS" == "true" ]]; then
-        return 0
-    fi
-    
-    log_step "Setting up secrets management..."
-    
-    if [[ -x "$SCRIPTS_DIR/utilities/secrets.sh" ]]; then
-        "$SCRIPTS_DIR/utilities/secrets.sh" setup
-    else
-        log_warning "Secrets management script not found, skipping"
-    fi
-    
-    log_success "Secrets setup completed"
-}
-
 # Configure shell
 configure_shell() {
     log_step "Configuring shell..."
@@ -963,7 +924,6 @@ configure_shell() {
 # Post-setup tasks
 post_setup() {
     log_step "Running post-setup tasks..."
-    local should_reload_hyprland="false"
     
     # Create symlinks for compatibility
     if [[ ! -L "$HOME/.zshrc" && -f "$HOME/.zshrc" ]]; then
@@ -978,32 +938,6 @@ post_setup() {
         source "$HOME/.zshrc" 2>/dev/null || true
     fi
     
-    # Install additional tools
-    if [[ -x "$SCRIPTS_DIR/install/setup/post-install.sh" ]]; then
-        log_info "Running post-installation script..."
-        "$SCRIPTS_DIR/install/setup/post-install.sh"
-    fi
-    
-    
-    #bash "$SCRIPTS_DIR/theme-manager/theme-set" "tokyo-night"
-    if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
-        should_reload_hyprland="true"
-    fi
-
-    bash "$SCRIPTS_DIR/install/setup/keyboard.sh"
-
-    # keyboard.sh writes a runtime-owned include file. If install runs from inside
-    # an existing Hyprland session, reload so the compositor picks up the new file
-    # and clears any stale "source ... found no match" parse error.
-    if [[ "$should_reload_hyprland" == "true" ]]; then
-        log_info "Reloading Hyprland configuration..."
-        if hyprctl reload >/dev/null 2>&1; then
-            log_success "Hyprland configuration reloaded"
-        else
-            log_warning "Failed to reload Hyprland configuration"
-        fi
-    fi
-     
     log_success "Post-setup tasks completed"
 }
 
@@ -1047,13 +981,6 @@ show_completion() {
     echo "  3. Customize settings as needed"
     echo
     
-    if [[ "$SETUP_SECRETS" == "true" ]]; then
-        log_info "Secrets management:"
-        echo "  • Use './scripts/utilities/secrets.sh --help' for secrets management"
-        echo "  • Configure age keys if not already done"
-        echo
-    fi
-    
     log_info "For updates and maintenance:"
     echo "  • Use './scripts/install/update.sh' to update packages and configs"
     echo "  • Use './scripts/install/validate.sh' to check system health"
@@ -1083,7 +1010,10 @@ main() {
     fi
 
     if [[ "$HEADLESS_MODE" == "true" && -z "$BUNDLE_NAME" ]]; then
-        BUNDLE_NAME="minimal"
+        case "$HOST" in
+            microdragon|opencode-runtime) BUNDLE_NAME="core_only" ;;
+            *) BUNDLE_NAME="minimal" ;;
+        esac
         log_info "Headless mode enabled: defaulting package bundle to '$BUNDLE_NAME'"
     fi
     
@@ -1093,11 +1023,11 @@ main() {
     install_packages
     setup_dotfiles
 
-    # Run setup orchestration after dotfiles are stowed so setup scripts don't create conflicting files
-    # which would block stow on first run.
+    # Preserve the guarded legacy post-Stow setup until managed cutover is
+    # qualified; managed provisioning does not use this entrypoint.
     if [[ "$PACKAGES_ONLY" != "true" && "$DOTFILES_ONLY" != "true" && "$SECRETS_ONLY" != "true" ]]; then
         if [[ -x "$SCRIPTS_DIR/install/setup.sh" ]]; then
-            log_info "Running setup orchestration (post-stow)..."
+            log_info "Running legacy setup orchestration (post-stow)..."
             local setup_args=()
             if [[ "$HEADLESS_MODE" == "true" ]]; then
                 setup_args+=("--headless")
@@ -1124,69 +1054,6 @@ main() {
         log_info "Setting plymouth theme..."
         bash "$SCRIPTS_DIR/theme-manager/refresh-plymouth" -y
         
-        # Setup SDDM themes if SDDM is installed
-        if [[ -n "${HOST:-}" ]] && is_sddm_host "$HOSTS_DIR" "$HOST" && command -v sddm >/dev/null 2>&1; then
-            if dotfiles_system_owner_is_ansible; then
-                log_info "Skipping legacy SDDM theme writes because DOTFILES_SYSTEM_OWNER=ansible"
-            else
-                log_info "Setting up SDDM themes..."
-                if [[ -x "$SCRIPTS_DIR/theme-manager/refresh-sddm" ]]; then
-                    bash "$SCRIPTS_DIR/theme-manager/refresh-sddm" -y
-
-                    if [[ -x "$SCRIPTS_DIR/theme-manager/sddm-set" ]]; then
-                        local sddm_theme_to_set="$SDDM_THEME"
-                        local sddm_themes_dir="$PACKAGES_DIR/sddm/usr/share/sddm/themes"
-
-                        # If --sddm-theme was given, validate it
-                        if [[ -n "$sddm_theme_to_set" ]]; then
-                            if [[ ! -d "$sddm_themes_dir/$sddm_theme_to_set" ]]; then
-                                log_error "SDDM theme '$sddm_theme_to_set' not found in $sddm_themes_dir"
-                                log_info "Available themes:"
-                                find "$sddm_themes_dir" -mindepth 1 -maxdepth 1 -type d -printf "  %f\n" 2>/dev/null | sort
-                                log_warning "Falling back to default SDDM theme: catppuccin-mocha-sky-sddm"
-                                sddm_theme_to_set="catppuccin-mocha-sky-sddm"
-                            fi
-                        fi
-
-                        # Interactive selection if no theme specified and gum is available
-                        if [[ -z "$sddm_theme_to_set" ]] && [[ -t 0 ]] && command -v gum >/dev/null 2>&1; then
-                            local -a available_themes=()
-                            while IFS= read -r d; do
-                                available_themes+=("$(basename "$d")")
-                            done < <(find "$sddm_themes_dir" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort)
-
-                            if [[ ${#available_themes[@]} -gt 0 ]]; then
-                                log_info "Select an SDDM theme (or press Ctrl-C to keep current):"
-                                local chosen
-                                chosen=$(printf '%s\n' "${available_themes[@]}" | gum choose --header="Select SDDM theme") || true
-                                if [[ -n "$chosen" ]]; then
-                                    sddm_theme_to_set="$chosen"
-                                fi
-                            fi
-                        fi
-
-                        # Fall back to default if still unset and no theme configured
-                        if [[ -z "$sddm_theme_to_set" ]] && [[ ! -f /etc/sddm.conf.d/10-theme.conf ]]; then
-                            sddm_theme_to_set="catppuccin-mocha-sky-sddm"
-                            log_info "No SDDM theme specified; using default: $sddm_theme_to_set"
-                        fi
-
-                        if [[ -n "$sddm_theme_to_set" ]]; then
-                            log_info "Setting SDDM theme to $sddm_theme_to_set..."
-                            bash "$SCRIPTS_DIR/theme-manager/sddm-set" "$sddm_theme_to_set"
-                        else
-                            log_info "SDDM theme already configured, skipping..."
-                        fi
-                    fi
-                else
-                    log_warning "refresh-sddm script not found, skipping SDDM theme setup"
-                fi
-            fi
-        elif [[ -n "${HOST:-}" ]] && is_sddm_host "$HOSTS_DIR" "$HOST"; then
-            log_info "SDDM not installed, skipping SDDM theme setup"
-        else
-            log_info "Host is not opted into SDDM, skipping SDDM theme setup"
-        fi
     else
         log_info "Skipping theme refresh (--no-theme)"
     fi
@@ -1208,7 +1075,6 @@ main() {
     fi
     
     setup_utilities
-    setup_secrets
     validate_installation
     
     # System configuration (requires root)

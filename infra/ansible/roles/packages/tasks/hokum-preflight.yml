@@ -1,0 +1,68 @@
+---
+- name: Require the selected Hokum source provider platform before package mutation
+  ansible.builtin.assert:
+    that:
+      - ansible_system == 'Linux'
+      - ansible_architecture in ['x86_64', 'aarch64']
+      - host_desktop_stack | default('none') == 'hyprland'
+      - "'hyprland_session' in packages_manifest_resolved_groups"
+      - ansible_os_family == {'arch':'Archlinux', 'debian':'Debian'}[host_platform_family]
+      - >-
+        host_platform_family == 'arch'
+        or (ansible_distribution == 'Ubuntu' and ansible_distribution_version == '26.04')
+    fail_msg: >-
+      Selected Hokum 0.1.3 plus the required notification-center patch supports
+      native Arch-family or Ubuntu 26.04 Hyprland desktops on x86_64/aarch64.
+      The locked Rune/image dependencies require Rust >= 1.88; Debian 13's
+      default 1.85 is not an admitted build provider. No legacy release fallback.
+
+- name: Inspect Hokum installation directories without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - /usr/local/lib
+    - /usr/local/lib/dragon-hokum
+    - /usr/local/share
+    - /usr/local/share/doc
+    - /usr/local/share/doc/dragon-hokum
+    - /var/cache/dragonarchy
+    - /var/cache/dragonarchy/hokum
+  register: packages_hokum_directories
+
+- name: Refuse redirected or foreign Hokum installation directories
+  ansible.builtin.assert:
+    that: >-
+      not item.stat.exists or
+      (item.stat.isdir | default(false) and not (item.stat.islnk | default(false))
+       and item.stat.uid == 0 and not (item.stat.wgrp | default(false))
+       and not (item.stat.woth | default(false)))
+    fail_msg: "Hokum provider directory {{ item.item }} must be an unredirected root-owned, non-writable directory."
+  loop: "{{ packages_hokum_directories.results }}"
+
+- name: Inspect the dedicated Hokum ownership declaration
+  ansible.builtin.stat:
+    path: /usr/local/lib/dragon-hokum/.dragonarchy-owner
+    follow: false
+  register: packages_hokum_marker
+
+- name: Refuse adoption of an unknown dedicated Hokum installation
+  ansible.builtin.assert:
+    that: >-
+      not packages_hokum_directories.results[1].stat.exists or
+      (packages_hokum_marker.stat.isreg | default(false)
+       and not (packages_hokum_marker.stat.islnk | default(false))
+       and packages_hokum_marker.stat.uid == 0)
+    fail_msg: "Existing dragon-hokum directory has no managed owner; reconcile it explicitly before installation."
+
+- name: Read the existing Hokum provider owner
+  ansible.builtin.slurp:
+    src: /usr/local/lib/dragon-hokum/.dragonarchy-owner
+  register: packages_hokum_owner
+  when: packages_hokum_directories.results[1].stat.exists
+
+- name: Require the exact Hokum provider owner
+  ansible.builtin.assert:
+    that: (packages_hokum_owner.content | b64decode) == 'dragonarchy-hokum-source-v1\n'
+    fail_msg: "The dedicated Hokum installation has a different owner; no overwrite or adoption is authorized."
+  when: packages_hokum_directories.results[1].stat.exists

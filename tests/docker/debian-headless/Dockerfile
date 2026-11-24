@@ -62,5 +62,5 @@ RUN test -f .artifacts/pkgsolve/debian/headless-minimal/resolve/plan.lock.json \
     && jq -e '.status == "satisfiable" or .status == "partially_satisfiable"' \
         .artifacts/pkgsolve/debian/headless-minimal/verify/plan.lock.json >/dev/null
 
-RUN bash -lc 'scripts/install/validate.sh --host headless --json | tee /tmp/validate.json' \
+RUN bash -o pipefail -lc 'scripts/install/validate.sh --host headless --json | tee /tmp/validate.json' \
     && jq -e '.failed == 0' /tmp/validate.json >/dev/null

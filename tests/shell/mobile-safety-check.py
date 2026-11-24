@@ -45,6 +45,9 @@ class MobileSafety(unittest.TestCase):
             link.write_text("replaced link")
             added = widgets / "03-agent-status.owl"
             added.write_text("newly deployed")
+            added_style = home / ".config/omalauncher/style/style.toml"
+            added_style.parent.mkdir(parents=True)
+            added_style.write_text("newly deployed")
             result = run("rollback.sh")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(original.read_text(), "new", "Plan must not mutate")
@@ -54,6 +57,7 @@ class MobileSafety(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(original.stat().st_mode), 0o640)
             self.assertEqual(os.readlink(link), "01-device-status.owl")
             self.assertFalse(added.exists())
+            self.assertFalse(added_style.exists())
             self.assertEqual(neighbor.read_text(), "unmanaged")
             result = run("rollback.sh", "--mode", "apply")
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -115,7 +119,8 @@ class MobileSafety(unittest.TestCase):
             package.mkdir(parents=True)
             (package / "file").write_text("fixture\n")
             (repo / "infra/chezmoi/host-selection.json").write_text(json.dumps({
-                "inventory_hostname": "desktop", "host_desktop_stack": "none"}))
+                "inventory_hostname": "desktop", "host_desktop_stack": "none",
+                "host_capabilities": []}))
             for name in ("git-ssh", "session-zsh"):
                 (manifests / (name + ".manifest")).touch()
             (manifests / "devtools-core.manifest").write_text(

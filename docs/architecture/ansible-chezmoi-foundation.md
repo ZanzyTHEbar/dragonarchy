@@ -109,8 +109,8 @@ The current execution entrypoint remains intentionally simple:
   1. `base`, `packages`, `users`
   2. `sddm`, then `hyprland`
   3. `fingerprint`, `nvidia`, `intel_gpu`, `amd_gpu`
-  4. `tlp`, `resolved`, `netbird`, `openfortivpn`, `aio-cooler`
-  5. `desktop_services`
+  4. `tlp`, `resolved`, `openfortivpn`, `aio-cooler`
+  5. `keyboard`, `desktop_services`, `thermal_control`, `samba_usershare`, `nfs_client` when selected
   6. Plays imported from `edge-cases.yml`, then `bootvine.yml`
 
 ## Design constraints

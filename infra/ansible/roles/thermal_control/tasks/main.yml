@@ -1,0 +1,35 @@
+---
+- name: Recheck selected provider and incumbent ownership after canonical packages
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Require the selected PPD native unit after package convergence
+  ansible.builtin.assert:
+    that:
+      - "'LoadState=loaded' in thermal_control_ppd_unit.stdout_lines"
+    fail_msg: Selected native PPD provider is missing after canonical package convergence.
+  when: thermal_control_backend == 'ppd'
+
+- name: Enable only the explicitly selected native PPD owner
+  ansible.builtin.systemd_service:
+    name: power-profiles-daemon.service
+    enabled: true
+    state: started
+  when: thermal_control_backend == 'ppd'
+
+- name: Create system-owned desktop provider input directory
+  ansible.builtin.file:
+    path: /etc/dragonarchy
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: thermal_control_backend != 'none'
+
+- name: Declare desktop control backend without writing personal or native saved preferences
+  ansible.builtin.copy:
+    dest: /etc/dragonarchy/thermal-control.json
+    content: "{{ {'backend': thermal_control_backend, 'aio': thermal_control_aio, 'battery': thermal_control_battery} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  when: thermal_control_backend != 'none'

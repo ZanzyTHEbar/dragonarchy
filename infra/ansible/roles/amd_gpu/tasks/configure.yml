@@ -100,6 +100,18 @@
   loop: "{{ amd_gpu_managed_files.polkit_rules }}"
   when: amd_gpu_managed_files.polkit_rules | length > 0
 
+- name: Publish the selected CoreCtrl policy without adopting an incumbent
+  ansible.builtin.script:
+    cmd: >-
+      {{ (role_path ~ '/files/corectrl-policy.py') | quote }} apply
+      {{ lookup('ansible.builtin.file', amd_gpu_role_files_root ~ '/etc/polkit-1/rules.d/90-corectrl.rules', rstrip=False) | b64encode | quote }}
+    executable: python3
+  register: amd_gpu_corectrl_publication
+  changed_when: (amd_gpu_corectrl_publication.stdout | from_json).changed | bool
+  when:
+    - amd_gpu_corectrl_policy
+    - not ansible_check_mode
+
 - name: Ensure Limine drop-in directory exists
   ansible.builtin.file:
     path: /etc/limine-entry-tool.d

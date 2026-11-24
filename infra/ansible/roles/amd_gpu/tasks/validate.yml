@@ -4,18 +4,35 @@
     that:
       - amd_gpu_enabled | bool
       - host_platform_family is defined
-      - host_platform_family in amd_gpu_packages_by_platform
+      - host_platform_family == 'arch'
       - host_gpu_stack is defined
       - "'amd-gpu' in host_gpu_stack"
-      - inventory_hostname in amd_gpu_packages_by_platform[host_platform_family]
-      - inventory_hostname in amd_gpu_managed_files_by_host
+      - amd_gpu_managed_files is mapping
+      - amd_gpu_host_payload_root is string
+      - amd_gpu_host_payload_root | length > 0
+      - "['modprobe', 'services', 'polkit_rules', 'bootloader_dropins'] | difference(amd_gpu_managed_files.keys() | list) | length == 0"
     fail_msg: >-
       Host '{{ inventory_hostname }}' does not satisfy the AMD GPU tranche-4 contract.
 
+- name: Require an explicit CoreCtrl policy only for the selected tools capability
+  ansible.builtin.assert:
+    that:
+      - amd_gpu_corectrl_policy is boolean
+      - "not amd_gpu_corectrl_policy or 'amd_gpu_tools' in (host_capabilities | default([]))"
+      - amd_gpu_managed_files.polkit_rules | type_debug == 'list'
+      - amd_gpu_managed_files.polkit_rules | select('match', '^[A-Za-z0-9][A-Za-z0-9_.-]*[.]rules$') | list | length == amd_gpu_managed_files.polkit_rules | length
+      - "'90-corectrl.rules' not in amd_gpu_managed_files.polkit_rules"
+      - >-
+        not amd_gpu_corectrl_policy or
+        ('hardware_amd_gpu_tools' in (packages_manifest_resolved_groups | default([])) and
+         'corectrl' in (resolved_package_list_pacman | default([])))
+    fail_msg: >-
+      CoreCtrl policy requires the explicit amd_gpu_tools capability and its
+      resolved native package. Its rule must not use the generic polkit writer.
+
 - name: Set AMD GPU host payload root
   ansible.builtin.set_fact:
-    amd_gpu_role_files_root: "{{ amd_gpu_host_source_dir }}/{{ inventory_hostname }}"
-    amd_gpu_managed_files: "{{ amd_gpu_managed_files_by_host[inventory_hostname] }}"
+    amd_gpu_role_files_root: "{{ amd_gpu_host_payload_root }}"
 
 - name: Assert AMD GPU declares at least one modprobe source
   ansible.builtin.assert:
@@ -90,6 +107,10 @@
       '{{ amd_gpu_role_files_root }}/etc/polkit-1/rules.d/{{ item.item }}'.
   loop: "{{ amd_gpu_polkit_source_stats.results }}"
   when: amd_gpu_managed_files.polkit_rules | length > 0
+
+- name: Inspect the selected CoreCtrl rule source and target ownership
+  ansible.builtin.import_tasks: corectrl-preflight.yml
+  when: amd_gpu_corectrl_policy
 
 - name: Check declared AMD GPU bootloader drop-in sources
   ansible.builtin.stat:

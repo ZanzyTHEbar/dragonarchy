@@ -44,32 +44,46 @@
     that:
       - host_role in group_names
       - host_platform_family in group_names
-      - host_desktop_stack == 'none' or host_desktop_stack in group_names
     fail_msg: >-
       Host '{{ inventory_hostname }}' inventory group placement is not aligned with its declared role/platform/desktop metadata.
 
-- name: Assert SDDM group is aligned with display-manager metadata
+- name: Assert display manager is explicit and compatible with the desktop
   ansible.builtin.assert:
     that:
-      - ((display_manager | default('none')) == 'sddm') == ('sddm' in group_names)
+      - display_manager in ['none', 'sddm']
+      - display_manager != 'sddm' or host_desktop_stack == 'hyprland'
     fail_msg: >-
-      Host '{{ inventory_hostname }}' has SDDM display-manager/group drift.
+      Host '{{ inventory_hostname }}' has an unsupported display-manager/desktop combination.
 
-- name: Assert capability groups are aligned with host_capabilities
+- name: Require explicit typed capability and GPU declarations
   ansible.builtin.assert:
     that:
-      - ((item.key in host_capabilities) == (item.value in group_names))
+      - host_capabilities | type_debug == 'list'
+      - host_capabilities | select('string') | list | length == host_capabilities | length
+      - host_capabilities | unique | length == host_capabilities | length
+      - host_gpu_stack | type_debug == 'list'
+      - host_gpu_stack | select('string') | list | length == host_gpu_stack | length
+      - host_gpu_stack | unique | length == host_gpu_stack | length
     fail_msg: >-
-      Host '{{ inventory_hostname }}' has capability/group drift for '{{ item.key }}' and inventory group '{{ item.value }}'.
+      Host '{{ inventory_hostname }}' must declare capability and GPU lists without duplicates.
+
+- name: Reject manually assigned capability groups that contradict inventory
+  ansible.builtin.assert:
+    that: item.value not in group_names or item.key in host_capabilities
+    fail_msg: "Host '{{ inventory_hostname }}' has an inconsistent {{ item.value }} role selector."
   loop: "{{ dotfiles_group_capability_map | dict2items }}"
 
-- name: Assert GPU groups are aligned with host_gpu_stack
+- name: Reject manually assigned GPU groups that contradict inventory
+  ansible.builtin.assert:
+    that: item.value not in group_names or item.key in host_gpu_stack
+    fail_msg: "Host '{{ inventory_hostname }}' has an inconsistent {{ item.value }} GPU selector."
+  loop: "{{ dotfiles_group_gpu_map | dict2items }}"
+
+- name: Reject inconsistent desktop and display-manager role selectors
   ansible.builtin.assert:
     that:
-      - ((item.key in host_gpu_stack) == (item.value in group_names))
-    fail_msg: >-
-      Host '{{ inventory_hostname }}' has gpu-stack/group drift for '{{ item.key }}' and inventory group '{{ item.value }}'.
-  loop: "{{ dotfiles_group_gpu_map | dict2items }}"
+      - "'hyprland' not in group_names or host_desktop_stack == 'hyprland'"
+      - "'sddm' not in group_names or display_manager == 'sddm'"
 
 - name: Assert ownership boundaries are pinned
   ansible.builtin.assert:

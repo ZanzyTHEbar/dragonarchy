@@ -1,0 +1,14 @@
+---
+# Latest official stable release re-resolved from GitHub's release/tag APIs.
+# The dev branch is newer but includes unrelated sound/Bluetooth owners.
+packages_hokum_revision: 541ce948545c3084dd84dbb3c4b9f694b90ef4dc
+packages_hokum_source_sha256: 6d7bdfcbe3af6183dc6797e5d9297811fa73843e57901d7b3e1b16c807e57939
+packages_hokum_lock_sha256: f07ff3d28c4dee0ec5541ffbc2e669d084c95477a9c36176a3817e6faaf3d0fe
+# Cargo.toml and Cargo.lock pin Rune, rune-kit and the theme to this revision.
+packages_hokum_rune_revision: c1fd012dd191ea8cc3d4d1c038be455fe4f72298
+packages_hokum_patch_sha256: "{{ lookup('ansible.builtin.file', role_path ~ '/files/hokum/notification-center.patch', rstrip=false) | hash('sha256') }}"
+packages_hokum_reader_sha256: "{{ lookup('ansible.builtin.file', role_path ~ '/files/hokum/managed-theme.rs', rstrip=false) | hash('sha256') }}"
+packages_hokum_build_id: "{{ packages_hokum_revision }}-{{ packages_hokum_patch_sha256 }}-{{ packages_hokum_reader_sha256 }}"
+packages_hokum_source_root: "/var/cache/dragonarchy/hokum/{{ packages_hokum_build_id }}"
+packages_hokum_source: "{{ packages_hokum_source_root }}/hokum-{{ packages_hokum_revision }}"
+packages_hokum_build_root: "/var/cache/dragonarchy/hokum/build/{{ packages_hokum_build_id }}"

@@ -1,7 +1,7 @@
 ---
 - name: Check installed TLP config
   ansible.builtin.stat:
-    path: "/etc/tlp.d/01-{{ inventory_hostname }}.conf"
+    path: "/etc/tlp.d/{{ tlp_config_name }}"
   register: tlp_installed_config
 
 - name: Check vendor TLP power-transition and sleep integration

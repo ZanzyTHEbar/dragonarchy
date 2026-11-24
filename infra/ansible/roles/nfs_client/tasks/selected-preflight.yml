@@ -1,0 +1,112 @@
+---
+- name: Require Linux systemd and the selected canonical native provider
+  ansible.builtin.assert:
+    that:
+      - ansible_system == 'Linux'
+      - ansible_service_mgr == 'systemd'
+      - host_platform_family in ['arch', 'debian']
+      - ansible_os_family == {'arch':'Archlinux', 'debian':'Debian'}[host_platform_family]
+      - nfs_client_provider == {'arch':'nfs-utils', 'debian':'nfs-common'}[host_platform_family]
+      - nfs_client_provider in (resolved_package_list_pacman + resolved_package_list_apt)
+      - nfs_client_mounts | length > 0
+      - nfs_client_mounts | select('mapping') | list | length == nfs_client_mounts | length
+    fail_msg: NFS client requires declared mounts and its repo-native package plan on Linux systemd.
+
+- name: Inspect the provider native client target before package activation
+  ansible.builtin.command:
+    argv: [/usr/bin/systemctl, show, nfs-client.target, "--property=LoadState,FragmentPath,SourcePath,DropInPaths"]
+  register: nfs_client_native_target
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Refuse overridden or nonnative provider client targets
+  ansible.builtin.assert:
+    that:
+      - nfs_client_native_target.rc == 0 or (nfs_client_native_target.rc in [1, 4] and 'LoadState=not-found' in nfs_client_native_target.stdout_lines)
+      - "'DropInPaths=' in nfs_client_native_target.stdout_lines"
+      - "'SourcePath=' in nfs_client_native_target.stdout_lines"
+      - >-
+        ('LoadState=not-found' in nfs_client_native_target.stdout_lines and
+         'FragmentPath=' in nfs_client_native_target.stdout_lines) or
+        ('LoadState=loaded' in nfs_client_native_target.stdout_lines and
+         ('FragmentPath=/usr/lib/systemd/system/nfs-client.target' in nfs_client_native_target.stdout_lines or
+          'FragmentPath=/lib/systemd/system/nfs-client.target' in nfs_client_native_target.stdout_lines))
+    fail_msg: Only the distro-native unmodified NFS client target is admitted; no unmasking or service fallback.
+
+- name: Require explicit typed mount fields
+  ansible.builtin.assert:
+    that:
+      - "item.keys() | list | sort == ['destination', 'export', 'options', 'server', 'state']"
+      - item.server is string
+      - item.export is string
+      - item.destination is string
+      - item.options | type_debug == 'list'
+      - item.options | select('string') | list | length == item.options | length
+      - item.state in ['present', 'absent']
+    fail_msg: Each NFS declaration requires exactly server/export/destination/options/state.
+  loop: "{{ nfs_client_mounts }}"
+
+- name: Bound paths and option tuning without inventing escaping or discovery
+  ansible.builtin.assert:
+    that:
+      - item.server is match('^[A-Za-z0-9][A-Za-z0-9.-]*$') or item.server is match('^\[[0-9A-Fa-f:]+\]$')
+      - item.export is match('^/([A-Za-z0-9_-][A-Za-z0-9_.-]*/)*([A-Za-z0-9_-][A-Za-z0-9_.-]*)?$')
+      - item.destination is match('^/mnt/[A-Za-z0-9_][A-Za-z0-9_.-]*$')
+      - item.destination | length < 180
+      - item.options | unique | length == item.options | length
+      - item.options | reject('match', '^(ro|rw|hard|soft|softerr|softreval|nofail|fail|auto|noauto|_netdev|bg|fg|vers=.*|nfsvers=.*|proto=.*|x-.*)$') | list | length == item.options | length
+      - item.options | select('match', '^(async|sync|noatime|actimeo=[0-9]+|cto|nocto|rsize=[0-9]+|wsize=[0-9]+|nconnect=[0-9]+|timeo=[0-9]+|retrans=[0-9]+|lookupcache=(all|positive|none)|sec=(sys|krb5|krb5i|krb5p))$') | list | length == item.options | length
+    fail_msg: >-
+      NFS requires literal safe server/export fields and a direct /mnt child
+      (no home paths, specifiers, whitespace or nested automounts). Options tune
+      the mandatory NFS4.1 TCP hard/nofail/on-demand policy, never override it.
+  loop: "{{ nfs_client_mounts }}"
+
+- name: Require unique destinations
+  ansible.builtin.assert:
+    that:
+      - nfs_client_mounts | map(attribute='destination') | unique | length == nfs_client_mounts | length
+
+- name: Inspect root-owned catalog directory without following links
+  ansible.builtin.stat:
+    path: /etc/dragonarchy-nfs-client.d
+    follow: false
+  register: nfs_client_catalog_dir
+
+- name: Refuse unknown catalog directory ownership
+  ansible.builtin.assert:
+    that:
+      - >-
+        not nfs_client_catalog_dir.stat.exists or
+        (nfs_client_catalog_dir.stat.isdir | default(false) and
+         not nfs_client_catalog_dir.stat.islnk | default(false) and
+         nfs_client_catalog_dir.stat.uid == 0 and
+         nfs_client_catalog_dir.stat.mode == '0700')
+
+- name: Read native fstab target metadata without editing or marker parsing
+  ansible.builtin.command:
+    argv: [/usr/bin/findmnt, --fstab, --list, --json, --output, TARGET]
+  register: nfs_client_fstab
+  changed_when: false
+  check_mode: false
+  failed_when: nfs_client_fstab.rc not in [0, 1] or nfs_client_fstab.stderr | length > 0
+
+- name: Read kernel target metadata without accessing mount directories
+  ansible.builtin.command:
+    argv: [/usr/bin/findmnt, --kernel, --list, --json, --output, TARGET]
+  register: nfs_client_kernel
+  changed_when: false
+  check_mode: false
+
+- name: Initialize checked NFS plan
+  ansible.builtin.set_fact:
+    nfs_client_plan: []
+
+# All declarations are checked before the package role or this role writes.
+- name: Check exact unit, catalog and active-target ownership
+  ansible.builtin.include_tasks: mount-preflight.yml
+  loop: "{{ nfs_client_mounts }}"
+  loop_control:
+    loop_var: nfs_mount
+    label: "{{ nfs_mount.destination }}"

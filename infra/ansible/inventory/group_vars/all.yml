@@ -4,6 +4,8 @@ dotfiles_architecture:
   user_owner: chezmoi
   no_fallbacks: true
 
+display_manager: none
+
 dotfiles_supported_os_families:
   - Archlinux
   - Debian
@@ -19,8 +21,7 @@ dotfiles_supported_distribution_families:
 dotfiles_group_capability_map:
   tlp: tlp
   fingerprint: fingerprint
-  netbird: netbird
-  fortinet_vpn: fortinet_vpn
+  resolved: resolved
   asus: asus
   hibernation: hibernation
   aio-cooler: aio_cooler
@@ -30,6 +31,7 @@ dotfiles_group_capability_map:
   networkmanager: networkmanager
   acpi_wakeup: acpi_wakeup
   bootvine: bootvine
+  nfs_client: nfs_client
 
 dotfiles_group_gpu_map:
   amd-gpu: amd_gpu

@@ -1,0 +1,21 @@
+[Unit]
+Description=Dragonarchy Hokum notification owner and private history center
+Documentation=https://hokum.app
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+AssertEnvironment=WAYLAND_DISPLAY
+AssertEnvironment=XDG_SESSION_ID
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.Notifications
+ExecStart=%h/.local/libexec/dragon/hokum-prepare --exec
+Restart=on-failure
+RestartPreventExitStatus=78
+RestartSec=2
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target

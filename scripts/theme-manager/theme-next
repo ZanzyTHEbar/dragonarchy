@@ -43,4 +43,4 @@ NEW_THEME_NAME=$(basename "$NEW_THEME")
 "$SCRIPT_DIR/theme-set" "$NEW_THEME_NAME"
 
 # Notify user of the change
-swaync-client -n -t notification -ID 98 -d "Theme Changed" -s "Switched to $NEW_THEME_NAME"
+notify-send --app-name=Theme "Theme Changed" "Switched to $NEW_THEME_NAME"

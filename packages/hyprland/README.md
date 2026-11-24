@@ -4,20 +4,13 @@ This package contains Hyprland window manager configurations and system-level se
 
 ## Structure
 
-### User Configurations (Stowed to ~/)
+### Managed User Configurations
 - `.config/hypr/` - Main Hyprland configuration directory
-  - `hyprland.conf` - Main Hyprland configuration
-  - `config/` - Modular configuration files
-    - `hypridle.conf` - Idle management configuration
-    - `hyprlock.conf` - Screen locker configuration
-    - `animations.conf` - Animation settings
-    - `decorations.conf` - Window decoration settings
-    - `input.conf` - Input device configuration
-    - `keybinds.conf` - Keyboard shortcuts
-    - `monitor.conf` - Display configuration
-    - `theme.conf` - Theme settings
-    - `windowrules.conf` - Window management rules
-    - Other configuration modules...
+  - `hyprland.lua` - Native Hyprland entry (requires Hyprland >= 0.57.2)
+  - `lua/` - Shared settings, bindings, rules, environment and lifecycle
+  - `defaults/` - Initial personal inputs; theme-bootstrap initializes `local/*.lua` once
+  - `hypridle.conf` - Native idle-daemon grammar, separate from compositor Lua
+  - `hyprlock.conf` - Native lock-screen grammar, separate from compositor Lua
 
 ### System Configurations
 - `hyprlock.pam` - PAM authentication configuration for hyprlock (installed by system-config.sh)
@@ -25,12 +18,9 @@ This package contains Hyprland window manager configurations and system-level se
 ## Setup Process
 
 ### 1. Package Installation
-The hyprland package is installed during the main setup process via GNU Stow:
-
-```bash
-# This happens automatically during ./setup.sh
-stow -t ~/ hyprland
-```
+The managed desktop installs curated static payloads through the
+`session-core` chezmoi manifest. Personal compositor overrides belong in
+`~/.config/hypr/local/*.lua`; shared payloads are not personal settings.
 
 ### 2. System Configuration
 System-level configurations (PAM) are installed via the system configuration script:
@@ -51,16 +41,15 @@ sudo chmod 644 /etc/pam.d/hyprlock
 ## Features
 
 ### Hypridle (Idle Management)
-- **Screen dimming** after 5 minutes of inactivity
+- **Display power off** after 5 minutes of inactivity
 - **Screen locking** after 10 minutes of inactivity
 - **System suspend** after 30 minutes of inactivity
-- Configurable via `~/.config/hypr/config/hypridle.conf`
+- Configuration: `~/.config/hypr/hypridle.conf`
 
 ### Hyprlock (Screen Locker)
 - **PAM authentication** for secure unlocking
 - **Theme integration** with current Hyprland theme
-- **Graceful fallback** if authentication fails
-- Configurable via `~/.config/hypr/config/hyprlock.conf`
+- Configuration: `~/.config/hypr/hyprlock.conf`
 
 ## Troubleshooting
 
@@ -69,23 +58,27 @@ sudo chmod 644 /etc/pam.d/hyprlock
 1. **Hyprlock password rejection**:
    - Ensure PAM configuration is installed: `ls /etc/pam.d/hyprlock`
    - Check PAM configuration: `cat /etc/pam.d/hyprlock`
-   - Restart hypridle: `pkill hypridle && uwsm app -- hypridle`
+   - Inspect the single idle owner: `systemctl --user status hypridle.service`
 
 2. **Hypridle not starting**:
-   - Check configuration: `cat ~/.config/hypr/config/hypridle.conf`
+   - Check configuration: `cat ~/.config/hypr/hypridle.conf`
    - Verify hypridle is installed: `which hypridle`
-   - Check logs: `journalctl -u hypridle` (if running as service)
+   - Check logs: `journalctl --user -u hypridle.service`
 
 3. **Sleep/suspend not working**:
    - Check systemd services: `systemctl status sleep.target suspend.target`
    - Verify logind configuration: `cat /etc/systemd/logind.conf`
    - Test manual suspend: `systemctl suspend`
 
-4. **Notifications (SwayNC) not working after reboot/update**:
-   - Run the fix script (it kills competing daemons mako/dunst then starts SwayNC): `bash -lc '$HOME/dotfiles/scripts/utilities/fix-notifications.sh'`
-   - If you see "Could not acquire notification name", another daemon (mako, dunst, etc.) is holding it. Find and remove competitors: `$HOME/dotfiles/scripts/utilities/notification-daemon-cleanup.sh` (report only), then `.../notification-daemon-cleanup.sh --remove` to uninstall packages and disable their services/autostart. See `docs/NOTIFICATION_DAEMON_CLEANUP.md`.
-   - Or restart all autostart services: `bash -lc '$HOME/dotfiles/scripts/theme-manager/restart-autostart'`
-   - To see what claims the name: `busctl --user list | grep -i notif`. Reinstall SwayNC if needed: `paru -S swaync`
+4. **Notifications (Hokum) not working after reboot/update**:
+   - Inspect the selected owner: `systemctl --user status dragon-hokum.service` and `journalctl --user -u dragon-hokum.service`.
+   - Inspect aggregate state with `dragon-notifications status`. Request a configuration refresh with `dragon-notifications reload`; do not start a competing notification daemon.
+   - Request the selected desktop-owner restart: `systemctl --user start dragon-desktop-restart.service`. Applying this source selection and quiescing incumbent owners requires a separately approved cutover.
+   - To see what claims the name: `busctl --user list | grep -i notif`. An incumbent owner is a cutover blocker, not permission to kill or replace it.
+
+5. **Quiet Orbit not appearing**:
+   - Inspect `systemctl --user status dragon-quiet-orbit.service` and `journalctl --user -u dragon-quiet-orbit.service`.
+   - In the active session, Super+O requests the bar to show or hide. Service status alone does not certify display or input readiness.
 
 ### Debug Tools
 
@@ -104,7 +97,7 @@ Test individual components:
 hyprlock
 
 # Test hypridle configuration
-hypridle -c ~/.config/hypr/config/hypridle.conf
+hypridle -c ~/.config/hypr/hypridle.conf
 
 # Test suspend manually
 systemctl suspend
@@ -113,17 +106,18 @@ systemctl suspend
 ## Customization
 
 ### Modifying Idle Behavior
-Edit `~/.config/hypr/config/hypridle.conf`:
+The shared configuration is `~/.config/hypr/hypridle.conf`. Host-specific
+idle policy is declared in the host's managed `hypridle.conf` input:
 
 ```bash
 # Change timeout values (in seconds)
-timeout = 300    # 5 minutes for screen dim
+timeout = 300    # 5 minutes for display power off
 timeout = 600    # 10 minutes for screen lock
 timeout = 1800   # 30 minutes for suspend
 ```
 
 ### Modifying Lock Screen
-Edit `~/.config/hypr/config/hyprlock.conf`:
+The managed lock-screen payload is `~/.config/hypr/hyprlock.conf`:
 
 ```bash
 # Customize appearance

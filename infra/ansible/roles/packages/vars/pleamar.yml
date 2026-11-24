@@ -1,0 +1,23 @@
+---
+# Official latest release inspected 2026-11-15. No release binary assets exist.
+# Annotated tag 3281090c7caa56b4dc7e1539c96291128359b407 points to this commit.
+packages_pleamar_version: "0.7.31"
+packages_pleamar_commit: 33b2a81ea5a75a56120680a6aaded9bc4517c0ef
+packages_pleamar_source_url: https://api.github.com/repos/k4ditano/pleamar/tarball/v0.7.31
+packages_pleamar_source_sha256: a848a7757e2e0a6cbb1451926a2675b9339d5a91600ccd4b30764cd7c6bf591b
+packages_pleamar_lock_sha256: cc5e0b5c284f7489290cc1779c6032973b871e3bde4204bf0d22af0509d74faf
+packages_pleamar_source_folder: k4ditano-pleamar-3281090
+packages_pleamar_patch: pleamar-0.7.31-quiet-orbit.patch
+# Reuse the existing distro-Rust owner and native source-provider pattern.
+# These are recipe metadata for shared provider admission, not live installs.
+packages_pleamar_build_dependencies:
+  arch: [rust, base-devel, pkgconf, wayland, libxkbcommon, fontconfig, pam, patch]
+  debian: [rustc, cargo, build-essential, pkg-config, libwayland-dev, libxkbcommon-dev, libfontconfig1-dev, libpam0g-dev, patch]
+packages_pleamar_runtime_dependencies:
+  arch: [wayland, libxkbcommon, fontconfig, pam, vulkan-icd-loader, dbus, networkmanager, pavucontrol]
+  debian: [libwayland-client0, libxkbcommon0, libfontconfig1, libpam0g, libvulkan1, dbus-bin, network-manager, pavucontrol]
+packages_pleamar_architectures: [x86_64, aarch64]
+packages_pleamar_hyprland_minimum: "0.57.2"
+# cosmic-text 0.19.0 declares this floor (mlua/image require 1.88).
+# No rustup or replacement toolchain owner is introduced by this recipe.
+packages_pleamar_rust_minimum: "1.89.0"

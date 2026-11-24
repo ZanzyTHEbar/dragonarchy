@@ -1,109 +1,26 @@
 ---
-- import_playbook: foundation.yml
+- import_playbook: hot-path-tranche-5.yml
 
-- name: Hot-path tranche 1
-  hosts: all
-  gather_facts: true
-  any_errors_fatal: true
-
-  roles:
-    - role: base
-    - role: packages
-    - role: users
-
-- name: Hot-path tranche 2
-  hosts: sddm
-  gather_facts: true
-  any_errors_fatal: true
-
-  roles:
-    - role: sddm
-
-- name: Hot-path tranche 3
-  hosts: hyprland
-  gather_facts: true
-  any_errors_fatal: true
-
-  roles:
-    - role: hyprland
-
-- name: Hot-path tranche 4 fingerprint
-  hosts: fingerprint
-  gather_facts: true
-  any_errors_fatal: true
-
-  roles:
-    - role: fingerprint
-
-- name: Hot-path tranche 4 NVIDIA
-  hosts: nvidia
-  gather_facts: true
-  any_errors_fatal: true
-
-  roles:
-    - role: nvidia
-
-- name: Hot-path tranche 4 Intel GPU
-  hosts: intel_gpu
-  gather_facts: true
-  any_errors_fatal: true
-
-  roles:
-    - role: intel_gpu
-
-- name: Hot-path tranche 4 AMD GPU
-  hosts: amd_gpu
-  gather_facts: true
-  any_errors_fatal: true
-
-  roles:
-    - role: amd_gpu
-
-- name: Hot-path tranche 5 TLP
-  hosts: tlp
-  gather_facts: true
-  any_errors_fatal: true
-
-  roles:
-    - role: tlp
-
-- name: Hot-path tranche 5 resolved
-  hosts: resolved
-  gather_facts: true
-  any_errors_fatal: true
-
-  roles:
-    - role: resolved
-
-- name: Hot-path tranche 5 NetBird
-  hosts: netbird
-  gather_facts: true
-  any_errors_fatal: true
-
-  roles:
-    - role: netbird
-
-- name: Hot-path tranche 5 OpenFortiVPN
+- name: Retained OpenFortiVPN provisioning
   hosts: fortinet_vpn
   gather_facts: true
   any_errors_fatal: true
-
   roles:
     - role: openfortivpn
-
-- name: Hot-path tranche 5 AIO cooler
-  hosts: aio_cooler
-  gather_facts: true
-  any_errors_fatal: true
-
-  roles:
-    - role: aio-cooler
 
 - name: Retained desktop system service ownership from the canonical package plan
   hosts: all
   gather_facts: true
   any_errors_fatal: true
   roles:
+    - role: keyboard
+      when: host_desktop_stack == 'hyprland'
     - role: desktop_services
+    - role: thermal_control
+    - role: samba_usershare
+      when: "'nemo_share' in packages_manifest_resolved_groups"
+    - role: nfs_client
+      when: "'nfs_client' in host_capabilities"
+
 - import_playbook: edge-cases.yml
 - import_playbook: bootvine.yml

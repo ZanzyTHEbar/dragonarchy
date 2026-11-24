@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""The selected desktop's bounded startup/restart/stop sequence, never a fallback."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+
+BIN = Path.home() / ".local/bin"
+ENVIRONMENT = (
+    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_RUNTIME_DIR", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_SESSION_ID",
+    "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE",
+    "DESKTOP_SESSION", "XDG_DATA_DIRS", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
+    "XDG_DATA_HOME", "XDG_STATE_HOME", "QT_QPA_PLATFORMTHEME", "GDK_BACKEND",
+    "QT_QPA_PLATFORM", "SDL_VIDEODRIVER", "ELECTRON_OZONE_PLATFORM_HINT",
+    "OZONE_PLATFORM", "NIXOS_OZONE_WL", "XCURSOR_THEME", "XCURSOR_SIZE",
+    "HYPRCURSOR_THEME", "HYPRCURSOR_SIZE", "SSH_AUTH_SOCK",
+    "QT_CURSOR_SIZE", "QT_STYLE_OVERRIDE", "MOZ_ENABLE_WAYLAND",
+    "QT_WAYLAND_DISABLE_WINDOWDECORATION", "QT_AUTO_SCREEN_SCALE_FACTOR", "GDK_SCALE",
+    "XCOMPOSEFILE", "QT_IM_MODULE", "GTK_IM_MODULE", "XMODIFIERS", "SDL_IM_MODULE",
+    "GLFW_IM_MODULE", "RADV_PERFTEST", "AMD_VULKAN_ICD",
+    "DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1", "PROTON_ENABLE_NVAPI",
+    "PROTON_HIDE_NVIDIA_GPU", "PROTON_ENABLE_NGX_UPDATER", "PROTON_ENABLE_WAYLAND",
+    "mesa_glthread", "MESA_NO_ERROR", "__GL_THREADED_OPTIMIZATION",
+    "__GL_SHADER_DISK_CACHE", "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP",
+)
+
+
+def main():
+    if sys.argv[1:] not in (["start"], ["restart"], ["stop"]):
+        raise ValueError("usage: dragon-desktop-session start|restart|stop")
+    mode = sys.argv[1]
+    if os.getuid() == 0:
+        raise ValueError("run as the graphical-session user, not root")
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    info = runtime.lstat()
+    if (not runtime.is_absolute() or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077):
+        raise ValueError("a private, unredirected per-user runtime directory is required")
+    for name in ("WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_SESSION_ID"):
+        if not os.environ.get(name):
+            raise ValueError(f"missing graphical session identity: {name}")
+    fd = os.open(runtime / "dragon-desktop-session.lock",
+                 os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        failures = []
+
+        def request(label, args):
+            try:
+                subprocess.run([str(arg) for arg in args], check=True, timeout=90)
+                return True
+            except (OSError, subprocess.SubprocessError) as error:
+                failures.append(label)
+                print(f"dragon-desktop-session: {label} failed: {error}; "
+                      "continuing independent owners, no fallback", file=sys.stderr)
+                return False
+
+        def unit(name, action="start"):
+            return request(name, ["systemctl", "--user", action, name])
+
+        battery_enabled = None
+        try:
+            policy = json.loads(Path("/etc/dragonarchy/thermal-control.json").read_bytes())
+            battery_enabled = policy["battery"]["enabled"]
+            if type(battery_enabled) is not bool:
+                raise ValueError("battery.enabled must be boolean")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            battery_enabled = None
+            failures.append("battery policy")
+            print(f"dragon-desktop-session: battery policy unavailable: {error}", file=sys.stderr)
+        if mode == "stop":
+            # Unit names alone do not prove that this compositor owns the
+            # current invocations, or their systemd stop-propagation graph.
+            raise RuntimeError("desktop shutdown cannot establish session unit ownership; "
+                               "no units were stopped")
+        else:
+            present = [name for name in ENVIRONMENT if name in os.environ]
+            imported = request("systemd graphical environment",
+                               ["systemctl", "--user", "import-environment", *present])
+            imported = request("D-Bus graphical environment",
+                               ["dbus-update-activation-environment", "--systemd", *present]) and imported
+            if not imported:
+                raise RuntimeError("session environment import failed; no desktop owners were requested")
+            if not request("unit definitions", ["systemctl", "--user", "daemon-reload"]):
+                raise RuntimeError("unit definitions unavailable; no desktop owners were requested")
+            theme_ready = request("required theme generation", [BIN / "theme-bootstrap"])
+            request("native audio", [BIN / "dragon-audio-session"])
+            # Vendor socket and D-Bus activation, not another detached keyring or
+            # the retired gnome-keyring SSH component. Never reset unlocked state.
+            unit("gnome-keyring-daemon.socket")
+            unit("gcr-ssh-agent.socket")
+            action = "restart" if mode == "restart" else "start"
+            for name in ("polkit-agent.service", "dynamic-monitors.service",
+                         "dragon-wob.service", "workspace-indicator.service"):
+                unit(name, action)
+            request("clipboard", [BIN / "dragon-clipboard-session",
+                                  "--restart" if mode == "restart" else "--start"])
+            request("idle owner", [BIN / "toggle-idle", "--start"])
+            if battery_enabled:
+                unit("battery-monitor.timer", action)
+            request("wallpaper owner", [BIN / "theme-bg-apply"])
+            for name in ("dragon-fcitx5.service", "dragon-swayosd.service",
+                         "dragon-network-applet.service", "dragon-udiskie.service"):
+                unit(name, action)
+            if mode == "restart":
+                request("launcher owners", [BIN / "restart-walker-elephant"])
+            else:
+                unit("elephant.service")
+                unit("walker.service")
+            # Hokum's native name claim is DoNotQueue without ReplaceExisting;
+            # its preparation guard also rejects any incumbent before launch.
+            if theme_ready:
+                # Early D-Bus activations may have exhausted the unit's start
+                # limit before the palette existed. Reset only its failure/rate
+                # state after publication succeeds; this does not stop an owner.
+                request("Hokum activation readiness",
+                        ["systemctl", "--user", "reset-failed", "dragon-hokum.service"])
+            if unit("dragon-hokum.service") and theme_ready:
+                # Start may find an already-running owner after bootstrap changed
+                # its theme. Do not request a reload after refused publication.
+                request("Hokum configuration", [BIN / "dragon-notifications", "reload"])
+            # Do not launch/restart a scene against a stale palette after a
+            # refused or failed publication. Other independent owners still run.
+            if theme_ready:
+                unit("dragon-quiet-orbit.service", action)
+        if failures:
+            raise RuntimeError("owner requests failed: " + ", ".join(failures))
+        print(f"dragon-desktop-session: {mode} requests completed; native readiness is not certified")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, RuntimeError) as error:
+        print(f"dragon-desktop-session: {error}", file=sys.stderr)
+        sys.exit(1)

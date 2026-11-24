@@ -141,7 +141,7 @@ This will create symlinks:
 ## Related Documentation
 
 - [Zoom Hyprland Fix (Comprehensive)](../../docs/ZOOM_HYPRLAND_FIX.md)
-- [Hyprland Window Rules](../hyprland/.config/hypr/config/windowrules.conf)
+- [Hyprland Window Rules](../hyprland/.config/hypr/lua/rules.lua)
 - [Package README](../README.md)
 
 ## Maintenance
@@ -176,4 +176,3 @@ Found a better solution or additional application fixes?
    - Updated config files
    - Documentation updates
    - Verification steps
-

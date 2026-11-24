@@ -39,7 +39,6 @@ Deferred to later hot-path or edge-case batches:
 - `amd_gpu`
 - `tlp`
 - `resolved`
-- `openfortivpn`
 - chezmoi-driven user-state migration
 
 ## Implementation rule

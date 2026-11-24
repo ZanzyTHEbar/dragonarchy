@@ -1,0 +1,2 @@
+# The same target is selected by exactly one Hyprlock manifest per desktop.
+required|packages/hyprland/.config/hypr/hyprlock.conf|dot_config/hypr/hyprlock.conf

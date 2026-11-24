@@ -1,0 +1,20 @@
+[Unit]
+Description=Transient workspace indicator (managed native Hyprland integration)
+After=graphical-session.target
+PartOf=graphical-session.target
+AssertEnvironment=WAYLAND_DISPLAY
+AssertEnvironment=HYPRLAND_INSTANCE_SIGNATURE
+AssertPathExists=/usr/local/share/dragon-workspace-indicator/config.toml
+
+[Service]
+Type=exec
+# --plugin-managed disables upstream config writes and dynamic keybind ownership.
+# Explicit TOML avoids upstream's automatic Lua/TOML/legacy-conf config discovery.
+ExecStart=/usr/local/bin/workspace-indicator --plugin-managed --config /usr/local/share/dragon-workspace-indicator/config.toml
+UMask=0077
+KillMode=control-group
+TimeoutStopSec=5
+Restart=on-failure
+RestartSec=2
+
+# No enablement: only the current graphical session imports identity and starts it.

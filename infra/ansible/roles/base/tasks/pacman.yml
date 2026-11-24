@@ -1,0 +1,102 @@
+---
+# Change only owned options and the stock multilib mirrorlist stanza. Leave
+# repository trust, mirrors, custom repositories and all other directives intact.
+- name: Read existing native pacman configuration
+  ansible.builtin.slurp:
+    src: /etc/pacman.conf
+  register: base_pacman_conf
+
+- name: Identify the stock options section
+  ansible.builtin.set_fact:
+    base_pacman_text: "{{ base_pacman_conf.content | b64decode }}"
+    base_pacman_options_pattern: '(?ms)^\[options\][ \t]*\n(.*?)(?=^[ \t]*\[|\Z)'
+    base_pacman_owned_option_pattern: '(?m)^[ \t]*#?[ \t]*(Color|ILoveCandy|ParallelDownloads)\b[^\r\n]*$'
+    base_pacman_multilib_header_pattern: '(?m)^[ \t]*#?[ \t]*\[multilib\][^\r\n]*$'
+    # Only active headers end the section: a commented custom-repo example must
+    # not hide active Server/SigLevel directives that would belong to multilib.
+    base_pacman_multilib_block_pattern: '(?ms)^[ \t]*#?[ \t]*\[multilib\][^\r\n]*\n.*?(?=^[ \t]*\[[^\]\r\n]+\]|\Z)'
+    base_pacman_stock_multilib_pattern: '(?s)^(?:[ \t]*\[multilib\][ \t]*\n[ \t]*Include[ \t]*=[ \t]*/etc/pacman.d/mirrorlist[ \t]*|[ \t]*#[ \t]*\[multilib\][ \t]*\n[ \t]*#[ \t]*Include[ \t]*=[ \t]*/etc/pacman.d/mirrorlist[ \t]*)\n(?:[ \t]*\n|[ \t]*#[^\r\n]*\n)*\Z'
+
+- name: Refuse ambiguous pacman options ownership
+  ansible.builtin.assert:
+    that:
+      - base_pacman_text | regex_findall('(?m)^\[options\][ \t]*$') | length == 1
+      - base_pacman_text | regex_findall(base_pacman_options_pattern) | length == 1
+      - >-
+        (base_pacman_text | regex_findall(base_pacman_owned_option_pattern)) ==
+        ((base_pacman_text | regex_findall(base_pacman_options_pattern) | first) |
+        regex_findall(base_pacman_owned_option_pattern))
+      - base_pacman_text | regex_findall('(?m)^[ \t]*#?[ \t]*Color\b') | length <= 1
+      - base_pacman_text | regex_findall('(?m)^[ \t]*#?[ \t]*ILoveCandy\b') | length <= 1
+      - base_pacman_text | regex_findall('(?m)^[ \t]*#?[ \t]*ParallelDownloads\b') | length <= 1
+    fail_msg: >-
+      Refusing ambiguous pacman.conf options. Keep one [options] section and at
+      most one Color, ILoveCandy and ParallelDownloads directive, all in that section.
+
+- name: Refuse nonstandard or duplicate multilib definitions before editing pacman.conf
+  ansible.builtin.assert:
+    that:
+      - base_pacman_text | regex_findall(base_pacman_multilib_header_pattern) | length <= 1
+      - >-
+        (base_pacman_text | regex_findall('(?m)^[ \t]*#?[ \t]*\[[ \t]*multilib[ \t]*\][^\r\n]*$') | length) ==
+        (base_pacman_text | regex_findall(base_pacman_multilib_header_pattern) | length)
+      - >-
+        (base_pacman_text | regex_findall(base_pacman_multilib_header_pattern) | length == 0) or
+        ((base_pacman_text | regex_findall(base_pacman_multilib_block_pattern) | first) ~ '\n') |
+        regex_search(base_pacman_stock_multilib_pattern) is not none
+    fail_msg: >-
+      Refusing custom/conflicting multilib configuration. Retain exactly the stock
+      active or commented [multilib] / Include = /etc/pacman.d/mirrorlist stanza,
+      or explicitly resolve its ownership before convergence. Trust overrides,
+      alternate mirrors and duplicate blocks are not rewritten.
+  when: base_pacman_multilib_enabled | bool
+
+- name: Converge owned pacman options within the validated options section
+  ansible.builtin.lineinfile:
+    path: /etc/pacman.conf
+    regexp: "{{ item.regexp }}"
+    insertafter: '^\[options\][ \t]*$'
+    line: "{{ item.line }}"
+  loop:
+    - regexp: '^[ \t]*#?[ \t]*Color\b.*$'
+      line: Color
+    - regexp: '^[ \t]*#?[ \t]*ILoveCandy\b.*$'
+      line: ILoveCandy
+    - regexp: '^[ \t]*#?[ \t]*ParallelDownloads\b.*$'
+      line: ParallelDownloads = 5
+
+- name: Activate the existing stock multilib stanza
+  ansible.builtin.replace:
+    path: /etc/pacman.conf
+    regexp: '(?m)^[ \t]*#[ \t]*\[multilib\][ \t]*\n[ \t]*#[ \t]*Include[ \t]*=[ \t]*/etc/pacman.d/mirrorlist[ \t]*$'
+    replace: "[multilib]\nInclude = /etc/pacman.d/mirrorlist"
+  when:
+    - base_pacman_multilib_enabled | bool
+    - base_pacman_text | regex_findall(base_pacman_multilib_header_pattern) | length == 1
+  register: base_pacman_multilib_uncommented
+
+- name: Add the stock multilib stanza when absent
+  ansible.builtin.blockinfile:
+    path: /etc/pacman.conf
+    marker: "# {mark} Ansible base multilib"
+    block: |
+      [multilib]
+      Include = /etc/pacman.d/mirrorlist
+  when:
+    - base_pacman_multilib_enabled | bool
+    - base_pacman_text | regex_findall(base_pacman_multilib_header_pattern) | length == 0
+  register: base_pacman_multilib_added
+
+- name: Record the required coherent native package transaction
+  ansible.builtin.set_fact:
+    base_pacman_repository_changed: >-
+      {{ base_pacman_multilib_uncommented.changed | default(false) or
+         base_pacman_multilib_added.changed | default(false) }}
+
+- name: Explain Arch repository transaction policy
+  ansible.builtin.debug:
+    msg: >-
+      Arch desktop multilib uses the native mirrorlist and existing signature/keyring
+      policy. Native package convergence must refresh and fully upgrade together
+      (pacman -Syu); never refresh alone (-Sy), downgrade, or install Steam implicitly.
+  when: base_pacman_repository_changed | bool

@@ -5,9 +5,15 @@ setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
   export HOME="$BATS_TEST_TMPDIR/home"
   export XDG_CONFIG_HOME="$HOME/custom config"
+  export XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/runtime"
+  export WAYLAND_DISPLAY=fixture-wayland
+  export MENU_CSS="$BATS_TEST_TMPDIR/menu.css"
   export PATH="$BATS_TEST_TMPDIR/bin"
   unset DRAGON_TUI_ONLY
   /bin/mkdir -p "$PATH" "$HOME"
+  /bin/mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/wlogout"
+  printf '[]\n' >"$XDG_CONFIG_HOME/wlogout/layout"
+  printf '/* static style */\n' >"$XDG_CONFIG_HOME/wlogout/style.css"
   /bin/ln -s /usr/bin/dirname "$PATH/dirname"
   /bin/ln -s /usr/bin/readlink "$PATH/readlink"
   /bin/cat >"$PATH/gum" <<'EOF'
@@ -26,52 +32,152 @@ mock_menu() {
   /bin/cat >"$PATH/$1" <<'EOF'
 #!/bin/bash
 printf '%s\n' "${0##*/}" "$@"
+[[ "$1" != --layout ]] || /bin/cat "$4" >"$MENU_CSS"
 exit "${MENU_EXIT:-0}"
 EOF
   /bin/chmod +x "$PATH/$1"
 }
 
-@test "prefers wleave and explicitly selects the managed layout and stylesheet" {
+@test "selects native wlogout even when wleave exists with explicit managed layout and stylesheet" {
   mock_menu wleave
   mock_menu wlogout
-  run /bin/bash "$REPO_ROOT/scripts/theme-manager/power-menu"
+  run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu"
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = wleave ]
+  [ "${lines[0]}" = wlogout ]
   [ "${lines[1]}" = --layout ]
-  [ "${lines[2]}" = "$XDG_CONFIG_HOME/wleave/layout.json" ]
-  [ "${lines[3]}" = --css ]
-  [ "${lines[4]}" = "$XDG_CONFIG_HOME/wleave/style.css" ]
+  [ "${lines[2]}" = "$XDG_CONFIG_HOME/wlogout/layout" ]
+  [ "${lines[3]}" = -C ]
+  [[ "${lines[4]}" == "$XDG_RUNTIME_DIR"/dragon-power-*.css ]]
+  /bin/grep -q 'wlogout/style.css' "$MENU_CSS"
+  [ "${lines[5]}" = --buttons-per-row ]
+  [ "${lines[6]}" = 3 ]
 }
 
-@test "retains wlogout when wleave is not installed" {
+@test "native wlogout failure propagates without launching another menu" {
   mock_menu wlogout
-  run /bin/bash "$REPO_ROOT/scripts/theme-manager/power-menu"
-  [ "$status" -eq 0 ]
-  [ "$output" = wlogout ]
+  export MENU_EXIT=23
+  run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu"
+  [ "$status" -eq 1 ]
+  [ "${lines[0]}" = wlogout ]
+  [[ "$output" == *'returned non-zero exit status 23'* ]]
 }
 
 @test "TUI-only mode bypasses both graphical menus" {
   mock_menu wleave
   mock_menu wlogout
   export DRAGON_TUI_ONLY=1
-  run /bin/bash "$REPO_ROOT/scripts/theme-manager/power-menu"
+  run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
 
-@test "uses the TUI when neither graphical menu is installed" {
-  run /bin/bash "$REPO_ROOT/scripts/theme-manager/power-menu"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+@test "missing selected native UI refuses rather than silently using TUI" {
+  run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'selected native UI wlogout is missing'* ]]
 }
 
-@test "propagates wleave failures without launching a second menu" {
+@test "a wleave incumbent is not a fallback for missing selected native UI" {
   mock_menu wleave
-  mock_menu wlogout
-  export MENU_EXIT=23
-  run /bin/bash "$REPO_ROOT/scripts/theme-manager/power-menu"
-  [ "$status" -eq 23 ]
-  [ "${lines[0]}" = wleave ]
+  run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'selected native UI wlogout is missing'* ]]
+}
+
+@test "power actions dispatch session-safe commands and gate hibernation" {
+  mock_menu systemctl
+  mock_menu uwsm
+  /bin/cat >"$PATH/busctl" <<'EOF'
+#!/bin/bash
+printf '%s\n' "${HIBERNATE_SUPPORT:-s \"no\"}"
+EOF
+  /bin/chmod +x "$PATH/busctl"
+  for action in suspend reboot shutdown; do
+    run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu" --action "$action"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = systemctl ]
+    if [[ "$action" = shutdown ]]; then
+      [ "${lines[1]}" = poweroff ]
+    else
+      [ "${lines[1]}" = "$action" ]
+    fi
+  done
+  run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu" --action logout
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = uwsm ]
+  [ "${lines[1]}" = stop ]
+  run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu" --action hibernate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'Hibernate unavailable'* ]]
+  export HIBERNATE_SUPPORT='s "yes"'
+  run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu" --action hibernate
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = systemctl ]
+  [ "${lines[1]}" = hibernate ]
+}
+
+@test "lock uses personal config without rewriting it and refuses missing or nonregular config" {
+  mock_menu hyprlock
+  /bin/mkdir -p "$XDG_CONFIG_HOME/hypr"
+  printf 'personal config\n' > "$HOME/personal-lock"
+  /bin/ln -s "$HOME/personal-lock" "$XDG_CONFIG_HOME/hypr/hyprlock.conf"
+  run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu" --action lock
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = hyprlock ]
+  [ "${lines[1]}" = -c ]
+  [ "${lines[2]}" = "$XDG_CONFIG_HOME/hypr/hyprlock.conf" ]
+  [ "$(/bin/cat "$HOME/personal-lock")" = 'personal config' ]
+  [ -L "$XDG_CONFIG_HOME/hypr/hyprlock.conf" ]
+
+  /bin/rm "$XDG_CONFIG_HOME/hypr/hyprlock.conf"
+  run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu" --action lock
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'missing or unreadable required configuration'* ]]
+  [ ! -e "$XDG_CONFIG_HOME/hypr/hyprlock.conf" ]
+  /usr/bin/mkfifo "$XDG_CONFIG_HOME/hypr/hyprlock.conf"
+  run /usr/bin/timeout 5 /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu" --action lock
+  [ "$status" -eq 1 ]
+  [ -p "$XDG_CONFIG_HOME/hypr/hyprlock.conf" ]
+  [ "$(/bin/cat "$HOME/personal-lock")" = 'personal config' ]
+}
+
+@test "lock refuses absent required theme input without modifying redirected personal config" {
+  mock_menu hyprlock
+  /bin/mkdir -p "$HOME/personal-hypr"
+  /bin/ln -s "$HOME/personal-hypr" "$XDG_CONFIG_HOME/hypr"
+  printf 'source = ~/.config/current/theme/hyprlock.conf\n' >"$HOME/personal-hypr/hyprlock.conf"
+  run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu" --action lock
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'missing or unreadable required configuration'* ]]
+  [ -L "$XDG_CONFIG_HOME/hypr" ]
+  [ "$(/bin/cat "$HOME/personal-hypr/hyprlock.conf")" = 'source = ~/.config/current/theme/hyprlock.conf' ]
+}
+
+@test "shared manifests provision wlogout and retain session-safe actions" {
+  run /usr/bin/python3 - "$REPO_ROOT" <<'PY'
+import json
+import sys
+import tomllib
+from pathlib import Path
+
+root = Path(sys.argv[1])
+buttons = [json.loads(line) for line in (root / "packages/wlogout/.config/wlogout/layout").read_text().splitlines()]
+assert {b["label"]: b["action"] for b in buttons} == {
+    name: '"$HOME/.local/bin/power-menu" --action ' + name
+    for name in ("lock", "hibernate", "logout", "shutdown", "suspend", "reboot")
+}
+assert len({b["keybind"] for b in buttons}) == len(buttons) == 6
+assert all(b["text"] for b in buttons)
+manifest = (root / "infra/chezmoi/manifests/session-core.manifest").read_text()
+for name in ("layout", "style.css", "icons"):
+    assert f"required|packages/wlogout/.config/wlogout/{name}|dot_config/wlogout/{name}" in manifest.splitlines()
+deps = tomllib.loads((root / "scripts/install/deps.manifest.toml").read_text())
+assert "wlogout" in deps["platforms"]["arch"]["script"]["hyprland_session"]["packages"]
+assert "wlogout" in deps["platforms"]["debian"]["apt"]["hyprland_session"]["packages"]
+keybinds = (root / "packages/hyprland/.config/hypr/lua/bindings.lua").read_text()
+assert 'hl.bind("CTRL ALT + DELETE", d.exec_cmd(\'"$HOME/.local/bin/power-menu"\'), { description = "Power menu" })' in keybinds.splitlines()
+PY
+  [ "$status" -eq 0 ]
 }
 
 @test "hyprlock setup preserves personal paths and snapshots selected palette" {
@@ -114,31 +220,4 @@ EOF
   [[ "$output" == *'config directory changed'* ]]
   [ "$(/bin/cat "$XDG_CONFIG_HOME/hypr/hyprlock.conf")" = 'personal replacement' ]
   [ -f "$XDG_CONFIG_HOME/hypr-moved/hyprlock.conf" ]
-}
-
-@test "shared manifests provision wleave and retain session-safe actions" {
-  run /usr/bin/python3 - "$REPO_ROOT" <<'PY'
-import json
-import sys
-import tomllib
-from pathlib import Path
-
-root = Path(sys.argv[1])
-layout = json.loads((root / "packages/wleave/.config/wleave/layout.json").read_text())
-buttons = layout["buttons"]
-assert {b["label"]: b["action"] for b in buttons} == {
-    "lock": "hyprlock", "hibernate": "systemctl hibernate", "logout": "uwsm stop",
-    "shutdown": "systemctl poweroff", "suspend": "systemctl suspend", "reboot": "systemctl reboot",
-}
-assert len({b["keybind"] for b in buttons}) == len(buttons) == 6
-assert all(b["text"] and b["icon"].startswith("/usr/share/wleave/icons/") for b in buttons)
-manifest = (root / "infra/chezmoi/manifests/session-shell.manifest").read_text()
-assert "required|packages/wleave/.config/wleave|dot_config/wleave" in manifest.splitlines()
-deps = tomllib.loads((root / "scripts/install/deps.manifest.toml").read_text())
-group = deps["platforms"]["arch"]["paru"]["hyprland_aur"]
-assert "hyprland" in group["requires_features"] and "wleave-git" in group["packages"]
-keybinds = (root / "packages/hyprland/.config/hypr/config/keybinds.conf").read_text()
-assert "bindd = CTRL ALT, DELETE, Open logout/power menu, exec, $HOME/dotfiles/scripts/theme-manager/power-menu" in keybinds.splitlines()
-PY
-  [ "$status" -eq 0 ]
 }

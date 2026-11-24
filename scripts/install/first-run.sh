@@ -241,7 +241,7 @@ show_welcome() {
     echo "║  1. Log out and back in for shell changes to take effect     ║"
     echo "║  2. Run 'validate.sh' to verify system health                ║"
     echo "║  3. Check host-specific docs in hosts/<hostname>/docs/       ║"
-    echo "║  4. Configure secrets: sops/age keys in ~/.config/sops/      ║"
+    echo "║  4. Review Passage setup guidance in the README              ║"
     echo "║                                                              ║"
     echo "║  Useful commands:                                            ║"
     echo "║    validate.sh          - System health check                ║"

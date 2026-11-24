@@ -1,0 +1,39 @@
+---
+# raw executes the read-only Python directly without script/module transfer to
+# the target. Forcing execution is limited to these explicitly read-only paths.
+- name: Fingerprint controller SDDM theme sources without staging
+  ansible.builtin.raw: >-
+    python3 -I -S -B -c {{ lookup('ansible.builtin.file', role_path ~ '/files/inspect-source.py') | quote }}
+    {{ sddm_theme_source_dir | quote }} {{ sddm_theme | quote }}
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  register: sddm_check_source
+  changed_when: false
+
+- name: Inspect administrator configuration without recovery or writes
+  ansible.builtin.raw: >-
+    python3 -I -S -B -c {{ lookup('ansible.builtin.file', role_path ~ '/files/check-admin-config.py') | quote }}
+    inspect {{ sddm_theme | quote }}
+  check_mode: false
+  register: sddm_check_config
+  changed_when: >-
+    sddm_check_config.rc == 0 and
+    (sddm_check_config.stdout | from_json).potential_change | bool
+
+- name: Inspect theme ownership without recovery, staging or writes
+  ansible.builtin.raw: >-
+    python3 -I -S -B -c {{ lookup('ansible.builtin.file', role_path ~ '/files/publish-themes.py') | quote }}
+    inspect {{ (sddm_check_source.stdout | from_json).fingerprint | quote }}
+  check_mode: false
+  register: sddm_check_themes
+  changed_when: >-
+    sddm_check_themes.rc == 0 and
+    (sddm_check_themes.stdout | from_json).potential_change | bool
+
+- name: Explain SDDM check-mode scope
+  ansible.builtin.debug:
+    msg:
+      - "{{ (sddm_check_config.stdout | from_json).reason }}"
+      - "{{ (sddm_check_themes.stdout | from_json).reason }}"
+      - "Package and service state and target staging metadata are not predicted."

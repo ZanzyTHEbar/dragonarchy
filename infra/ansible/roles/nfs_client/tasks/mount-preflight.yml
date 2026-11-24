@@ -1,0 +1,143 @@
+---
+- name: Ask native systemd for the escaped mount unit name
+  ansible.builtin.command:
+    argv: [/usr/bin/systemd-escape, --path, --suffix=mount, "{{ nfs_mount.destination }}"]
+  register: nfs_client_escaped
+  changed_when: false
+  check_mode: false
+
+- name: Resolve exact managed filenames and desired content
+  ansible.builtin.set_fact:
+    nfs_client_unit: "{{ nfs_client_escaped.stdout | regex_replace('[.]mount$', '') }}"
+    nfs_client_mount_text: "{{ lookup('ansible.builtin.template', 'mount.j2') }}"
+    nfs_client_automount_text: "{{ lookup('ansible.builtin.template', 'automount.j2') }}"
+
+- name: Refuse any fstab entry at the selected destination
+  ansible.builtin.assert:
+    that:
+      - nfs_mount.destination not in ((nfs_client_fstab.stdout | from_json).filesystems | default([]) | map(attribute='target') | list) if nfs_client_fstab.rc == 0 else true
+    fail_msg: Existing fstab ownership requires an explicit cutover; no adoption or marker cleanup is performed.
+
+- name: Inspect exact unit files and ownership receipt
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    checksum_algorithm: sha256
+  loop:
+    - "/etc/dragonarchy-nfs-client.d/{{ nfs_client_unit }}.json"
+    - "/etc/systemd/system/{{ nfs_client_unit }}.mount"
+    - "/etc/systemd/system/{{ nfs_client_unit }}.automount"
+  register: nfs_client_files
+
+- name: Refuse symlinks and non-root or writable unit/catalog files
+  ansible.builtin.assert:
+    that:
+      - >-
+        not item.stat.exists or
+        (item.stat.isreg | default(false) and
+         not item.stat.islnk | default(false) and item.stat.uid == 0 and
+         item.stat.mode in ['0600', '0644'])
+  loop: "{{ nfs_client_files.results }}"
+
+- name: Read existing ownership receipt only
+  ansible.builtin.slurp:
+    src: "/etc/dragonarchy-nfs-client.d/{{ nfs_client_unit }}.json"
+  register: nfs_client_receipt
+  when: nfs_client_files.results[0].stat.exists
+
+- name: Decode ownership receipt
+  ansible.builtin.set_fact:
+    nfs_client_previous: "{{ (nfs_client_receipt.content | b64decode | from_json) if nfs_client_files.results[0].stat.exists else {} }}"
+    nfs_client_desired:
+      destination: "{{ nfs_mount.destination }}"
+      server: "{{ nfs_mount.server }}"
+      export: "{{ nfs_mount.export }}"
+      options: "{{ nfs_mount.options }}"
+      mount_sha256: "{{ nfs_client_mount_text | hash('sha256') }}"
+      automount_sha256: "{{ nfs_client_automount_text | hash('sha256') }}"
+
+- name: Require exact recorded ownership rather than adopting or overwriting
+  ansible.builtin.assert:
+    that:
+      - >-
+        (nfs_client_previous | length == 0 and
+         not nfs_client_files.results[1].stat.exists and
+         not nfs_client_files.results[2].stat.exists) or
+        (nfs_client_previous.destination | default('') == nfs_mount.destination and
+         nfs_client_files.results[1].stat.checksum | default('') == nfs_client_previous.mount_sha256 | default('missing') and
+         nfs_client_files.results[2].stat.checksum | default('') == nfs_client_previous.automount_sha256 | default('missing'))
+    fail_msg: Unknown or changed NFS unit/catalog files require explicit recovery; preserved without adoption.
+
+- name: Inspect systemd loaded owners, overrides and activity
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemctl
+      - show
+      - "{{ nfs_client_unit }}.{{ item }}"
+      - --property=LoadState,FragmentPath,SourcePath,DropInPaths,ActiveState
+  loop: [mount, automount]
+  register: nfs_client_units
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Refuse unknown native, generated, transient or overridden units
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0 or (item.rc in [1, 4] and 'LoadState=not-found' in item.stdout_lines)
+      - "'DropInPaths=' in item.stdout_lines"
+      - "'SourcePath=' in item.stdout_lines"
+      - >-
+        ('LoadState=not-found' in item.stdout_lines and
+         'FragmentPath=' in item.stdout_lines and
+         nfs_client_previous | length == 0) or
+        ('LoadState=loaded' in item.stdout_lines and
+         ('FragmentPath=/etc/systemd/system/' ~ nfs_client_unit ~ '.' ~ item.item) in item.stdout_lines and
+         nfs_client_previous | length > 0)
+    fail_msg: Incumbent NFS unit ownership/overrides conflict; explicit cutover is required.
+  loop: "{{ nfs_client_units.results }}"
+
+- name: Require inactive units before any configuration change or removal
+  ansible.builtin.assert:
+    that:
+      - "'ActiveState=inactive' in item.stdout_lines"
+    fail_msg: >-
+      NFS cutover required: quiesce users and explicitly stop BOTH mount and
+      automount units before changing the export/options or declaring absent.
+      This apply never restarts a busy mount or force/lazy-unmounts it.
+  loop: "{{ nfs_client_units.results }}"
+  when: nfs_mount.state == 'absent' or nfs_client_previous != nfs_client_desired
+
+- name: Refuse a kernel mount during first ownership, drift or removal
+  ansible.builtin.assert:
+    that:
+      - nfs_mount.destination not in ((nfs_client_kernel.stdout | from_json).filesystems | map(attribute='target') | list)
+    fail_msg: An existing kernel mount requires explicit cutover; no mount or autofs target is adopted or unmounted.
+  when: nfs_client_previous | length == 0 or nfs_mount.state == 'absent' or nfs_client_previous != nfs_client_desired
+
+- name: Inspect destination and parent links only for new ownership
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: [/mnt, "{{ nfs_mount.destination }}"]
+  register: nfs_client_target_paths
+  when: nfs_client_previous | length == 0
+
+- name: Preserve unknown destination objects and data without adoption
+  ansible.builtin.assert:
+    that:
+      - >-
+        not item.stat.exists or
+        (item.item == '/mnt' and item.stat.isdir | default(false) and
+         not item.stat.islnk | default(false) and item.stat.uid == 0 and
+         item.stat.mode in ['0755', '0700'])
+    fail_msg: >-
+      First NFS ownership requires a nonexistent destination beneath a real,
+      root-owned /mnt. Existing directories, links and data are preserved;
+      disposition belongs to explicit cutover, never an adoption or deletion.
+  loop: "{{ nfs_client_target_paths.results | default([]) }}"
+  when: nfs_client_previous | length == 0 and nfs_mount.state == 'present'
+
+- name: Record checked desired state for serial convergence
+  ansible.builtin.set_fact:
+    nfs_client_plan: "{{ nfs_client_plan + [{'unit': nfs_client_unit, 'state': nfs_mount.state, 'owned': nfs_client_previous | length > 0, 'catalog': nfs_client_desired, 'mount': nfs_client_mount_text, 'automount': nfs_client_automount_text}] }}"

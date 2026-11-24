@@ -1,16 +1,11 @@
 ---
 - name: Determine whether AMD Vulkan tooling is part of the host contract
   ansible.builtin.set_fact:
-    amd_gpu_contract_packages: >-
-      {{
-        (resolved_package_list_pacman | default([]))
-        + (amd_gpu_packages_by_platform.get(host_platform_family, {}).get(inventory_hostname, []) | default([]))
-      }}
+    amd_gpu_contract_packages: "{{ resolved_package_list_pacman | default([]) }}"
     amd_gpu_expect_vulkaninfo: >-
       {{
         'vulkan-tools' in (
           (resolved_package_list_pacman | default([]))
-          + (amd_gpu_packages_by_platform.get(host_platform_family, {}).get(inventory_hostname, []) | default([]))
         )
       }}
 
@@ -81,6 +76,27 @@
     fail_msg: "Expected /etc/polkit-1/rules.d/{{ item.item }} to exist."
   loop: "{{ amd_gpu_polkit_rule_stats.results }}"
   when: amd_gpu_managed_files.polkit_rules | length > 0
+
+- name: Verify the selected CoreCtrl rule and its owner
+  ansible.builtin.script:
+    cmd: >-
+      {{ (role_path ~ '/files/corectrl-policy.py') | quote }} inspect
+      {{ lookup('ansible.builtin.file', amd_gpu_role_files_root ~ '/etc/polkit-1/rules.d/90-corectrl.rules', rstrip=False) | b64encode | quote }}
+    executable: python3
+  register: amd_gpu_corectrl_verified
+  changed_when: false
+  check_mode: false
+  when:
+    - amd_gpu_corectrl_policy
+    - not ansible_check_mode
+
+- name: Require the CoreCtrl rule to remain bound to its owner
+  ansible.builtin.assert:
+    that:
+      - (amd_gpu_corectrl_verified.stdout | from_json).state == 'owned'
+  when:
+    - amd_gpu_corectrl_policy
+    - not ansible_check_mode
 
 - name: Check AMD GPU bootloader drop-ins
   ansible.builtin.stat:

@@ -1,4 +1,7 @@
 ---
+- name: Admit the selected native kernel and package owner
+  ansible.builtin.import_tasks: preflight.yml
+
 - name: Validate v4l2loopback role inputs
   ansible.builtin.import_tasks: validate.yml
 
