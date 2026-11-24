@@ -33,7 +33,6 @@ packages = [
     "gdu",
     "lsd",
     "ripgrep",
-    "stow",
     "unzip",
     "wget",
     "jq",
@@ -65,6 +64,10 @@ packages = [
     "feh",
     "perl-file-mimeinfo",
 ]
+
+# Required by the legacy installer, not selected by managed inventory.
+[platforms.arch.pacman.legacy_stow]
+packages = ["stow"]
 
 [platforms.arch.pacman.host_firedragon_laptop]
 requires_hosts = ["firedragon"]
@@ -421,7 +424,6 @@ packages = [
     "fzf",
     "lsd",
     "ripgrep",
-    "stow",
     "unzip",
     "wget",
     "curl",
@@ -444,6 +446,9 @@ packages = [
     "zsh-syntax-highlighting",
     "kitty",
 ]
+
+[platforms.debian.apt.legacy_stow]
+packages = ["stow"]
 
 [platforms.debian.apt.dev]
 packages = ["git", "ansible", "pipx"]
@@ -658,6 +663,7 @@ packages = ["poetry", "black", "flake8", "mypy"]
 description = "Shared Hyprland desktop foundation (SMB/fileshare excluded)"
 groups = [
     "core_cli",
+    "legacy_stow",
     "dev",
     "fonts",
     "gui",
@@ -685,7 +691,7 @@ groups = ["nemo_share"]
 
 [bundles.minimal]
 description = "CLI-only server/container setup"
-groups = ["core_cli", "dev"]
+groups = ["core_cli", "legacy_stow", "dev"]
 
 [bundles.creative]
 description = "Desktop + creative/multimedia tools (GIMP, Blender, OBS, Kdenlive, Ardour, etc.)"
