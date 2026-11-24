@@ -358,7 +358,7 @@ The live compositor’s default configuration resolution was **not independently
 | <a id="h351"></a> ASUS-specific controls | Not selected | QEMU DMI; no ASUS capability [C, source] | NOT APPLICABLE |
 | <a id="h352"></a> AMD-specific managed policy | `host_gpu_stack: []` | AMD display PCI device observed, but AMD role not selected [G, source] | NOT APPLICABLE |
 | <a id="h353"></a> Fingerprint/FIDO enrollment | Not selected | Relevant PAM/fprint packages absent; no enrollment attempted [B] | NOT APPLICABLE |
-| <a id="h354"></a> OpenFortiVPN | Not selected for this host | Scoped packages/binaries absent; no VPN probe/enrollment [B,C] | NOT APPLICABLE |
+| <a id="h354"></a> Retired VPN integration | Not selected for this host at audit time | Scoped packages/binaries absent; no VPN probe/enrollment [B,C] | NOT APPLICABLE |
 | <a id="h355"></a> Hardware thermal helper | Curated `thermals`; broader activation unowned | Legacy `thermals` link differs; thermal-init link remains [B,G] | DIFFERS FROM NEW |
 | <a id="h356"></a> Failed-unit baseline | Observe without reset | One system failed unit: suspend; no failed user units [C] | OBSERVED ACTIVE |
 

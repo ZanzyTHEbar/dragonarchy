@@ -11,10 +11,11 @@ exclude||dot_config/alacritty/font.toml
 required|scripts/utilities/web-apps|dot_local/bin/web-apps
 # Desktop-only static preferences and launchers; never copy the applications root
 # (it also contains mutable Zoom state and unrelated hidden launchers).
-required|packages/fonts/.config/fontconfig/fonts.conf|dot_config/fontconfig/fonts.conf
+# Leave incumbent Stow font defaults and personal Neovim launchers alone.
+exclude||dot_config/fontconfig/fonts.conf
+exclude||dot_local/share/applications/nvim.desktop
 required|packages/applications/.local/share/applications/imv.desktop|dot_local/share/applications/imv.desktop
 required|packages/applications/.local/share/applications/mpv.desktop|dot_local/share/applications/mpv.desktop
-required|packages/applications/.local/share/applications/nvim.desktop|dot_local/share/applications/nvim.desktop
 required|packages/applications/.local/share/applications/Activity.desktop|dot_local/share/applications/Activity.desktop
 required|packages/applications/.local/share/applications/dragon-control.desktop|dot_local/share/applications/dragon-control.desktop
 required|packages/applications/.local/share/applications/dragon.desktop|dot_local/share/applications/dragon.desktop

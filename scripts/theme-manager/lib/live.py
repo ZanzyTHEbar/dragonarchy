@@ -13,6 +13,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import tomllib
 import uuid
 from urllib.parse import urlsplit
 
@@ -166,11 +167,23 @@ def run(args):
     return subprocess.run([str(x) for x in args], check=True, timeout=30)
 
 
+def wayle_imports_palette(config):
+    # Match wayle-theme-apply's explicit import contract, not file presence.
+    path = config / 'wayle/config.toml'
+    try:
+        if not path.is_file():
+            return False
+        imports = tomllib.loads(path.read_text()).get('imports')
+    except (OSError, ValueError):
+        return False  # An unreadable or malformed config does not opt in.
+    return isinstance(imports, list) and 'palette.toml' in imports
+
+
 def refresh(config, current, *, restart_walker):
     # No guessed installation roots or process-name restart fallbacks. Color
     # files are already regular-file publications by the one engine transaction.
     failures = []
-    if (config / 'wayle/config.toml').is_file():
+    if wayle_imports_palette(config):
         try:
             run([HELPERS / 'wayle-theme-apply', current / 'hyprland-palette.conf'])
         except (OSError, subprocess.SubprocessError):

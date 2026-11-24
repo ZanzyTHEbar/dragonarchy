@@ -97,7 +97,6 @@ SCRIPT_PAYLOADS = frozenset({
     'scripts/theme-manager/generate-kitty-themes',
     'scripts/theme-manager/generate-gtk-themes',
     'scripts/theme-manager/generate-btop-themes',
-    'scripts/theme-manager/generate-swaync-themes',
     'scripts/theme-manager/generate-clipse-themes',
     'scripts/theme-manager/generate-walker-themes',
     'scripts/theme-manager/generate-pleamar-themes',
@@ -382,22 +381,24 @@ def plan(repo, manifests, host, root):
 
     entries = {}
 
-    def walk(path, target, logical, include=True):
+    def walk(path, target, logical):
         entry_kind = kind(path)
         destination(root, target)
         if normalized(target) in excludes:
             return
         safe_entry(path, entry_kind, target, root)
-        if include:
-            require(target not in entries, f'Duplicate rendered destination: {target}')
-            entries[target] = (path, entry_kind)
+        require(target not in entries, f'Duplicate rendered destination: {target}')
+        entries[target] = (path, entry_kind)
         if entry_kind == 'directory':
             require(os.access(path, os.R_OK | os.X_OK), f'Directory is not readable/searchable: {path}')
             for child in sorted(path.iterdir()):
                 child_logical = logical + '/' + child.name
+                # A selected host file replaces this exact package mapping.
+                if child_logical in overrides:
+                    continue
                 child_kind = kind(child)
                 walk(child, target + '/' + prefix(child, child_kind) + encode(child.name),
-                     child_logical, include and child_logical not in overrides)
+                     child_logical)
 
     for _, source, target, entry_kind in records:
         if entry_kind is None:

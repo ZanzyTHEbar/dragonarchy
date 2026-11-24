@@ -1275,6 +1275,64 @@ sys.settrace(trace)
                 self.assertFalse((bundle / 'packages/hyprland/.config' / name).exists())
             self.assertFalse((bundle / 'packages/hyprland/.config/walker/themes/current').exists())
 
+    def test_host_override_skips_unsafe_package_leaf_only_while_selected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            manifests = repo / 'infra/chezmoi/manifests'
+            manifests.mkdir(parents=True)
+            for relative in remote_sync.REMOTE_COMPONENTS:
+                target = repo / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / relative, target)
+            selection = {'host_desktop_stack': 'none'}
+            inventory = fixture_inventory(root, selection)
+            for name in ('git-ssh', 'session-zsh'):
+                (manifests / (name + '.manifest')).touch()
+            (manifests / 'devtools-core.manifest').write_text(
+                'required|packages/test/config|dot_config/test\n'
+                'optional|hosts/__HOST__/dotfiles/settings.conf|dot_config/test/defaults/settings.conf\n')
+            default = Path('packages/test/config/defaults/settings.conf')
+            (repo / default).parent.mkdir(parents=True)
+            neighbor = default.with_name('neighbor.conf')
+            (repo / neighbor).write_text('package neighbor\n')
+            override = repo / 'hosts/fixture/dotfiles/settings.conf'
+            override.parent.mkdir(parents=True)
+
+            def sync(checkout, source):
+                return subprocess.run(['bash', str(checkout / 'infra/chezmoi/bin/chezmoi-sync'),
+                                       '--host', 'fixture', '--source-dir', str(source)],
+                                      env=dict(os.environ, INVENTORY_JSON=json.dumps(selection)),
+                                      capture_output=True, text=True)
+
+            for variant, make_leaf, error in (
+                    ('link', lambda p: p.symlink_to('/outside-source'), 'Symlink target escapes --source-dir'),
+                    ('fifo', os.mkfifo, 'Unsupported file type')):
+                with self.subTest(variant=variant):
+                    make_leaf(repo / default)
+                    override.write_text('host settings\n')
+                    bundle = root / (variant + '-bundle')
+                    remote_sync.build_bundle(repo, bundle, 'fixture', str(inventory))
+                    self.assertFalse(os.path.lexists(bundle / default))
+                    for checkout in (repo, bundle):
+                        source = root / (variant + '-' + checkout.name + '-source')
+                        result = sync(checkout, source)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        selected = source / 'dot_config/test/defaults'
+                        self.assertEqual({p.name for p in selected.iterdir()}, {'settings.conf', 'neighbor.conf'})
+                        self.assertEqual((selected / 'settings.conf').read_text(), 'host settings\n')
+                        self.assertEqual((selected / 'neighbor.conf').read_text(), 'package neighbor\n')
+
+                    override.unlink()
+                    result = sync(repo, root / (variant + '-invalid-source'))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f'{error}: {repo / default}', result.stderr)
+                    with self.assertRaisesRegex(ValueError, error) as rejected:
+                        remote_sync.build_bundle(repo, root / (variant + '-invalid-bundle'),
+                                                 'fixture', str(inventory))
+                    self.assertIn(str(repo / default), str(rejected.exception))
+                    (repo / default).unlink()
+
     def test_cleanup_repairs_readonly_directories_without_following_links(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

@@ -7,11 +7,12 @@ import argparse
 import os
 from pathlib import Path
 import pwd
+import stat
 import subprocess
 import sys
 
 from sync_engine import Transaction
-from sync_manifest import require, source_root
+from sync_manifest import destination, require, source_root
 from target_exchange import source_lock
 
 
@@ -26,6 +27,37 @@ def validate_identity(args):
     require(not args.zoom_external or args.desktop_stack == 'hyprland',
             'External Zoom requires the selected desktop')
     return {'source': str(source), 'uid': account.pw_uid}
+
+
+def check_withdrawn_mappings(source, home):
+    # Source sync cannot delete unowned entries, including the implicit
+    # fontconfig directory left by the old regular-file mapping. Even empty,
+    # that directory renders as a replacement for a folded Stow link.
+    for rel in ('dot_config/fontconfig', 'dot_local/share/applications/nvim.desktop'):
+        path = destination(source, rel)
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raise ValueError(f'Withdrawn mapping or its source directory still exists: {path}; '
+                         'review the source and journal before applying')
+
+    # Retained entries under these shared parents cannot authorize replacing
+    # a redirected ancestor and thereby removing an excluded leaf.
+    for source_parent, target_parent in (
+            ('dot_config', '.config'), ('dot_local', '.local'),
+            ('dot_local/share', '.local/share'),
+            ('dot_local/share/applications', '.local/share/applications')):
+        if not (source / source_parent).is_dir():
+            continue
+        target = home / target_parent
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            continue
+        require(stat.S_ISDIR(info.st_mode),
+                f'Non-directory ancestor of a withdrawn target: {target}; '
+                'review the target before applying')
 
 
 def main():
@@ -51,6 +83,7 @@ def main():
         require(tx.status == 'complete' and source.is_dir()
                 and not tx.stage.exists() and not tx.backup.exists(),
                 'Source transaction is not complete; retain and inspect before apply')
+        check_withdrawn_mappings(source, home)
         subprocess.run(['chezmoi', '--source', str(source), '--destination', str(home), 'apply'],
                        check=True)
         if args.desktop_stack == 'hyprland':

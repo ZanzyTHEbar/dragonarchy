@@ -1,13 +1,6 @@
 ---
 - import_playbook: hot-path-tranche-5.yml
 
-- name: Retained OpenFortiVPN provisioning
-  hosts: fortinet_vpn
-  gather_facts: true
-  any_errors_fatal: true
-  roles:
-    - role: openfortivpn
-
 - name: Retained desktop system service ownership from the canonical package plan
   hosts: all
   gather_facts: true
@@ -23,4 +16,3 @@
       when: "'nfs_client' in host_capabilities"
 
 - import_playbook: edge-cases.yml
-- import_playbook: bootvine.yml

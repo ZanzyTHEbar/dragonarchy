@@ -3,8 +3,7 @@
 ## Scope
 
 The fifth hot-path playbook selects the following system roles from host
-capabilities. OpenFortiVPN remains a separately selected role in `site.yml`,
-with no active host currently selecting it.
+capabilities.
 
 Included roles:
 
@@ -55,6 +54,6 @@ Does not own:
 
 ## No-overlap rule
 
-If a change primarily affects `$HOME`, launcher rendering, Waybar host markers, or Hyprland session files, it belongs to chezmoi.
+If a change primarily affects static files under `$HOME`, such as launcher or Hyprland session configuration, it belongs to chezmoi.
 
 If a change primarily affects PAM, fprintd, or GPU recovery, it belongs to the batch-4 roles.

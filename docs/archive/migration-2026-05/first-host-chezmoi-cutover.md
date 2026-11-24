@@ -34,7 +34,6 @@ That means the first migrated paths are:
 - `~/.config/clipse`
 - `~/.config/swaync`
 - `~/.config/swayosd`
-- `~/.config/waybar-hosts/<host>`
 - `~/.zshrc`
 - `~/.zshenv`
 - `~/.config/zsh`
@@ -178,7 +177,6 @@ test -d ~/.config/hypr
 test -d ~/.config/waybar
 test -d ~/.config/autostart
 test -d ~/.config/swaync
-test -e ~/.config/waybar-hosts/<host>
 test -e ~/.zshrc
 test -e ~/.zshenv
 test -d ~/.config/zsh

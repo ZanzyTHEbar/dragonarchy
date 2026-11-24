@@ -45,8 +45,6 @@ The owner explicitly retired NetBird completely on 2026-11-24. Its repository
 integration and historical documentation references were removed. Existing host
 services, identities, routing and DNS state require separate authorized
 cutover; source removal does not mutate or qualify hosts.
-This disposition does not retire OpenFortiVPN; its archived role and utility
-sources remain preserved, with no active host selecting it.
 
 The follow-up documentation cleanup removed obsolete references from
 `docs/architecture/{host-bringup-parity-catalog,host-model,hot-path-tranche-5,ownership-review-tranches-1-5}.md`,
@@ -74,6 +72,55 @@ of unconditional legacy development-tool bootstrap there is not permission to
 remove existing tools or personal state.
 
 ## Parity and retirement closure ledger
+
+### OpenFortiVPN — repository retirement
+
+The owner confirmed complete retirement, including the native integration
+reintroduced by `07faef1` after `89dfa19`. The separate container retirement
+(`41ffe66`) and NetBird retirement are unchanged. No replacement VPN is required
+for fleet parity.
+
+- Removed the play and empty group from `infra/ansible/playbooks/site.yml`
+  and `infra/ansible/inventory/hosts.yml`, and the package group and legacy
+  selector from `scripts/install/{deps.manifest.toml,install-deps.sh}`.
+- Deleted all tracked files under `infra/ansible/roles/openfortivpn/`,
+  `scripts/utilities/openfortivpn-waybar`, its
+  `scripts/utilities/openfortivpn-waybar-lib/{core,process,state,ui}.sh`
+  helpers, and `tests/shell/{openfortivpn-waybar.bats,README.md}`.
+- Under `hosts/legacy/goldendragon/`, removed selectors from
+  `.traits`, `host_vars.yml` and `setup.sh` and deleted
+  `dotfiles/.config/waybar-hosts/goldendragon/vpn-enabled`,
+  `dotfiles/.local/bin/avular-vpn-dns`, and
+  `etc/systemd/system/{openfortivpn,openfortivpn-cleanup}.service`.
+  Pangolin and other unrelated networking remain unchanged. The existing
+  chezmoi exclusion for old Waybar host overlays still keeps them out of
+  managed selection; it does not remove personal state.
+- Removed stale guidance in
+  `docs/architecture/{ansible-chezmoi-foundation,host-bringup-parity-catalog,host-model,hot-path-tranche-5,ownership-review-tranches-1-5}.md`,
+  `docs/archive/merge-reconcile-2026-11-24/host-bringup-parity-catalog.md`,
+  `docs/archive/migration-2026-05/{MIGRATION-RECONCILE-2026-05-11,chezmoi-canonical-source-model,first-host-chezmoi-cutover}.md`,
+  `docs/handoffs/2026-03-23-ansible-chezmoi-foundation-handoff.md`, and
+  `docs/retirement/parity-2026-11-09/{legacy-to-managed,matrix,ubuntu-mobile-dev}.md`.
+  Historical audit IDs and parity classifications remain intact.
+
+Offline checks: `ansible-playbook -i inventory/hosts.yml playbooks/site.yml
+--syntax-check` and the same command for `playbooks/update.yml` passed from
+`infra/ansible/`. `/usr/bin/python3 -B tests/shell/package-closure-check.py`
+(8 tests) and `/usr/bin/python3 -B tests/shell/host-scope-check.py` (3 tests)
+passed, as did `bash -n` on both edited shell scripts. A focused Python
+`tomllib` check against `f95a534` found only the retired package group removed;
+`scripts/install/resolve-package-plan.py` resolved all four fleet selections
+without either retired VPN and rejected the removed GoldenDragon group.
+`/usr/bin/python3 -B tests/shell/package-plan-export-check.py` could not exercise
+the exporter: the installed `yq` reports 3.4.3, not mikefarah yq v4.
+The tracked-tree scan found no remaining integration paths or symlinks;
+only this ledger, the historical `network-fortinet` audit ID, and the
+Waybar overlay exclusion matched. All 212 referenced audit host anchors
+still resolve. `git diff --check` passed.
+
+No live cutover or host-state cleanup ran. Source retirement does not remove
+installed packages, services, credentials, routing or DNS. Any live cleanup
+requires separate authorization; native fleet qualification remains open.
 
 ### Serial merge and retirement disposition — 2026-11-24 (source checkpoint)
 
@@ -123,6 +170,115 @@ excluding those exact paths passed. No Docker, VM, native package, service,
 SSH, device or host apply was executed. Next: reconcile the retained legacy
 theme-update assertion and the documented guarded-apply/session ownership
 gaps, then separately authorize cutover/recovery and four-host qualification.
+
+### Serial regression remediation — 2026-11-24 (source checkpoint at `f95a534`)
+
+- **Rows 9/15, VPNs:** The OpenFortiVPN retirement above covers repository
+  package selection, provisioning, archived activation, helpers, tests and
+  guidance. A fresh working-tree text, path and symlink scan confirmed NetBird
+  appears only in this ledger. OpenFortiVPN integration identifiers appear
+  only here; `network-fortinet` survives as a historical audit ID in the
+  archived catalog. A `tomllib` comparison with `f95a534` found only the
+  GoldenDragon group removed. The inventory-derived resolver plans for all
+  four hosts contain neither retired VPN and the withdrawn GoldenDragon group
+  fails to resolve. This does not remove installed state or authorize cleanup.
+- **Rows 6/13/14, source planning:** `infra/chezmoi/lib/sync_manifest.py` skips
+  the exact superseded package leaf before checking its type or safety when
+  the host replacement is selected; other paths still undergo validation.
+  `tests/shell/remote-sync-check.py` proves the selected override and its
+  neighbor survive local sync and bundled sync, and an escaping link or FIFO
+  is still refused without the override. `tests/shell/chezmoi-sync.bats`
+  supplies the current selection shape and independent v2 journal evidence;
+  it still requires both sync and recovery to refuse v1 without changes.
+- **Rows 8/12/15, incumbent desktop paths:** Removed residual Waybar/SwayNC
+  start and restart paths in
+  `packages/hyprland/.config/hypr/config/autostart.conf` and
+  `scripts/theme-manager/restart-autostart`. Removed the unused
+  `scripts/theme-manager/generate-swaync-themes` and its script allowlist
+  entry in `infra/chezmoi/lib/sync_manifest.py`; historical payloads and
+  incumbent user files were not removed. Deleted the misplaced
+  `packages/hardware/.config/systemd/user/setup.sh` and removed duplicate
+  thermal-profile activation and polkit restow/enable fallbacks from
+  `scripts/install/setup/user-services.sh`. Legacy autostart still invokes
+  `dragon-launcher-session`, which requests the named polkit unit after
+  environment import; the restart helper no longer launches an alternate
+  agent. A clean legacy polkit ownership and startup path remains open.
+- **Rows 12/14, Wayle and update contract:** `scripts/theme-manager/lib/live.py`
+  invokes the Wayle helper only when valid `wayle/config.toml` explicitly
+  imports `palette.toml`. `tests/shell/wayle-live-refresh-check.py` checks
+  dispatch, personal-file preservation and continuation after helper failure;
+  `.github/workflows/validate.yml` runs it in the existing shell job with no
+  new dependency. `tests/shell/legacy-public-update.bats` drops the obsolete
+  expectation that installed theme update delegates to host `--user-only`;
+  the unchanged `tests/shell/public-update.bats` checks repository-only theme
+  update, refusal of host scope and preservation of runtime sentinels.
+- **Rows 1/6/13, withdrawn mappings:** `infra/chezmoi/manifests/session-core.manifest`
+  no longer selects the fontconfig default or the Neovim desktop launcher;
+  their legacy payloads remain. `infra/chezmoi/lib/guarded_apply.py` refuses
+  the old plain source spellings (including an empty `dot_config/fontconfig`
+  directory) and managed non-directory target ancestors before apply.
+  `infra/chezmoi/lib/sync_engine.py` no longer recommends raw apply after sync.
+  `infra/chezmoi/README.md` documents the narrow block. The
+  `tests/shell/chezmoi-withdrawn-mappings-check.py` cases cover source pruning,
+  drift, personal files, folded/redirected paths and a no-apply preview. The
+  preview requires native chezmoi, which the existing workflow does not
+  provision, so this check was run locally and not added to CI.
+- **Default play scope:** Bootvine was added by `4464a81`, is marked new
+  product work in `infra/ansible/playbooks/bootvine.yml`, is excluded from the
+  retirement matrices, and has no selected fleet host. Removed its import
+  from `infra/ansible/playbooks/site.yml` and corrected
+  `docs/architecture/ansible-chezmoi-foundation.md` and
+  `infra/ansible/roles/bootvine/README.md`. The separate playbook, role
+  implementation and empty opt-in inventory group are unchanged.
+
+**Offline checks, unchanged source fingerprint across the combined batches:**
+from `infra/ansible`, `ansible-playbook -i inventory/hosts.yml playbooks/<play>.yml
+--syntax-check` passed for `site`, `update` and `bootvine` (core 2.20.1);
+`ansible-playbook -i inventory/hosts.yml playbooks/bootvine.yml --list-hosts`
+listed zero hosts. `/usr/bin/python3 -B tests/shell/<check>-check.py -v`
+passed for `package-closure` (8/8), `host-scope` (3/3), `remote-sync` (12/12),
+`checkout-acl` (6/6), `wayle-theme` (10 palettes), `wayle-live-refresh`
+(2/2) and `chezmoi-withdrawn-mappings` (5/5, including both previews with
+chezmoi v2.72.2). The workflow YAML parsed. `bash -n` passed for
+`scripts/install/install-deps.sh`, `hosts/legacy/goldendragon/setup.sh`,
+`scripts/install/setup/user-services.sh` and `scripts/theme-manager/restart-autostart`.
+`git diff --check` passed before this ledger entry.
+
+`./tests/shell/vendor/bin/bats --print-output-on-failure tests/shell/<suite>.bats`
+passed `chezmoi-sync` (18/18), `power-menu` (11/11), `rm-bg` (8/8) and
+`run-playbook` (60/60). The filtered `public-update` (15/15) and
+`legacy-public-update` (13/13) runs excluded only the linked-worktree cases
+`linked worktree invocation resolves its checkout and propagates failure` and
+`direct CLI symlink and worktree invocations resolve their own checkout and propagate failure`,
+respectively. No live operation cases were run.
+
+**Target-binding and yq follow-up:** The initial target-binding run passed
+26/28. `git log -S` and `git show` traced both failures to fixture drift:
+`4464a81` asserts the older four-task block and a rejection from the staged
+copy, while `89dfa19` added identity preflight before source sync, guarded
+apply, and payload planning against the original checkout before copying.
+`tests/shell/install-target-binding.bats` now checks the exact host, SSH limit,
+account, home and source, including the filesystem check, non-changing
+identity preflight, source sync and guarded apply in order. The unsafe-input
+case requires the original artifact diagnostic and preserved bytes, empty
+controller staging, no validation or transport dispatch, and no target source.
+No production code changed in this follow-up.
+
+`./tests/shell/vendor/bin/bats --print-output-on-failure tests/shell/install-target-binding.bats`
+passed 28/28. The initial `update.bats` run passed 6/12 with distro yq 3.4.3
+on PATH. A previously cached mikefarah yq v4.44.6 was verified with a TOML
+parse and put on the private job's PATH, with no download or global changes.
+With it, `./tests/shell/vendor/bin/bats --print-output-on-failure tests/shell/update.bats`
+passed 12/12 and `/usr/bin/python3 -B tests/shell/package-plan-export-check.py -v`
+passed 3/3. The compatible yq requirement still applies on other controllers.
+
+**Next:** Carry open clean legacy polkit
+ownership, identity-bound desktop stop/recovery, apply generation and target
+authorization beyond the narrow withdrawn-path guard, and replacement of
+legacy-driven Debian smoke. Separately authorize native acceptance: clean
+home without Stow, cutover/recovery, repeat convergence and final
+post-deletion qualification on all four hosts. No live apply, SSH, VM,
+Docker, package, service, boot or host cutover ran.
 
 These are the original task IDs, not new work items. **All remain open for
 fleet closure.** Row 2 had a bounded, reviewed repository and isolated

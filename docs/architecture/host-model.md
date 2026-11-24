@@ -49,8 +49,6 @@ The current contract is:
   - `nfs_client` -> `nfs_client`
 
 Other capability tokens may select behavior without a corresponding group.
-OpenFortiVPN sources remain for archived reference; no active host selects
-that role.
 
 ## Required host variables
 

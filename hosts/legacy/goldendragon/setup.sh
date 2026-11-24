@@ -15,7 +15,7 @@
 # System configuration for this host is now owned by Ansible roles:
 #   - common, base, packages, users, sddm, hyprland
 #   - fingerprint, nvidia, intel_gpu, tlp
-#   - resolved, openfortivpn
+#   - resolved
 #
 # User configuration is owned by chezmoi manifests.
 #
@@ -273,7 +273,7 @@ has_nvidia_gpu() {
 setup_goldendragon_packages() {
   # Legacy reference only. Current package truth is deps.manifest.toml groups
   # host_goldendragon_laptop, laptop_power_tlp, host_goldendragon_nvidia,
-  # fingerprint, and openfortivpn.
+  # and fingerprint.
   log_step "Installing laptop packages (ThinkPad baseline)..."
 
   if ! is_arch_based; then
@@ -554,7 +554,7 @@ main() {
     echo
   fi
 
-  log_info "Skipping legacy GoldenDragon package install; package truth is scripts/install/deps.manifest.toml via the Ansible packages role (host_goldendragon_laptop + laptop_power_tlp + host_goldendragon_nvidia + fingerprint + openfortivpn)."
+  log_info "Skipping legacy GoldenDragon package install; package truth is scripts/install/deps.manifest.toml via the Ansible packages role (host_goldendragon_laptop + laptop_power_tlp + host_goldendragon_nvidia + fingerprint)."
   mark_step_completed "goldendragon-packages" || true
   echo
 

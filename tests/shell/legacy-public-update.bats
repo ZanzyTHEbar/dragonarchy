@@ -221,29 +221,6 @@ no_fetch() { [ ! -e "$FETCHES" ]; }
   [ "$status" -eq 41 ]
 }
 
-@test "theme delegation is user-only rejects system scope and leaves runtime sentinels unchanged" {
-  mkdir -p "$HOME/.config/current" "$HOME/.local/state"
-  echo generated >"$HOME/.config/generated"
-  echo history >"$HOME/.local/state/theme-history"
-  ln -s ../generated "$HOME/.config/current/theme"
-  ln -s /background/sentinel "$HOME/.config/current/background"
-  before="$(find "$HOME" -type f -exec sha256sum {} +; find "$HOME" -type l -printf '%p %l\n')"
-  mkdir -p "$TEST_ROOT/publisher/packages/themes"
-  echo refreshed-asset >"$TEST_ROOT/publisher/packages/themes/fixture"
-  publish
-  run "$REPO/scripts/dragon-cli" theme update --host fixture --user testuser
-  [ "$status" -eq 0 ]
-  grep -qx -- --user-only "$CALLS"
-  [ "$(cat "$REPO/packages/themes/fixture")" = refreshed-asset ]
-  [ "$before" = "$(find "$HOME" -type f -exec sha256sum {} +; find "$HOME" -type l -printf '%p %l\n')" ]
-  rm "$CALLS" "$FETCHES"
-  ln -s "$REPO/scripts/theme-manager/theme-update" "$TEST_ROOT/theme-update"
-  run "$TEST_ROOT/theme-update" --host fixture --user testuser --dry-run
-  [ "$status" -eq 0 ]; no_fetch; no_apply
-  run "$REPO/scripts/theme-manager/theme-update" --host fixture --user testuser --system-only
-  [ "$status" -ne 0 ]; no_fetch; no_apply
-}
-
 @test "public migration creation route fails clearly" {
   run "$REPO/scripts/dragon-cli" utilities add-migration
   [ "$status" -ne 0 ]

@@ -930,7 +930,7 @@ def main():
         transaction.read()
         require(transaction.status == 'complete', 'Source journal did not complete; retain and inspect')
         finish_sync_lock(transaction, lock.fileno())
-    print("==> Sync complete. Run 'chezmoi apply' to update home directory.")
+    print('==> Source sync complete; no home targets applied.')
 
 
 if __name__ == '__main__':

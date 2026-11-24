@@ -59,8 +59,8 @@ Pinned upstream references: [install](https://codeberg.org/wvhulle/bootvine/src/
 
 After separate **native staging** approval, add the intended inventory host to
 the `bootvine` group and `bootvine` to its `host_capabilities`. Keep
-`bootvine_activation: staged`. `site.yml` imports the dedicated `bootvine.yml`
-playbook; the empty group currently means no fleet change. This dedicated role
+`bootvine_activation: staged`. Use the dedicated `playbooks/bootvine.yml`
+playbook; `site.yml` does not import it. The shipped group is empty. This role
 owns its provider and dependency installation, not the generic package plan;
 there is no AUR/pending-tier bypass or duplicate package provider.
 

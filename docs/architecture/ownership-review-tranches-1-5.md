@@ -1,8 +1,7 @@
 # Ownership Review: Batches 1-5
 
 Historical review, not current role ownership or a qualification gate:
-OpenFortiVPN sources remain archived and unselected by active hosts. Current
-fingerprint and resolved opt-in
+Current fingerprint and resolved opt-in
 contracts are in `hosts/README.md`; a safe managed fingerprint PAM owner
 remains unresolved.
 
@@ -16,7 +15,7 @@ Reviewed batches:
 - batch 2: `sddm`
 - batch 3: `hyprland`
 - batch 4: `fingerprint`, `nvidia`, `amd_gpu`
-- batch 5: `tlp`, `resolved`, `openfortivpn`
+- batch 5: `tlp`, `resolved`
 
 ## Findings
 

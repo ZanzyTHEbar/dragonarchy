@@ -149,6 +149,9 @@ jobs:
       - name: Check battery profile receipt transitions with fake hardware
         run: python3 tests/shell/battery-profile-check.py
 
+      - name: Check that live Wayle refresh requires a palette import (mocked)
+        run: python3 -B tests/shell/wayle-live-refresh-check.py
+
       - name: Render Omalauncher profile without applying home files
         run: bash scripts/mobile/validate.sh --render-only
 

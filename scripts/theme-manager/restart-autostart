@@ -22,18 +22,6 @@ start_if_missing() {
   fi
 }
 
-restart_proc() {
-  local pname="$1"; shift
-  local cmd="$*"
-  pkill -x "$pname" >/dev/null 2>&1 || true
-  # Back-compat cleanup: older versions ran as "bash .../waybar-hoverd", so -x won't match.
-  if [[ "$pname" == "waybar-hoverd" ]]; then
-    pkill -f "/waybar-hoverd(\\s|$)" >/dev/null 2>&1 || true
-  fi
-  sleep 0.05
-  run_exec "$cmd"
-}
-
 polkit_agent_running() {
   pgrep -x hyprpolkitagent >/dev/null 2>&1 \
     || pgrep -x polkit-mate-authentication-agent-1 >/dev/null 2>&1 \
@@ -50,24 +38,8 @@ else
   run_exec "$HOME/dotfiles/scripts/theme-manager/dynamic-monitors --apply"
 fi
 
-# Waybar
-# True show/hide for Waybar is managed by waybar-hoverd
-pkill -x waybar >/dev/null 2>&1 || true
-if command -v systemctl >/dev/null 2>&1 && systemctl --user list-unit-files --type=service 2>/dev/null | grep -q '^waybar-hoverd\.service'; then
-  systemctl --user restart waybar-hoverd.service >/dev/null 2>&1 || true
-else
-  restart_proc waybar-hoverd "uwsm app -- bash -c 'USE_SIGNALS=0 PREWARM_WAYBAR=0 exec -a waybar-hoverd bash \"$HOME/.local/bin/waybar-hoverd\" --run'"
-fi
-
 # Input/IME
 start_if_missing fcitx5 "uwsm app -- fcitx5"
-
-# Notifications
-if pgrep -x swaync >/dev/null 2>&1; then
-  command -v swaync-client >/dev/null 2>&1 && swaync-client -R >/dev/null 2>&1 || true
-else
-  run_exec "uwsm app -- swaync"
-fi
 
 # Audio uses the same guarded native-unit owner as graphical-session startup.
 if ! "$HOME/.local/bin/dragon-audio-session"; then
@@ -89,13 +61,9 @@ systemctl --user stop walker.service
 systemctl --user restart elephant.service
 systemctl --user start walker.service
 
-# Polkit agent
-if ! polkit_agent_running; then
-  if command -v systemctl >/dev/null 2>&1 && systemctl --user list-unit-files --type=service 2>/dev/null | grep -q '^polkit-agent\.service'; then
-    systemctl --user restart polkit-agent.service >/dev/null 2>&1 || true
-  else
-    run_exec "$HOME/.local/bin/start-polkit-agent"
-  fi
+# Use the existing named unit when installed; never launch an alternate agent.
+if ! polkit_agent_running && systemctl --user list-unit-files --type=service 2>/dev/null | grep -q '^polkit-agent\.service[[:space:]]'; then
+  systemctl --user restart polkit-agent.service >/dev/null 2>&1 || true
 fi
 
 # Gnome keyring

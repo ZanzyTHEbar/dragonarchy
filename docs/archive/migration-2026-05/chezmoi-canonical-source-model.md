@@ -69,7 +69,6 @@ The first generated-source slice stages:
 - `packages/hyprland/.config/waybar`
 - `packages/hyprland/.config/walker`
 - `packages/hyprland/.config/elephant`
-- optional host overlays such as `hosts/<host>/dotfiles/.config/waybar-hosts/<host>`
 
 ## Current slice set
 

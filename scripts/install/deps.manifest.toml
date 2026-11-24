@@ -157,10 +157,6 @@ requires_features = ["tlp"]
 packages = ["tlp", "tlp-rdw"]
 
 # NVIDIA proprietary stack for goldendragon (replaces role-local list)
-[platforms.arch.pacman.openfortivpn]
-requires_hosts = ["goldendragon"]
-packages = ["openfortivpn"]
-
 [platforms.arch.pacman.host_goldendragon_nvidia]
 requires_hosts = ["goldendragon"]
 packages = ["nvidia-dkms", "nvidia-utils"]

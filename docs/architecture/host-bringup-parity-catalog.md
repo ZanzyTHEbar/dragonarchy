@@ -3,9 +3,8 @@
 **Historical rollout snapshot, not an active catalog or checklist.** The
 remaining text records earlier mappings and proposals, including archived host
 paths and superseded ownership claims. Do not use it to select roles, complete
-parity, or authorize bringup. The OpenFortiVPN role and utility sources are
-retained for archived reference; no active host selects them. This copy omits
-a retired integration; Git history retains the original snapshot.
+parity, or authorize bringup. This copy omits retired integrations; Git history
+retains the original snapshot.
 The active fleet is `firedragon`, `microdragon`, `opencode-runtime`, and
 `ubuntu-mobile-dev`; `dragon` and `goldendragon` are archived.
 
@@ -72,9 +71,9 @@ Current modeled hosts from `infra/ansible/inventory/hosts.yml`:
 
 ### `goldendragon`
 
-- groups: `arch`, `desktop`, `laptop`, `tlp`, `resolved`, `hyprland`, `sddm`, `fingerprint`, `nvidia`, `intel_gpu`, `fortinet_vpn`, `v4l2loopback`, `power_sleep`, `iwd`, `networkmanager`, `acpi_wakeup`
+- groups: `arch`, `desktop`, `laptop`, `tlp`, `resolved`, `hyprland`, `sddm`, `fingerprint`, `nvidia`, `intel_gpu`, `v4l2loopback`, `power_sleep`, `iwd`, `networkmanager`, `acpi_wakeup`
 - host vars: `infra/ansible/inventory/host_vars/goldendragon.yml`
-- capabilities: `tlp`, `fingerprint`, `fortinet_vpn`, `v4l2loopback`, `power_sleep`, `iwd`, `networkmanager`, `acpi_wakeup`
+- capabilities: `tlp`, `fingerprint`, `v4l2loopback`, `power_sleep`, `iwd`, `networkmanager`, `acpi_wakeup`
 
 ### `microdragon`
 
@@ -100,7 +99,6 @@ Current role directories:
 - `asus_laptop`
 - `hibernation`
 - `resolved`
-- `openfortivpn`
 - `aio-cooler`
 - `v4l2loopback`
 - `power_sleep`
@@ -145,7 +143,7 @@ Legacy recovery/unmanaged bringup still exists under:
 
 **Closed for Ansible convergence:** `scripts/install/deps.manifest.toml` is canonical. The `packages` role resolves plans via `scripts/install/export-package-plan.sh` (see `docs/architecture/package-manifest-contract.md`). Role-local package lists were removed or emptied where migrated (e.g. `amd_gpu`, `nvidia`, `tlp` stacks; `roles/packages/vars/main.yml` retired).
 
-**Remaining seams (incremental):** some roles still carry install lists for session/UI stacks (`hyprland`, `sddm`, `fingerprint`, `openfortivpn`) until those are folded into manifest-backed groups or host profiles in a later batch.
+**Remaining seams (incremental):** some roles still carry install lists for session/UI stacks (`hyprland`, `sddm`, `fingerprint`) until those are folded into manifest-backed groups or host profiles in a later batch.
 
 ### 3. Chezmoi does not yet cover full host user-state
 
@@ -191,7 +189,6 @@ If legacy shell, Stow, or host trees can still write or source the same concern,
 | Intel GPU kernel and module state                 | `scripts/install/system-config.sh`                                                                                                                     | `infra/ansible/roles/intel_gpu/*`                                                                                   | resolved         | Ansible `intel_gpu` role                                                                   | validate on goldendragon hardware                                                                                                             |
 | laptop power policy                               | `scripts/install/setup/power-management.sh`, host TLP config under `hosts/*/etc/tlp.d/*`                                                               | `infra/ansible/roles/tlp/*`, `infra/ansible/roles/tlp/files/hosts/*`                                                | partial overlap  | Ansible `tlp` role                                                                         | retire shell-side service toggles for managed hosts and eventually delete or archive the legacy reference copy                                |
 | resolved DNS drop-ins                             | legacy host-tree DNS copies                                                                                                                            | `infra/ansible/roles/resolved/*`, `infra/ansible/roles/resolved/files/hosts/*`                                      | **resolved**     | Ansible `resolved` role                                                                    | keep DNS payloads role-local; do not reintroduce host-tree runtime sources                                                                    |
-| OpenFortiVPN units and helper                     | `hosts/goldendragon/etc/systemd/system/openfortivpn*.service`, `hosts/goldendragon/dotfiles/.local/bin/avular-vpn-dns`                                 | `infra/ansible/roles/openfortivpn/*`, `infra/ansible/roles/openfortivpn/files/hosts/goldendragon/*`                 | partial overlap  | Ansible `openfortivpn` role                                                                | stop treating host files as a live source and eventually delete or archive the legacy reference copy                                          |
 | declared system service enablement                | `scripts/install/setup/system-services.sh`, `hosts/<host>/setup.sh`                                                                                    | owning Ansible roles (`iwd`, `networkmanager`, `acpi_wakeup`, `power_sleep`, `asus_laptop`, `tlp`, `resolved`, …)    | partial overlap  | owning Ansible role                                                                        | do not port legacy opportunistic service detection; add explicit capabilities before owning generic Bluetooth, CUPS, Docker, or power-profile services |
 | timezone policy                                   | `scripts/install/first-run.sh`                                                                                                                         | `infra/ansible/roles/base/tasks/configure.yml`                                                                      | partial overlap  | Ansible `base` role                                                                        | set real per-host timezone vars and stop relying on first-run mutation for managed hosts                                                      |
 | secrets flow                                      | `scripts/utilities/secrets.sh`, `install.sh` secrets setup                                                                                             | no new-system replacement yet                                                                                       | migration seam   | explicit product decision required                                                         | choose out-of-band secrets, Ansible Vault, or chezmoi-backed secret rendering and document it                                                 |
@@ -258,7 +255,7 @@ Current progress:
 Current progress:
 
 - `resolved`, `v4l2loopback`, `iwd`, and `networkmanager` now source their Batch-2/3 managed payloads from role-local `files/` paths
-- `fingerprint`, `tlp`, `openfortivpn`, `nvidia`, `amd_gpu`, `power_sleep`, and `acpi_wakeup` have explicit Ansible runtime owners, but still source some managed payloads from legacy host trees
+- `fingerprint`, `tlp`, `nvidia`, `amd_gpu`, `power_sleep`, and `acpi_wakeup` have explicit Ansible runtime owners, but still source some managed payloads from legacy host trees
 - moving the remaining role-owned payloads into role-local `files/` or `templates/` remains required before calling those concerns fully pivoted under the definition below
 
 Batch-9 progress:
@@ -525,10 +522,8 @@ Host-specific sources:
 - `hosts/goldendragon/docs/FINGERPRINT.md`
 - `hosts/goldendragon/docs/SECURE_BOOT.md`
 - `hosts/goldendragon/docs/SHUTDOWN_REBOOT_ISSUE.md`
-- `hosts/goldendragon/dotfiles/.config/waybar-hosts/goldendragon/vpn-enabled`
 - `hosts/goldendragon/dotfiles/.config/zsh/functions/goldendragon.zsh`
 - `hosts/goldendragon/dotfiles/.config/zsh/hosts/goldendragon.zsh`
-- `hosts/goldendragon/dotfiles/.local/bin/avular-vpn-dns`
 - `hosts/goldendragon/etc/acpi/disable-wakeup.sh`
 - `hosts/goldendragon/etc/modprobe.d/nvidia.conf`
 - `hosts/goldendragon/etc/modprobe.d/nvidia-drm.conf`
@@ -537,8 +532,6 @@ Host-specific sources:
 - `hosts/goldendragon/etc/systemd/logind.conf.d/10-goldendragon-lid.conf`
 - `hosts/goldendragon/etc/systemd/sleep.conf.d/10-goldendragon-sleep.conf`
 - `hosts/goldendragon/etc/systemd/system/disable-acpi-wakeup.service`
-- `hosts/goldendragon/etc/systemd/system/openfortivpn-cleanup.service`
-- `hosts/goldendragon/etc/systemd/system/openfortivpn.service`
 - `hosts/goldendragon/etc/systemd/system-sleep/99-fprintd-reset.sh`
 - `hosts/goldendragon/etc/systemd/user/fprintd-watchdog.service`
 - `hosts/goldendragon/etc/systemd/user/fprintd-watchdog.timer`
@@ -570,7 +563,6 @@ Roles currently applied to `goldendragon`:
 - `tlp`
 - `resolved`
 - `intel_gpu`
-- `openfortivpn`
 - `v4l2loopback`
 - `power_sleep`
 - `iwd`
@@ -579,7 +571,6 @@ Roles currently applied to `goldendragon`:
 
 Chezmoi:
 
-- current manifests can include `hosts/goldendragon/dotfiles/.config/waybar-hosts/goldendragon/`
 - host zsh overlays are now covered by `session-zsh.manifest`
 
 ### Already covered or strongly represented
@@ -590,7 +581,6 @@ Chezmoi:
 - `nvidia-drm.modeset=1` kernel parameter via `roles/nvidia`
 - fingerprint udev and PAM behavior via `roles/fingerprint`
 - `etc/pam.d/hyprlock` via `roles/fingerprint`
-- OpenFortiVPN service units and `/usr/local/bin/avular-vpn-dns` via `roles/openfortivpn`
 - `etc/modprobe.d/v4l2loopback.conf` via role-local `roles/v4l2loopback/files/`
 - The former role-local boot-time v4l2loopback module-load file is no longer
   selected automatically. Existing target files are not removed.
@@ -614,7 +604,6 @@ Chezmoi:
 
 - user `fprintd-watchdog` timer/service/binary
 - `~/.local/bin/battery-status` behavior created by legacy `setup.sh`
-- exact Waybar VPN marker lifecycle for `vpn-enabled`
 - secure-boot bringup path is still script-oriented and currently path-fragile
 - generic Bluetooth, CUPS, Docker, and non-TLP `power-profiles-daemon` service enablement from `system-services.sh` still needs explicit capability decisions
 
@@ -622,7 +611,6 @@ Chezmoi:
 
 - add fingerprint watchdog ownership to the new architecture
 - decide where `battery-status` lives in the new model
-- add explicit management or validation for the Waybar VPN marker
 - fix the secure-boot script entrypoint so it matches the actual repo path
 - decide whether generic desktop services become explicit role-owned capabilities for `goldendragon`
 

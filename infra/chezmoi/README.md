@@ -166,9 +166,20 @@ that path under its existing temporary cleanup behavior. This is separate from
 the live-source barrier: a lockless source preview still does not take a live
 lock or establish durable live-marker absence. Remote install dry-run does
 not run the normal remote sync or this controller validation.
-This serializes cooperating processes; it does not authorize existing targets,
-restrict what chezmoi applies, or stop raw chezmoi and other writers. Neither
-the source journal nor matching bytes authorize taking over an existing home.
+This serializes cooperating processes; it does not authorize existing targets
+or stop raw chezmoi and other writers. Neither the source journal nor matching
+bytes authorize taking over an existing home.
+
+The session manifest excludes the legacy `~/.config/fontconfig/fonts.conf`
+and the personal `~/.local/share/applications/nvim.desktop`. Source sync prunes
+an old journal-owned copy only if it matches its recorded evidence; edited or
+missing owned entries stop sync, and unowned entries are preserved. The normal
+apply wrapper refuses the old plain source spellings (including a leftover
+`dot_config/fontconfig` directory, which can replace a folded Stow link even
+when empty) and non-directory ancestors it would otherwise manage. If blocked,
+stop and review the source, journal and target layout. Do not delete journal
+state or bypass the wrapper with raw `chezmoi apply`. This is a guard for
+these withdrawn mappings, not a general source-alias or target-adoption check.
 Sync releases its lock before this apply wrapper acquires it; a complete
 intervening source transition can therefore change what apply reads.
 Review conflicts and arrange separately verified backups before any approved

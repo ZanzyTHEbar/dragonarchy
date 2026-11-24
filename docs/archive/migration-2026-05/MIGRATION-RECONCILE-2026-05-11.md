@@ -159,7 +159,7 @@ This repository is in the middle of a transition from a legacy **imperative bash
 | 11 | `asus_laptop` | Complete | `asus` group | ASUS laptop services |
 | 12 | `hibernation` | Complete | `hibernation` group | Swap/resume |
 | 13 | `resolved` | Complete | `resolved` group | DNS config |
-| 15 | `openfortivpn` | Complete | `fortinet_vpn` group | Fortinet VPN |
+| 15 | Retired VPN integration | Retired | None | Historical row retained for traceability |
 | **16** | **`aio-cooler`** | **MISSING** | `dragon` | AIO liquid cooler control |
 
 **Playbooks (8):**
@@ -245,7 +245,7 @@ This repository is in the middle of a transition from a legacy **imperative bash
 ---
 
 ### 3.3 `goldendragon` (ThinkPad P16s, Intel + NVIDIA)
-**Traits:** `laptop`, `nvidia`, `tlp`, `hyprland`, `sddm`, `fingerprint`, `vpn-fortinet`
+**Traits:** `laptop`, `nvidia`, `tlp`, `hyprland`, `sddm`, `fingerprint`
 
 | Domain | Legacy Sources | New Owner | Status |
 |--------|----------------|-----------|--------|
@@ -253,9 +253,7 @@ This repository is in the middle of a transition from a legacy **imperative bash
 | TLP | `hosts/goldendragon/etc/tlp.d/01-goldendragon.conf` | Ansible `tlp` | **Migrated** |
 | Fingerprint | `hosts/goldendragon/etc/pam.d/hyprlock`, `etc/pam.d/polkit-1`, `etc/udev/rules.d/99-fingerprint-no-autosuspend.rules`, `etc/systemd/system-sleep/99-fprintd-reset.sh` | Ansible `fingerprint` | **Migrated** |
 | Resolved DNS | `hosts/goldendragon/etc/systemd/resolved.conf.d/dns.conf` | Ansible `resolved` | **Migrated** |
-| OpenFortiVPN | `hosts/goldendragon/etc/systemd/system/openfortivpn*.service`, `.local/bin/avular-vpn-dns` | Ansible `openfortivpn` | **Migrated** |
 | Session | `packages/hyprland/`, `packages/zsh/`, host dotfiles | Chezmoi manifests | **Migrated** (only host with committed generated tree) |
-| Waybar VPN marker | `hosts/goldendragon/dotfiles/.config/waybar-hosts/goldendragon/vpn-enabled` | Chezmoi (manifest optional path) | **Migrated** |
 | **Fingerprint watchdog** | `hosts/goldendragon/.local/bin/fprintd-watchdog`, `etc/systemd/user/fprintd-watchdog.*`, `scripts/fingerprint/*` | **Undecided** | **Gap** |
 | ACPI disable-wakeup | `hosts/goldendragon/etc/acpi/disable-wakeup.sh`, `etc/systemd/system/disable-acpi-wakeup.service` | **Not migrated** | **Gap** |
 | iwd config | `hosts/goldendragon/etc/iwd/main.conf` | **Not migrated** | **Gap** |

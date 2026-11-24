@@ -36,7 +36,6 @@ platform_evidence: repository-inventory-only
 host_capabilities:
   - tlp
   - fingerprint
-  - fortinet_vpn
   - v4l2loopback
   - power_sleep
   - iwd
@@ -51,7 +50,6 @@ host_profile_packages:
   - host_goldendragon_nvidia
   - hyprland_session
   - fingerprint
-  - openfortivpn
 
 managed_users:
   - name: daofficialwizard

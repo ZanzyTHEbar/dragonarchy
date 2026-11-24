@@ -53,7 +53,7 @@ declare -A PACKAGE_MANAGER_INSTALLER=(
 )
 
 declare -A PACKAGE_MANAGER_SELECTOR=(
-    [pacman]="core_cli,legacy_stow,dev,fonts,host_,laptop_power_tlp,hyprland_,sddm,fingerprint,openfortivpn"
+    [pacman]="core_cli,legacy_stow,dev,fonts,host_,laptop_power_tlp,hyprland_,sddm,fingerprint"
     [paru]="gui,fonts,host_,hyprland_"
     [apt]="*"
     [script]="*"

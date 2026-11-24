@@ -1,5 +1,8 @@
 # Handoff: Ansible + chezmoi Foundation
 
+Historical handoff, not current provisioning guidance. Retired integration
+instructions have been removed; Git history retains the original.
+
 ## Status
 
 This repository is transitioning to a clean-break architecture:
@@ -193,7 +196,6 @@ The first hot-path roles to model after foundation are likely:
 - `nvidia`
 - `amd_gpu`
 - `resolved`
-- `openfortivpn`
 
 These correspond most directly to the current pain and current host divergence.
 
@@ -283,7 +285,6 @@ Explicitly deferred:
 - `nvidia`
 - `amd_gpu`
 - `resolved`
-- `openfortivpn`
 - chezmoi-driven user-state migration
 
 ### New tranche 1 artifacts
@@ -377,7 +378,6 @@ Explicitly deferred:
 - `amd_gpu`
 - `tlp`
 - `resolved`
-- `openfortivpn`
 - chezmoi-driven user-state migration
 
 ### New tranche 2 artifacts
@@ -435,7 +435,6 @@ Explicitly deferred:
 - `amd_gpu`
 - `tlp`
 - `resolved`
-- `openfortivpn`
 - chezmoi-driven user-session migration
 
 ### New tranche 3 artifacts
@@ -513,7 +512,6 @@ Explicitly deferred:
 
 - `tlp`
 - `resolved`
-- `openfortivpn`
 - user-level fingerprint watchdog units
 - chezmoi-driven session rendering for Hyprland, Waybar, launchers, and host-specific user files
 
@@ -605,7 +603,7 @@ Tranche 4 was intentionally limited to the current real Arch-family hardware fle
 
 The clean next move after tranche 4 is to finish the remaining hot-path and then enter review:
 
-1. define `tlp`, `resolved`, and `openfortivpn` as the remaining explicit hot-path owners
+1. define `tlp` and `resolved` as the remaining explicit hot-path owners
 2. begin the first real chezmoi migration slice for rendered Hyprland and adjacent user-session files
 3. run the first ownership-overlap review across tranches 1 through 4 before starting edge-case work
 
@@ -619,7 +617,6 @@ Included roles:
 
 - `tlp`
 - `resolved`
-- `openfortivpn`
 
 ### New tranche 5 artifacts
 
@@ -628,7 +625,6 @@ Created:
 - `infra/ansible/playbooks/hot-path-tranche-5.yml`
 - `infra/ansible/roles/tlp/...`
 - `infra/ansible/roles/resolved/...`
-- `infra/ansible/roles/openfortivpn/...`
 - `docs/architecture/hot-path-tranche-5.md`
 
 Updated:
@@ -648,14 +644,6 @@ Updated:
 `resolved`
 - installs host-specific `/etc/systemd/resolved.conf.d/dns.conf`
 - enables and restarts `systemd-resolved.service`
-
-`openfortivpn`
-- installs `openfortivpn`
-- ensures the `openfortivpn` system group and operator membership
-- seeds `/etc/openfortivpn/config` if absent
-- generates `/etc/openfortivpn/waybar.conf`
-- installs the Avular DNS helper
-- installs `openfortivpn.service` and `openfortivpn-cleanup.service`
 
 ### Validation completed
 
@@ -740,7 +728,6 @@ Updated artifacts:
 - `dot_config/waybar`
 - `dot_config/walker`
 - `dot_config/elephant`
-- optional `dot_config/waybar-hosts/<host>`
 
 `session-shell.manifest`
 - `dot_config/autostart`
@@ -821,12 +808,10 @@ Migrated paths derived from the active manifests:
 - `.config/clipse`
 - `.config/swaync`
 - `.config/swayosd`
-- `.config/waybar-hosts/goldendragon`
 
 Derived Stow carve-outs:
 
 - package carve-out for `hyprland` excluding the migrated `.config/*` session paths
-- host-dotfiles carve-out for `goldendragon` excluding `.config/waybar-hosts/goldendragon`
 
 This confirms the first real chezmoi cutover must carve paths out of Stow instead of disabling the whole `hyprland` package, because `packages/hyprland` still owns non-migrated paths such as `.local/bin/**` and `.config/theme-manager/**`.
 
@@ -947,7 +932,6 @@ Observed post-cutover state:
 - `.local/bin/theme-set` remains a Stow-managed symlink
 - `.config/swaync/style.css` is absent as intended
 - `.config/clipse/theme.toml` is absent as intended
-- `.config/waybar-hosts/goldendragon/vpn-enabled` exists after chezmoi apply
 
 This confirms the first cutover flow now works in isolation for the current session-core plus session-shell slice.
 
