@@ -18,9 +18,8 @@ host_profile_packages:
 
 managed_users:
   - name: ubuntu
+    shell: /usr/bin/zsh
     home: /home/ubuntu
     chezmoi_source: /home/ubuntu/.local/share/chezmoi
     groups:
       - sudo
-
-legacy_host_directory: hosts/ubuntu-mobile-dev

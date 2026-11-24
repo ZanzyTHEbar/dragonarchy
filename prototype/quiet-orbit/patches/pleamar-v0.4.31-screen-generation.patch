@@ -1,0 +1,42 @@
+--- a/src/language/compiler.rs
++++ b/src/language/compiler.rs
+@@ -4729,7 +4729,7 @@
+                     let t = self.e.live_text(interned(&format!("screen.{k}.name")), "");
+                     self.texts.insert(format!("screen.{k}.name"), t);
+                 }
+-                for part in ["width", "height"] {
++                for part in ["width", "height", "generation"] {
+                     let full_name = format!("screen.{k}.{part}");
+                     if !self.facts.contains_key(&full_name) {
+                         let h = self.e.fact(interned(&full_name), 0.0);
+@@ -4801,7 +4801,7 @@
+         // `$screen` in a name is its number, like `$i` in a `repeat`.
+         env.exprs.insert("screen".to_owned(), Expr::K(k as f32));
+         // And `screen.name`, `screen.width`, `screen.height`, `screen.index` are those of ITS monitor.
+-        for part in ["name", "width", "height", "index"] {
++        for part in ["name", "width", "height", "index", "generation"] {
+             env.alias.insert(format!("screen.{part}"), format!("screen.{k}.{part}"));
+         }
+         env.with_parts.insert("screen".to_owned());
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -971,6 +971,9 @@
+                     }
+                 }
+                 ToRender::Sheet(n) => {
++                    if let Some(surface) = (n.view.popup.is_none()).then(|| scene.surfaces.get(n.view.surface)).flatten().filter(|s| s.name.is_empty()) {
++                        if let Some(i) = scene.facts.iter().position(|h| h.0 == format!("screen.{}.generation", surface.instance)) { facts[i] += 1.0; }
++                    }
+                     let g = gpu.get_or_insert_with(|| {
+                         Gpu::new(&instance, match &n.target {
+                             crate::gpu::Target::Surface(s) => Some(s),
+@@ -1060,6 +1063,9 @@
+                     region = vec![[i32::MIN; 4]];
+                 }
+                 ToRender::SheetGone(id) => {
++                    if let Some(surface) = sheets.iter().find(|s| s.id == id && s.view.popup.is_none()).and_then(|s| scene.surfaces.get(s.view.surface)).filter(|s| s.name.is_empty()) {
++                        if let Some(i) = scene.facts.iter().position(|h| h.0 == format!("screen.{}.generation", surface.instance)) { facts[i] += 1.0; }
++                    }
+                     sheets.retain(|l| l.id != id);
+                     crate::platform::sheet_released(id);
+                     println!("render · surface {id} gone; {} left", sheets.len());

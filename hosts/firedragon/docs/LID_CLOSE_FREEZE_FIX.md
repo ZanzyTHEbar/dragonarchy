@@ -66,9 +66,9 @@ WantedBy=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibern
 - Forces VT switch to reinitialize framebuffer
 - Logs success for debugging
 
-### 2. **Updated setup.sh** (MODIFIED)
+### 2. **Legacy setup change**
 
-Added installation and enablement of the console restore service:
+The old setup installed and enabled the console restore service as shown below. The host setup script now refuses execution; this snippet records the old implementation, not managed installation steps.
 
 ```bash
 sudo cp -f "$HOME/dotfiles/hosts/firedragon/etc/systemd/system/amdgpu-console-restore.service" /etc/systemd/system/
@@ -211,11 +211,7 @@ hypridle triggers DPMS restore
 
 ## 🔧 For New Installations
 
-The fix is now integrated into the setup process:
-
-1. `amdgpu-console-restore.service` is now part of the dotfiles
-2. `setup.sh` automatically installs and enables all three services
-3. No manual intervention needed for new firedragon setups
+Use the [managed FireDragon installation path](../README.md#installation), not the legacy host script. The Ansible `amd_gpu` role declares `amdgpu-console-restore.service` with the other AMD GPU sleep units. This does not replace on-device lid-close and resume verification.
 
 ## 📚 Related Files
 
@@ -282,4 +278,3 @@ After applying the fix, all these should work:
 **Status:** Fixed - console-restore service added  
 **Tested On:** FireDragon (AMD Ryzen 5 4600H + AMD Radeon RX 5500M)  
 **Related:** See `SUSPEND_RESUME_COMPLETE_FIX.md` for comprehensive suspend/resume documentation
-

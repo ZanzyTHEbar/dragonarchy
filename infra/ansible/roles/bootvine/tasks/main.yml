@@ -1,0 +1,9 @@
+---
+- name: Validate Bootvine selection before any mutation
+  ansible.builtin.import_tasks: validate.yml
+
+- name: Build pinned Bootvine with its locked dependencies
+  ansible.builtin.import_tasks: provider.yml
+
+- name: Stage the system owner without enabling boot or shutdown display
+  ansible.builtin.import_tasks: stage.yml

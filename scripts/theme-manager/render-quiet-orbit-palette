@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The caller owns selection, staging and publication. Never write the live import.
+if [[ $# != 1 || ! -f $1 || -L $1 ]]; then
+    echo 'Usage: render-quiet-orbit-palette STAGED_REGULAR_PALETTE' >&2
+    exit 2
+fi
+palette=$1
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+unset THEME_UTILS_INITIALIZED
+THEMES_DIR="$script_dir"
+source "$script_dir/lib/theme-utils.sh"
+export LC_ALL=C
+
+tm_validate_palette "$palette"
+ground="$(tm_palette_hex "$palette" background)"
+ink="$(tm_palette_hex "$palette" foreground)"
+accent="$(tm_palette_hex "$palette" accent)"
+for color in "$ground" "$ink" "$accent"; do
+    [[ $color =~ ^#[0-9a-fA-F]{6}$ ]] || { echo 'Invalid palette color' >&2; exit 1; }
+done
+
+cat <<EOF
+language 0.4
+
+// Generated from the selected theme palette; do not edit.
+library QuietOrbitPalette {
+    let ground = $ground
+    let ink = $ink
+    let accent = $accent
+    let raised = mix(ground, ink, 4%)
+    let border = mix(ground, ink, 18%)
+    let muted = mix(ground, ink, 72%)
+}
+EOF

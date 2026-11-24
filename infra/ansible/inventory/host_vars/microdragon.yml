@@ -12,9 +12,8 @@ host_capabilities:
 
 managed_users:
   - name: daofficialwizard
+    shell: /usr/bin/zsh
     home: /home/daofficialwizard
     chezmoi_source: /home/daofficialwizard/.local/share/chezmoi
     groups:
       - sudo
-
-legacy_host_directory: hosts/microdragon

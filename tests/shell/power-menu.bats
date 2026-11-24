@@ -74,6 +74,48 @@ EOF
   [ "${lines[0]}" = wleave ]
 }
 
+@test "hyprlock setup preserves personal paths and snapshots selected palette" {
+  export PATH="$ORIGINAL_PATH"
+  /bin/mkdir -p "$XDG_CONFIG_HOME/hypr" "$XDG_CONFIG_HOME/current/theme"
+  printf 'personal config\n' > "$HOME/personal-lock"
+  /bin/ln -s "$HOME/personal-lock" "$XDG_CONFIG_HOME/hypr/hyprlock.conf"
+  run /bin/bash "$REPO_ROOT/scripts/theme-manager/hyprlock-setup"
+  [ "$status" -eq 0 ]
+  [ "$(/bin/cat "$HOME/personal-lock")" = 'personal config' ]
+  [ -L "$XDG_CONFIG_HOME/hypr/hyprlock.conf" ]
+
+  /bin/rm "$XDG_CONFIG_HOME/hypr/hyprlock.conf"
+  printf '$foreground = rgba(112233ff) # rgba(999999ff)\n$accent = rgba(abcdef88) # rgba(000000ff)\n' > "$XDG_CONFIG_HOME/current/theme/hyprland-palette.conf"
+  run /bin/bash "$REPO_ROOT/scripts/theme-manager/hyprlock-setup"
+  [ "$status" -eq 0 ]
+  /bin/grep -q 'color = rgba(112233ff)' "$XDG_CONFIG_HOME/hypr/hyprlock.conf"
+  /bin/grep -q 'check_color = rgba(abcdef88)' "$XDG_CONFIG_HOME/hypr/hyprlock.conf"
+
+  /bin/rm "$XDG_CONFIG_HOME/hypr/hyprlock.conf"
+  /usr/bin/mkfifo "$XDG_CONFIG_HOME/hypr/hyprlock.conf"
+  run /usr/bin/timeout 5 /bin/bash "$REPO_ROOT/scripts/theme-manager/hyprlock-setup"
+  [ "$status" -eq 1 ]
+  [ -p "$XDG_CONFIG_HOME/hypr/hyprlock.conf" ]
+}
+
+@test "hyprlock setup reports a replaced config directory without touching its new contents" {
+  export PATH="$BATS_TEST_TMPDIR/bin:$ORIGINAL_PATH"
+  /bin/mkdir -p "$XDG_CONFIG_HOME/hypr"
+  /bin/cat > "$BATS_TEST_TMPDIR/bin/ln" <<'EOF'
+#!/bin/bash
+/bin/mv "$XDG_CONFIG_HOME/hypr" "$XDG_CONFIG_HOME/hypr-moved"
+/bin/mkdir "$XDG_CONFIG_HOME/hypr"
+printf 'personal replacement\n' > "$XDG_CONFIG_HOME/hypr/hyprlock.conf"
+exec /usr/bin/ln "$@"
+EOF
+  /bin/chmod +x "$BATS_TEST_TMPDIR/bin/ln"
+  run /bin/bash "$REPO_ROOT/scripts/theme-manager/hyprlock-setup"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'config directory changed'* ]]
+  [ "$(/bin/cat "$XDG_CONFIG_HOME/hypr/hyprlock.conf")" = 'personal replacement' ]
+  [ -f "$XDG_CONFIG_HOME/hypr-moved/hyprlock.conf" ]
+}
+
 @test "shared manifests provision wleave and retain session-safe actions" {
   run /usr/bin/python3 - "$REPO_ROOT" <<'PY'
 import json

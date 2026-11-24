@@ -38,17 +38,79 @@ def source_root(value):
     return path
 
 
-THEME_RENDERERS = frozenset({
+SCRIPT_PAYLOADS = frozenset({
+    'scripts/theme-manager/screenshot',
+    'scripts/theme-manager/screenrecord',
+    'scripts/theme-manager/toggle-idle',
+    'scripts/theme-manager/idle-status',
+    'scripts/theme-manager/power-menu',
+    'scripts/theme-manager/lib/live.py',
+    'scripts/theme-manager/lib/wallpaper-utils.sh',
+    'scripts/theme-manager/wallpaper-run',
+    'scripts/theme-manager/wallpaper-apply',
+    'scripts/theme-manager/wayle-theme-apply',
+    'scripts/theme-manager/theme-apply',
+    'scripts/theme-manager/theme-preview',
+    'scripts/theme-manager/theme-preview-revert',
+    'scripts/theme-manager/theme-preview-clear',
+    'scripts/theme-manager/theme-bg-next',
+    'scripts/theme-manager/theme-bg-apply',
+    'scripts/theme-manager/theme-bg-undo',
+    'scripts/theme-manager/theme-set-background',
+    'scripts/theme-manager/theme-list',
+    'scripts/theme-manager/theme-gallery-preview',
+    'scripts/theme-manager/theme-favorite-toggle',
+    'scripts/theme-manager/theme-install',
+    'scripts/theme-manager/theme-update',
+    'scripts/theme-manager/theme-remove',
     'scripts/theme-manager/generate-kitty-themes',
     'scripts/theme-manager/generate-gtk-themes',
     'scripts/theme-manager/generate-btop-themes',
     'scripts/theme-manager/generate-swaync-themes',
+    'scripts/theme-manager/generate-clipse-themes',
+    'scripts/theme-manager/generate-walker-themes',
+    'scripts/theme-manager/keybindings-menu',
     'scripts/theme-manager/lib/theme-utils.sh',
+    'scripts/walker/walker-clipboard',
+    'scripts/walker/restart-walker.sh',
+    'scripts/theme-manager/restart-walker-elephant',
+    'scripts/utilities/clipboard-menu',
+    'scripts/utilities/clipse-wrapper',
+    'scripts/utilities/launch-clipse.sh',
+    'scripts/utilities/keyboard-layout',
+    'scripts/hardware/disk-usage',
+    'scripts/hardware/thermals',
+    'scripts/theme-manager/dynamic-monitors',
 })
 
 
 def allowed_source(source, host):
-    return source.startswith(('packages/', f'hosts/{host}/dotfiles/')) or source in THEME_RENDERERS
+    dragon_icons = {
+        f'assets/dragon/icons/hicolor/{size}x{size}/apps/dragon-control.png'
+        for size in (16, 24, 32, 48, 64, 96, 128, 192, 256, 512)
+    }
+    return (source.startswith(('packages/', f'hosts/{host}/dotfiles/')) or
+            source in SCRIPT_PAYLOADS or source in dragon_icons)
+
+
+def manifest_records(manifest, host):
+    # Only literal LF separates records; do not translate or consume CR.
+    for number, line in enumerate(manifest.read_bytes().decode('utf-8', 'surrogateescape').split('\n'), 1):
+        require('\r' not in line, f'Manifest record contains CR at {manifest}:{number}')
+        if not line or line.startswith('#'):
+            continue
+        fields = line.split('|')
+        require(len(fields) == 3, f'Malformed manifest record at {manifest}:{number}')
+        mode, source, target = (field.replace('__HOST__', host) for field in fields)
+        relative(target, 'destination')
+        if mode == 'exclude':
+            require(not source, f'Exclude source field must be empty at {manifest}:{number}')
+        else:
+            require(mode in ('required', 'optional'), f'Unknown manifest mode: {mode}')
+            relative(source, 'source')
+            require(allowed_source(source, host),
+                    f'Manifest source is outside the allowed roots: {source}')
+        yield mode, source, target
 
 
 def destination(root, rel):
@@ -157,23 +219,11 @@ def plan(repo, manifests, host, root):
     records = []
     excludes = set()
     for manifest in manifests:
-        for number, line in enumerate(manifest.read_bytes().decode('utf-8', 'surrogateescape').split('\n'), 1):
-            require('\r' not in line, f'Manifest record contains CR at {manifest}:{number}')
-            if not line or line.startswith('#'):
-                continue
-            fields = line.split('|')
-            require(len(fields) == 3, f'Malformed manifest record at {manifest}:{number}')
-            mode, source, target = (field.replace('__HOST__', host) for field in fields)
-            relative(target, 'destination')
+        for mode, source, target in manifest_records(manifest, host):
             destination(root, target)
             if mode == 'exclude':
-                require(not source, f'Exclude source field must be empty at {manifest}:{number}')
                 excludes.add(normalized(target))
                 continue
-            require(mode in ('required', 'optional'), f'Unknown manifest mode: {mode}')
-            relative(source, 'source')
-            require(allowed_source(source, host),
-                    f'Manifest source is outside the allowed roots: {source}')
             path = repo / source
             directory_chain(path, 'Source path')
             exists = path.exists() or path.is_symlink()

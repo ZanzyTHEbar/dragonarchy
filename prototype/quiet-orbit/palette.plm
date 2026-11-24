@@ -1,0 +1,11 @@
+language 0.4
+
+// Illustrative only; the theme manager does not yet publish this import.
+library QuietOrbitPalette {
+    let ground = #11161d
+    let raised = #161c24
+    let border = #34404f
+    let ink = #e1e8f0
+    let muted = #aab8c8
+    let accent = #8ab4f8
+}

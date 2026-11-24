@@ -1,0 +1,45 @@
+--- a/src/cards.rs
++++ b/src/cards.rs
+@@ -200,7 +200,7 @@
+                 Ok(true) => {}
+                 Ok(false) => {
+                     if let Some((generation, _)) = retention { self.forget_replaced_history(&n, generation); }
+-                    let _ = self.out.send(Out::Closed(n.id, Reason::Expired));
++                    self.reject(n.id);
+                     return;
+                 }
+                 Err(e) => eprintln!("hokum: script.rhai: {e}"),
+@@ -213,7 +213,7 @@
+         }
+         let routing = self.theme.routing(&n);
+         if routing.hide {
+-            let _ = self.out.send(Out::Closed(n.id, Reason::Expired));
++            self.reject(n.id);
+             return;
+         }
+         if let Some((generation, true)) = retention {
+@@ -248,7 +248,7 @@
+             n.decode(cache);
+         }
+         if self.settings.do_not_disturb && n.urgency < 2 && !routing.interrupt {
+-            let _ = self.out.send(Out::Closed(n.id, Reason::Expired));
++            self.reject(n.id);
+             return;
+         }
+         let base = self.settings.stay();
+@@ -294,6 +294,15 @@
+         self.notes.iter().any(|n| n.id == id)
+     }
+ 
++    /// A rejected update closes its own ID, but not a different same-tag card.
++    fn reject(&mut self, id: u32) {
++        if self.showing(id) {
++            self.close(id, Reason::Expired);
++        } else {
++            let _ = self.out.send(Out::Closed(id, Reason::Expired));
++        }
++    }
++
+     pub fn close(&mut self, id: u32, reason: Reason) {
+         let before = self.notes.len();
+         self.notes.retain(|n| n.id != id);

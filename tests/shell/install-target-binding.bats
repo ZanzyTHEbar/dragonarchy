@@ -349,11 +349,28 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "failed local payload preflight prevents transfer and cleans controller staging" {
-  SYNC_STATUS=43 run_install remote microdragon remoteuser
-  [ "$status" -eq 43 ]
-  [[ "$(<"$LOG")" != *"ansible-playbook"* ]]
-  [ ! -e "$(<"$LOG.validation")" ]
+@test "unsafe bundled payload prevents remote transfer and cleans controller staging" {
+  fixture="$TEST_ROOT/repository"
+  mkdir -p "$fixture/infra/chezmoi/manifests" "$fixture/packages/fixture"
+  (cd "$REPOSITORY_ROOT" && cp --parents install scripts/lib/logging.sh \
+    scripts/lib/manifest-toml.sh scripts/lib/target-tuple.py scripts/lib/remote-sync.py \
+    infra/chezmoi/bin/chezmoi-sync "$fixture")
+  cp -R "$REPOSITORY_ROOT/infra/chezmoi/lib" "$fixture/infra/chezmoi/lib"
+  touch "$fixture/infra/chezmoi/manifests/git-ssh.manifest" \
+    "$fixture/infra/chezmoi/manifests/session-zsh.manifest"
+  printf 'required|packages/fixture/id_ed25519|dot_config/fixture\n' >"$fixture/infra/chezmoi/manifests/devtools-core.manifest"
+  printf 'unsafe synthetic payload\n' >"$fixture/packages/fixture/id_ed25519"
+  INSTALL="$fixture/install"
+
+  run_install remote microdragon remoteuser
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Unsafe distributable artifact:"* ]]
+  [[ "$output" =~ Unsafe\ distributable\ artifact:\ (.*)/repo/packages/fixture/id_ed25519 ]]
+  staging="${BASH_REMATCH[1]}"
+  [[ "$staging" == */dotfiles-remote-* ]]
+  [ ! -e "$staging" ]
+  [ ! -s "$LOG" ]
+  [ ! -e "$LOG.validation" ]
   [ ! -e "$TARGET_SOURCE" ]
 }
 

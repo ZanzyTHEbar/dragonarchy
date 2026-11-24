@@ -2,7 +2,6 @@
 dotfiles_architecture:
   system_owner: ansible
   user_owner: chezmoi
-  migration_stage: hot_paths
   no_fallbacks: true
 
 dotfiles_supported_os_families:
@@ -30,6 +29,7 @@ dotfiles_group_capability_map:
   iwd: iwd
   networkmanager: networkmanager
   acpi_wakeup: acpi_wakeup
+  bootvine: bootvine
 
 dotfiles_group_gpu_map:
   amd-gpu: amd_gpu

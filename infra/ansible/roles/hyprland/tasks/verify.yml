@@ -1,4 +1,7 @@
 ---
+- name: Validate installed compositor release without initializing an application or session
+  ansible.builtin.import_tasks: version.yml
+
 - name: Check required Hyprland commands
   ansible.builtin.shell: "command -v {{ item }}"
   loop: "{{ hyprland_required_commands }}"

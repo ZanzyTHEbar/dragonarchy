@@ -1,0 +1,95 @@
+---
+- name: Record exclusive Ansible file ownership, not activation or qualification
+  ansible.builtin.copy:
+    dest: /etc/dragonarchy-bootvine-owner
+    content: "dragonarchy-ansible-bootvine-v1\n"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Create inert integration payload directories
+  ansible.builtin.file:
+    path: "{{ bootvine_payload }}/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop: [systemd, dracut, mkinitcpio, resume]
+
+- name: Install built executable without running it or its installer
+  ansible.builtin.copy:
+    src: "{{ bootvine_build_home }}/target-{{ bootvine_revision }}/release/bootvine"
+    dest: /usr/bin/bootvine
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0755'
+  when: not ansible_check_mode
+
+- name: Install exact upstream boot and shutdown units, never enable or start them
+  ansible.builtin.copy:
+    src: "{{ bootvine_source }}/bootvine/system-files/systemd/{{ item }}"
+    dest: "/usr/lib/systemd/system/{{ item }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [bootvine.service, bootvine-shutdown.service]
+  when: not ansible_check_mode
+
+- name: Install conservative upstream-valid timing configuration
+  ansible.builtin.copy:
+    dest: /etc/bootvine.toml
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Ansible-owned; NEW Bootvine addition, not parity evidence.
+      # No palette, kernel command-line, getty, ask-password or SDDM changes.
+      [timing]
+      keep-final-frame-for = "1s"
+      wait-for-display-manager = "10s"
+
+- name: Stage selected initrd hook outside all generator search paths
+  ansible.builtin.copy:
+    src: "{{ bootvine_source }}/bootvine/system-files/{{ item.source }}"
+    dest: "{{ bootvine_payload }}/{{ item.dest }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - {source: dracut/90bootvine/module-setup.sh, dest: dracut/module-setup.sh, generator: dracut}
+    - {source: mkinitcpio/install/sd-bootvine, dest: mkinitcpio/sd-bootvine, generator: mkinitcpio}
+    - {source: systemd/systemd-hibernate-resume.service.d/bootvine.conf, dest: resume/bootvine.conf, generator: dracut}
+    - {source: systemd/systemd-hibernate-resume.service.d/bootvine.conf, dest: resume/bootvine.conf, generator: mkinitcpio}
+  loop_control:
+    label: "{{ item.dest }}"
+  when:
+    - not ansible_check_mode
+    - bootvine_initrd == item.generator
+
+- name: Install exact upstream license and provenance
+  ansible.builtin.copy:
+    src: "{{ bootvine_source }}/LICENSE"
+    dest: "{{ bootvine_payload }}/LICENSE"
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0644'
+  when: not ansible_check_mode
+
+- name: Record installed source and non-activation boundary
+  ansible.builtin.copy:
+    dest: "{{ bootvine_payload }}/provenance.txt"
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      NEW Dragonarchy product addition, after parity audit baseline 2026-11-09 21:23–21:29 UTC.
+      Upstream {{ bootvine_repository }}
+      Version {{ bootvine_version }}
+      Commit {{ bootvine_revision }}
+      Toolchain {{ bootvine_toolchain }}; Cargo.lock; cargo build --locked --release -p bootvine --jobs 2
+      Owner Ansible role bootvine. Activation staged; initrd payload {{ bootvine_initrd }}.
+      No enable/start, initramfs rebuild, bootloader, console, Plymouth, getty, SDDM or encryption changes.

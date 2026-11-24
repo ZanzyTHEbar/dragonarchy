@@ -1,0 +1,106 @@
+--- a/src/platform/mod.rs
++++ b/src/platform/mod.rs
+@@ -283,13 +283,16 @@
+ /// main one, at `[x, y, width, height]` inside it, that shows the scene
+ /// from `origin`. The sheet reaches the render like the others; if the system
+ /// closes it (someone clicked outside), it reports with `ToRender::PopupClosed`.
++/// Returns false if an open request cannot be created locally; true does not
++/// mean the compositor has configured or mapped the popup.
+ ///
+ /// On Wayland, an `xdg_popup`. On Windows it will be a frameless window with
+ /// `WS_EX_NOACTIVATE`; on macOS, an `NSPanel`.
+-pub fn popup(k: usize, what: Option<([i32; 4], (f32, f32))>) {
++pub fn popup(k: usize, what: Option<([i32; 4], (f32, f32))>) -> bool {
+     #[cfg(target_os = "linux")]
+-    wayland::popup(k, what);
+-    let _ = (k, what);
++    { wayland::popup(k, what) }
++    #[cfg(not(target_os = "linux"))]
++    { let _ = (k, what); false }
+ }
+ 
+ /// Engages or releases the session lock for surface `which`, which is
+--- a/src/platform/wayland.rs
++++ b/src/platform/wayland.rs
+@@ -1493,14 +1493,20 @@
+ 
+ static POPUPS: std::sync::OnceLock<Popups> = std::sync::OnceLock::new();
+ 
+-pub fn popup(k: usize, what: Option<([i32; 4], (f32, f32))>) {
+-    let Some(e) = POPUPS.get() else { return };
++pub fn popup(k: usize, what: Option<([i32; 4], (f32, f32))>) -> bool {
++    let Some(e) = POPUPS.get() else {
++        if what.is_some() { eprintln!("popup  · cannot open: popup protocol unavailable"); }
++        return false;
++    };
+     let Some(([x, y, w, h], origin)) = what else {
+         e.open.lock().unwrap().retain(|a| a.k != k);
+         let _ = e.connection.flush();
+-        return;
++        return true;
++    };
++    let Some(parent) = e.parent.lock().unwrap().clone() else {
++        eprintln!("popup  · cannot open: no parent layer surface");
++        return false;
+     };
+-    let Some(parent) = e.parent.lock().unwrap().clone() else { return };
+     let open = || -> Option<OpenPopup> {
+         let positioner = XdgPositioner::new(&e.xdg).ok()?;
+         positioner.set_size(w, h);
+@@ -1540,11 +1546,12 @@
+         });
+         Some(OpenPopup { k, id, backdrop, origin, size: (w as u32, h as u32), pending: Some(surface), viewport, _fractional_scale: fractional_scale, parent: parent.clone(), popup })
+     };
+-    match open() {
+-        Some(a) => e.open.lock().unwrap().push(a),
+-        None => eprintln!("popup  · the compositor did not let it open"),
+-    }
++    let accepted = match open() {
++        Some(a) => { e.open.lock().unwrap().push(a); true }
++        None => { eprintln!("popup  · could not create its local surface"); false }
++    };
+     let _ = e.connection.flush();
++    accepted
+ }
+ 
+ /// We don't open normal windows yet (it's what's left of S7), but the
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -3563,9 +3563,8 @@
+                 }
+             }
+         }
+-        let open = |k: usize| scene.surfaces.get(k).and_then(|s| s.open.as_ref()).is_none_or(|e| e.is_true(Ctx { props: &props, facts: &facts, seen: None }));
+         draw.views.clear();
+-        draw.views.extend(sheets.iter().filter(|l| open(l.view.surface)).map(|l| l.view.bounds()));
++        draw.views.extend(sheets.iter().filter(|l| scene.surfaces.get(l.view.surface).and_then(|s| s.open.as_ref()).is_none_or(|e| e.is_true(Ctx { props: &props, facts: &facts, seen: None }))).map(|l| l.view.bounds()));
+         for (k, em) in scene.popups.iter().enumerate() {
+             let c = Ctx { props: &props, facts: &facts, seen: None };
+             let wants = (facts[em.open.0 as usize] > 0.5 && !sheets.is_empty()).then(|| {
+@@ -3580,7 +3579,16 @@
+                     }
+                 }
+                 if let Some(g) = wants {
+-                    crate::platform::popup(k, Some((g, em.origin)));
++                    if !crate::platform::popup(k, Some((g, em.origin))) {
++                        // A failed local open cannot keep its owner or hold alive.
++                        let h = em.open.0 as usize;
++                        facts[h] = 0.0;
++                        let _ = to_logic.send(Event::Fact(scene.facts[h].0, 0.0));
++                        popups[k] = None;
++                        // Rules and bindings ran before this change; let them see it next round.
++                        alive = true;
++                        continue;
++                    }
+                 }
+                 popups[k] = wants;
+             }
+@@ -4294,7 +4302,7 @@
+         // everything stopped: 300 ms in the middle of an animation of another window.
+         let mut open_changed = false;
+         for l in &mut sheets {
+-            let is_open = l.view.popup.is_some() || open(l.view.surface);
++            let is_open = l.view.popup.is_some() || scene.surfaces.get(l.view.surface).and_then(|s| s.open.as_ref()).is_none_or(|e| e.is_true(Ctx { props: &props, facts: &facts, seen: None }));
+             open_changed |= is_open != l.open;
+             if is_open {
+                 l.cleared = false;

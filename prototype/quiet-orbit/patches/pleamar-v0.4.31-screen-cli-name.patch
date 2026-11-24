@@ -1,0 +1,150 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -284,6 +284,10 @@
+     // it.
+     let mut scene = script.scene();
+     if let Some(p) = &a.screen {
++        if p != "all" && scene.surfaces.iter().any(|s| s.stable_screens) {
++            eprintln!("--screen with named outputs is not supported by generation-aware per-monitor scenes; use --screen all or the scene default");
++            std::process::exit(2);
++        }
+         let which: Vec<String> = p.split(',').map(str::to_owned).collect();
+         let per_monitor = matches!(scene.surface().screens, Screens::Number(_));
+         // A surface per monitor (`screens: each`) gets the list handed out: the
+@@ -299,7 +303,7 @@
+             }
+         }
+         // The main one, unless it is already one of the per-monitor copies: that one has already been handed out.
+-        if !per_monitor || p == "all" {
++        if (!per_monitor || p == "all") && !scene.surface().stable_screens {
+             scene.surface_mut().screens = if p == "all" { Screens::All } else { Screens::Named(which) };
+         }
+     }
+--- a/src/platform/wayland.rs
++++ b/src/platform/wayland.rs
+@@ -785,6 +785,45 @@
+     backdrop: Option<Arc<BackdropTarget>>,
+ }
+ 
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum StableOutputIssue { Unnamed, NoSlot }
++
++#[derive(Default)]
++struct StableOutputWarnings(std::collections::HashMap<u32, StableOutputIssue>);
++
++impl StableOutputWarnings {
++    /// Reports transitions, not every output-info update. Availability is not
++    /// a configured or rendered sheet; it only means placement can be attempted.
++    fn observe(&mut self, id: u32, name: Option<&str>, slot_available: bool) {
++        let name = name.filter(|n| !n.is_empty());
++        let issue = if name.is_none() { Some(StableOutputIssue::Unnamed) }
++            else if !slot_available { Some(StableOutputIssue::NoSlot) } else { None };
++        let old = self.0.get(&id).copied();
++        if old == issue { return; }
++        if old == Some(StableOutputIssue::Unnamed) && name.is_some() {
++            eprintln!("output wl_output #{id}: name {:?} received; checking numbered slot (bar not yet confirmed)", name.unwrap());
++        }
++        match issue {
++            Some(StableOutputIssue::Unnamed) => {
++                eprintln!("warning: output wl_output #{id} has no name; numbered bar deferred until output information supplies one");
++                self.0.insert(id, StableOutputIssue::Unnamed);
++            }
++            Some(StableOutputIssue::NoSlot) => {
++                eprintln!("warning: output wl_output #{id} {:?} has no numbered bar slot; automatic retry after another output is removed is not guaranteed; reconcile outputs and restart if it remains missing", name.unwrap());
++                self.0.insert(id, StableOutputIssue::NoSlot);
++            }
++            None => {
++                if old == Some(StableOutputIssue::NoSlot) {
++                    eprintln!("output wl_output #{id} {:?}: numbered slot available; attempting placement (bar not yet confirmed)", name.unwrap());
++                }
++                self.0.remove(&id);
++            }
++        }
++    }
++
++    fn forget(&mut self, id: u32) { self.0.remove(&id); }
++}
++
+ struct State {
+     registry: RegistryState,
+     seats: SeatState,
+@@ -798,6 +837,7 @@
+     wanted: Vec<Surface>,
+     extra_height: u32,
+     placed: Vec<Placed>,
++    stable_output_warnings: StableOutputWarnings,
+     pointer: Option<wl_pointer::WlPointer>,
+     /// Every pointer it listens to, with its seat: the user's, and an agent's
+     /// own (pleamar-wm's `cua-agent`), whose presses on what a scene keeps for
+@@ -877,7 +917,12 @@
+ 
+     /// Puts on a monitor the surfaces the scene asks for it.
+     fn place_on(&mut self, output: &wl_output::WlOutput, qh: &QueueHandle<State>) {
+-        let Some(info) = self.outputs.info(output) else { return };
++        let stable = self.wanted.iter().any(|s| s.stable_screens && !s.lock_screen);
++        let placed = self.placed.iter().any(|p| &p.output == output && self.wanted.get(p.which).is_some_and(|s| s.stable_screens));
++        let Some(info) = self.outputs.info(output) else {
++            if stable && !placed { self.stable_output_warnings.observe(output.id().protocol_id(), None, true); }
++            return;
++        };
+         let name = info.name.clone().unwrap_or_default();
+         OUTPUTS.lock().unwrap().insert(name.clone(), output.clone());
+         // Which monitor number it is: the order in which the compositor counts them.
+@@ -887,6 +932,10 @@
+         let occupied = |p: &Placed| self.wanted.get(p.which).filter(|s| s.stable_screens).and_then(|s| match s.screens { Screens::Number(k) => Some(k), _ => None });
+         let stable_number = self.placed.iter().filter(|p| &p.output == output).find_map(&occupied)
+             .unwrap_or_else(|| (0..).find(|k| !self.placed.iter().any(|p| occupied(p) == Some(*k))).expect("a free output slot"));
++        if stable && !placed {
++            let slot_available = self.wanted.iter().any(|s| s.stable_screens && !s.lock_screen && matches!(s.screens, Screens::Number(k) if k == stable_number));
++            self.stable_output_warnings.observe(output.id().protocol_id(), Some(&name), slot_available);
++        }
+         let mhz = info.modes.iter().find(|m| m.current).map_or(0, |m| m.refresh_rate);
+         if let Some(c) = LOCKS.get() {
+             let mut m = c.monitors.lock().unwrap();
+@@ -900,6 +949,11 @@
+             if self.wanted[which].lock_screen {
+                 continue;
+             }
++            // A numbered copy publishes its connector name when configured.
++            // Wait for output info rather than creating it with a permanent empty name.
++            if self.wanted[which].stable_screens && name.is_empty() {
++                continue;
++            }
+             let already = self.placed.iter().filter(|p| &p.output == output && p.which == which).count();
+             let slot = if self.wanted[which].stable_screens { stable_number } else { number };
+             let wants = Self::copies_wanted_on(&self.wanted[which], &name, slot);
+@@ -968,6 +1022,7 @@
+     }
+ 
+     fn remove_from(&mut self, output: &wl_output::WlOutput) {
++        self.stable_output_warnings.forget(output.id().protocol_id());
+         OUTPUTS.lock().unwrap().retain(|_, o| o != output);
+         if let Some(c) = LOCKS.get() {
+             c.monitors.lock().unwrap().retain(|(s, _, _)| s != output);
+@@ -1582,6 +1637,7 @@
+         wanted,
+         extra_height,
+         placed: Vec::new(),
++        stable_output_warnings: StableOutputWarnings::default(),
+         pointer: None,
+         pointer_seats: Vec::new(),
+         keyboard: None,
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -971,12 +971,12 @@
+                     }
+                 }
+                 ToRender::Sheet(n) => {
+-                    // A numbered slot must never have two live owners. Refuse
+-                    // a late/duplicate sheet rather than replace the first.
++                    // A rejected sheet stays placed on the Wayland side and cannot
++                    // retry. Fail the process rather than silently lose that bar.
+                     if n.view.popup.is_none() && scene.surfaces.get(n.view.surface).is_some_and(|s| s.stable_screens)
+                         && sheets.iter().any(|s| s.view.popup.is_none() && s.view.surface == n.view.surface) {
+-                        eprintln!("render · duplicate owner for numbered surface {}; ignoring sheet {}", n.view.surface, n.id);
+-                        continue;
++                        eprintln!("render · duplicate owner for numbered surface {} (sheet {}); exiting", n.view.surface, n.id);
++                        std::process::exit(1);
+                     }
+                     if let Some(surface) = (n.view.popup.is_none()).then(|| scene.surfaces.get(n.view.surface)).flatten().filter(|s| s.name.is_empty()) {
+                         if let Some(i) = scene.texts.iter().position(|t| t.0 == format!("screen.{}.name", surface.instance)) {

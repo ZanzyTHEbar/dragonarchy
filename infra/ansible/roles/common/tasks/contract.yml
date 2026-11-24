@@ -15,7 +15,6 @@
       - host_desktop_stack is defined
       - host_gpu_stack is defined
       - host_capabilities is defined
-      - legacy_host_directory is defined
     fail_msg: >-
       Inventory host '{{ inventory_hostname }}' is missing one or more required foundation variables.
 
@@ -77,7 +76,6 @@
     that:
       - dotfiles_architecture.system_owner == 'ansible'
       - dotfiles_architecture.user_owner == 'chezmoi'
-      - dotfiles_architecture.migration_stage == 'hot_paths'
       - dotfiles_architecture.no_fallbacks | bool
     fail_msg: >-
-      The global architecture contract is not aligned with the approved Ansible + chezmoi migration state.
+      The global architecture contract must assign system ownership to Ansible and user ownership to chezmoi, with no fallbacks.

@@ -147,16 +147,11 @@ cd ~/dotfiles
 > ansible-playbook -i infra/ansible/inventory/hosts.yml infra/ansible/playbooks/site.yml --limit firedragon --connection=local
 > ```
 
-The host-specific `setup.sh` remains a legacy/manual reference path for still-unported helpers. It no longer owns package installation; package truth is `scripts/install/deps.manifest.toml` via the Ansible `packages` role.
-
-```bash
-cd ~/dotfiles/hosts/firedragon
-bash setup.sh
-```
+The host-specific `setup.sh` is a legacy reference that exits before applying any changes. Do not run or source it. It is not a fallback for gaps in managed bring-up; use the [managed lifecycle contract](../../docs/architecture/managed-lifecycle.md) to check what remains unqualified.
 
 ## Post-Installation
 
-After running setup, complete these steps:
+After managed bring-up, use these checks:
 
 1. **Reboot** to apply all kernel modules and power management changes
 

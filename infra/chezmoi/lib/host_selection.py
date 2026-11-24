@@ -9,7 +9,13 @@ import subprocess
 SNAPSHOT = 'infra/chezmoi/host-selection.json'
 
 
-def select_manifests(repo, host, inventory=None):
+def validate_manifests(paths):
+    for path in paths:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f'Required selected manifest missing or unsafe: {path}')
+
+
+def select_manifests(repo, host, inventory=None, *, check_paths=True):
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', host):
         raise ValueError('Host must be a literal safe inventory host name')
     snapshot = repo / SNAPSHOT
@@ -35,7 +41,6 @@ def select_manifests(repo, host, inventory=None):
     if stack == 'hyprland':
         names.extend(['session-core', 'session-shell'])
     paths = [repo / 'infra/chezmoi/manifests' / (name + '.manifest') for name in sorted(names)]
-    for path in paths:
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f'Required selected manifest missing or unsafe: {path}')
+    if check_paths:
+        validate_manifests(paths)
     return paths, {'inventory_hostname': host, 'host_desktop_stack': stack}

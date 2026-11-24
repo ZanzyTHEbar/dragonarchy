@@ -1,0 +1,409 @@
+--- a/src/bus.rs
++++ b/src/bus.rs
+@@ -6,7 +6,7 @@
+ //! come back on a channel and go out as signals from a thread of their own.
+ 
+ use std::collections::HashMap;
+-use std::sync::Arc;
++use std::sync::{Arc, Mutex};
+ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+ use std::sync::mpsc::Receiver;
+ use std::time::Duration;
+@@ -18,7 +18,7 @@
+ 
+ use crate::card::{Note, Timeout};
+ use crate::icons::Source;
+-use crate::cards::{Out, Reason, Ui};
++use crate::cards::{History, Out, Reason, Ui};
+ use crate::settings::Daemon;
+ 
+ const NAME: &str = "org.freedesktop.Notifications";
+@@ -30,6 +30,7 @@
+ 
+ struct Server {
+     ui: OverlayHandle<Ui>,
++    history: Arc<Mutex<History>>,
+     next: AtomicU32,
+ }
+ 
+@@ -160,6 +161,8 @@
+         hints: HashMap<String, OwnedValue>,
+         expire_timeout: i32,
+     ) -> u32 {
++        // Capture consent and its generation before queuing; clear/stop/start invalidate old work.
++        let generation = self.history.lock().ok().and_then(|history| if history.enabled { history.generation } else { None });
+         let id = if replaces_id != 0 { replaces_id } else { self.next.fetch_add(1, Ordering::Relaxed) };
+         let app = Some(app_name)
+             .filter(|a| !a.is_empty())
+@@ -208,7 +211,8 @@
+             t if t > 0 => Timeout::After(Duration::from_millis(t as u64)),
+             _ => Timeout::Default,
+         };
+-        self.ui.update(move |s, _| s.upsert(n));
++        let retain = !hint::<bool>(&hints, "transient").unwrap_or(false);
++        self.ui.update(move |s, _| s.upsert_notification(n, generation, retain));
+         id
+     }
+ 
+@@ -296,7 +300,7 @@
+ impl Window {
+     /// Show the settings window, focused with the launcher's activation token when there is one.
+     fn activate(&self, token: String) {
+-        if token.is_empty() { self.settings.open() } else { self.settings.activate(token) }
++        crate::settings::open_window(&self.settings, Some(token));
+     }
+ }
+ 
+@@ -380,6 +384,7 @@
+ pub fn serve(
+     overlay: OverlayHandle<Ui>,
+     settings: AppHandle<crate::settings::Ui>,
++    history: Arc<Mutex<History>>,
+     out: Receiver<Out>,
+     replace: bool,
+     dnd: bool,
+@@ -387,7 +392,7 @@
+     let dnd = Arc::new(AtomicBool::new(dnd));
+     let control = Control { ui: overlay.clone(), settings: settings.clone(), dnd: dnd.clone() };
+     let conn = zbus::blocking::connection::Builder::session()?
+-        .serve_at(PATH, Server { ui: overlay.clone(), next: AtomicU32::new(1) })?
++        .serve_at(PATH, Server { ui: overlay.clone(), history, next: AtomicU32::new(1) })?
+         .serve_at(DAEMON_PATH, control)?
+         .serve_at(SETTINGS_PATH, Window { settings: settings.clone() })?
+         .build()?;
+--- a/src/cards.rs
++++ b/src/cards.rs
+@@ -3,6 +3,7 @@
+ //! the last card has left.
+ 
+ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
++use std::sync::{Arc, Mutex};
+ use std::time::{Duration, Instant};
+ 
+ use rune::{Align, AppHandle, AppSpec, Cursor, Cx, El, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, ScreenEdge, Transition, Tx, col, el, row, text};
+@@ -20,6 +21,46 @@
+ const HEIGHT: f32 = 820.0;
+ /// Long enough for the last card's exit to finish before the overlay hides.
+ const HIDE_AFTER: Duration = Duration::from_millis(900);
++/// Bound both the number and text size of retained notifications.
++const HISTORY_LIMIT: usize = 100;
++const HISTORY_TEXT_LIMIT: usize = 280;
++
++#[derive(Clone)]
++pub(crate) struct HistoryEntry {
++    pub id: u32,
++    pub revision: u64,
++    pub app: String,
++    pub summary: String,
++    pub body: String,
++    pub unread: bool,
++}
++
++pub(crate) struct History {
++    pub enabled: bool,
++    pub entries: Vec<HistoryEntry>,
++    pub next_revision: Option<u64>,
++    pub generation: Option<u64>,
++}
++
++impl History {
++    pub(crate) fn clear(&mut self) {
++        self.entries.clear();
++        self.generation = self.generation.and_then(|generation| generation.checked_add(1));
++        if self.generation.is_none() { self.enabled = false; }
++    }
++
++    pub(crate) fn start(&mut self) {
++        if !self.enabled && self.next_revision.is_some() && self.generation.is_some() {
++            self.clear();
++            self.enabled = self.generation.is_some();
++        }
++    }
++
++    pub(crate) fn stop(&mut self) {
++        self.enabled = false;
++        self.clear();
++    }
++}
+ 
+ /// Why a notification closed (the spec's reasons).
+ #[derive(Clone, Copy, Debug, PartialEq)]
+@@ -41,6 +82,7 @@
+ pub struct Ui {
+     /// Newest first.
+     notes: Vec<Note>,
++    pub(crate) history: Arc<Mutex<History>>,
+     paused: bool,
+     pub settings: Behaviour,
+     pub theme: Theme,
+@@ -63,6 +105,7 @@
+     pub fn new(config: Config, out: Sender<Out>, timer: Sender<Option<Instant>>) -> Ui {
+         let mut ui = Ui {
+             notes: Vec::new(),
++            history: Arc::new(Mutex::new(History { enabled: false, entries: Vec::new(), next_revision: Some(1), generation: Some(0) })),
+             paused: false,
+             settings: config.loaded.behaviour.clone(),
+             theme: config.loaded.theme.clone(),
+@@ -127,17 +170,37 @@
+     }
+ 
+     /// Shows `n`, replacing the card with the same id or stack tag in place.
+-    pub fn upsert(&mut self, mut n: Note) {
++    pub fn upsert(&mut self, n: Note) {
++        self.upsert_inner(n, None);
++    }
++
++    /// A bus notification can enter history; internal welcome/update cards cannot.
++    pub fn upsert_notification(&mut self, n: Note, generation: Option<u64>, retain: bool) {
++        self.upsert_inner(n, generation.map(|generation| (generation, retain)));
++    }
++
++    fn forget_replaced_history(&self, n: &Note, generation: u64) {
++        let old = self.notes.iter().find(|o| o.id == n.id || (n.tag.is_some() && o.tag == n.tag && o.app == n.app)).map(|o| o.id);
++        if let Ok(mut history) = self.history.lock() && history.enabled && history.generation == Some(generation) {
++            history.entries.retain(|entry| entry.id != n.id && Some(entry.id) != old);
++        }
++        if let Some(window) = &self.window { window.update(|_, _| {}); }
++    }
++
++    fn upsert_inner(&mut self, mut n: Note, retention: Option<(u64, bool)>) {
+         if let Some(script) = &self.script {
+             match script.apply(&mut n) {
+                 Ok(true) => {}
+                 Ok(false) => {
++                    if let Some((generation, _)) = retention { self.forget_replaced_history(&n, generation); }
+                     let _ = self.out.send(Out::Closed(n.id, Reason::Expired));
+                     return;
+                 }
+                 Err(e) => eprintln!("hokum: script.rhai: {e}"),
+             }
+         }
++        // Use the rewritten identity, but only mutate the sampled retention generation.
++        if let Some((generation, _)) = retention { self.forget_replaced_history(&n, generation); }
+         if n.id != crate::welcome::ID && n.id != crate::update::ID {
+             crate::apps::record(&n.app);
+         }
+@@ -146,6 +209,31 @@
+             let _ = self.out.send(Out::Closed(n.id, Reason::Expired));
+             return;
+         }
++        if let Some((generation, true)) = retention {
++            // A script may rewrite the app used for tagged matching.
++            let old = self.notes.iter().find(|o| o.id == n.id || (n.tag.is_some() && o.tag == n.tag && o.app == n.app)).map(|o| o.id);
++            if let Ok(mut history) = self.history.lock() && history.enabled && history.generation == Some(generation) {
++                history.entries.retain(|entry| entry.id != n.id && Some(entry.id) != old);
++                if let Some((revision, next)) = history.next_revision.and_then(|revision| revision.checked_add(1).map(|next| (revision, next))) {
++                    history.next_revision = Some(next);
++                    let text = |s: &str| s.chars().take(HISTORY_TEXT_LIMIT).collect();
++                    history.entries.insert(0, HistoryEntry {
++                        id: n.id,
++                        revision,
++                        app: text(&n.app),
++                        summary: text(&n.summary),
++                        body: text(&n.body),
++                        unread: true,
++                    });
++                    history.entries.truncate(HISTORY_LIMIT);
++                } else {
++                    history.enabled = false;
++                    history.entries.clear();
++                    history.next_revision = None;
++                }
++            }
++            if let Some(window) = &self.window { window.update(|_, _| {}); }
++        }
+         if let Some(t) = routing.timeout {
+             n.timeout = t;
+         }
+@@ -248,10 +336,8 @@
+         let note = self.notes.iter().find(|n| n.id == id);
+         let resident = note.is_some_and(|n| n.resident);
+         if id == crate::welcome::ID {
+-            match (&self.window, token) {
+-                (Some(w), Some(t)) => w.activate(t),
+-                (Some(w), None) => w.open(),
+-                (None, _) => {}
++            if let Some(window) = &self.window {
++                crate::settings::open_window(window, token);
+             }
+             self.dismiss(id);
+             return;
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -139,11 +139,14 @@
+     let config = watch::load();
+     let (out_tx, out_rx) = mpsc::channel();
+     let (timer_tx, timer_rx) = mpsc::channel();
+-    let mut app = rune::App::new(settings::spec()).window_options(settings::window()).keep_running().args(Vec::new());
++    let mut app = rune::App::new(settings::spec()).window_options(settings::window()).keep_running()
++        .on_close(|s, _| s.leave_history()).on_focus(|s, focused, _| if !focused { s.leave_history() }).args(Vec::new());
+     if !open {
+         app = app.windowless();
+     }
+-    let overlay = app.overlay(cards::overlay(&config), cards::Ui::new(config.clone(), out_tx, timer_tx));
++    let cards = cards::Ui::new(config.clone(), out_tx, timer_tx);
++    let history = cards.history.clone();
++    let overlay = app.overlay(cards::overlay(&config), cards);
+     let window = app.handle();
+     cards::timers(timer_rx, overlay.clone());
+     watch::spawn(overlay.clone(), window.clone());
+@@ -163,7 +166,7 @@
+     }
+     update::spawn(overlay.clone());
+     let dnd = config.loaded.behaviour.do_not_disturb;
+-    let (bus, daemon) = match bus::serve(overlay.clone(), window.clone(), out_rx, replace, dnd) {
++    let (bus, daemon) = match bus::serve(overlay.clone(), window.clone(), history.clone(), out_rx, replace, dnd) {
+         Ok(served) => served,
+         Err(e) => {
+             eprintln!("hokum: no session bus: {e}");
+@@ -187,6 +190,7 @@
+         ui.configure(config);
+         ui.daemon = daemon;
+         ui.overlay = Some(overlay);
++        ui.history = Some(history);
+         ui.bus = Some(bus);
+         ui.handle = Some(window);
+         ui
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -4,6 +4,7 @@
+ //! updates the window. The preview draws the same cards with the same code.
+ 
+ use std::collections::HashMap;
++use std::sync::{Arc, Mutex};
+ 
+ use rune::{AppSpec, Color, Cursor, Cx, El, Image, OverlayHandle, ScrollSpec, Tx, WindowOptions, col, el, row, text};
+ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Sidebar, SidebarRow, Switch};
+@@ -39,6 +40,7 @@
+     loaded: Loaded,
+     pub daemon: Daemon,
+     pub overlay: Option<OverlayHandle<crate::cards::Ui>>,
++    pub(crate) history: Option<Arc<Mutex<crate::cards::History>>>,
+     pub bus: Option<Connection>,
+     pub handle: Option<rune::AppHandle<Ui>>,
+     sent: u32,
+@@ -64,7 +66,52 @@
+     fn hover(&mut self, _: bool) {}
+ }
+ 
++pub(crate) fn open_window(window: &rune::AppHandle<Ui>, token: Option<String>) {
++    let target = window.clone();
++    window.update(move |s, _| {
++        s.leave_history();
++        match token {
++            Some(token) if !token.is_empty() => target.activate(token),
++            _ => target.open(),
++        }
++    });
++}
++
+ impl Ui {
++    pub(crate) fn leave_history(&mut self) {
++        if self.page == Page::History {
++            self.page = Page::Appearance;
++        }
++    }
++
++    fn history_start(&mut self) {
++        if let Some(history) = &self.history && let Ok(mut history) = history.lock() {
++            history.start();
++        }
++    }
++
++    fn history_stop(&mut self) {
++        if let Some(history) = &self.history && let Ok(mut history) = history.lock() {
++            history.stop();
++        }
++    }
++
++    fn history_clear(&mut self) {
++        if let Some(history) = &self.history && let Ok(mut history) = history.lock() {
++            history.clear();
++        }
++    }
++
++    fn history_read(&mut self, revisions: &[u64]) {
++        if let Some(history) = &self.history && let Ok(mut history) = history.lock() {
++            for entry in &mut history.entries {
++                if revisions.contains(&entry.revision) {
++                    entry.unread = false;
++                }
++            }
++        }
++    }
++
+     /// Changes config.kdl, then reloads everything from it.
+     fn edit(&mut self, f: impl FnOnce(&mut Edit, &Loaded)) {
+         let mut e = match Edit::open() {
+@@ -675,6 +722,7 @@
+     Behaviour,
+     Apps,
+     App(String),
++    History,
+ }
+ 
+ static APPEARANCE_ICON: rune::Icon = rune::Icon {
+@@ -713,6 +761,7 @@
+         .child(item("nav-appearance", "Appearance", &APPEARANCE_ICON, Page::Appearance, s.page == Page::Appearance))
+         .child(item("nav-behaviour", "Behaviour", &BEHAVIOUR_ICON, Page::Behaviour, s.page == Page::Behaviour))
+         .child(item("nav-apps", "Applications", &APPS_ICON, Page::Apps, matches!(s.page, Page::Apps | Page::App(_))))
++        .child(item("nav-history", "History", &BEHAVIOUR_ICON, Page::History, s.page == Page::History))
+         .build(k);
+     row()
+         .key("nav")
+@@ -723,6 +772,39 @@
+         .child(el().key("edge").w(1.0).h_full().fill(c.border_muted))
+ }
+ 
++fn history_page(s: &Ui, k: &Kit) -> Vec<El> {
++    let title = text("Notification history").key("title").font(rune::TextStyle { size: 20.0, ..k.ty.ui_medium }.lh(24.0)).color(k.c.text_base);
++    let Some((enabled, exhausted, entries)) = s.history.as_ref().and_then(|h| h.lock().ok().map(|h| (h.enabled, h.next_revision.is_none() || h.generation.is_none(), h.entries.clone()))) else {
++        return vec![title, text("History is unavailable.").key("unavailable").font(k.ty.ui).color(k.c.text_muted)];
++    };
++    let description = text("Stored in memory only, until Hokum exits. App names may still be saved by Hokum's settings.")
++        .key("description").font(k.ty.small).color(k.c.text_muted).wrap().w_full();
++    if exhausted {
++        return vec![title, description, text("History is unavailable until Hokum restarts.").key("exhausted").font(k.ty.ui).color(k.c.text_muted)];
++    }
++    if !enabled {
++        return vec![title, description, button(k, "start-history", "Start keeping notifications", |s| s.history_start())];
++    }
++    let revisions: Vec<u64> = entries.iter().filter(|e| e.unread).map(|e| e.revision).collect();
++    let controls = row().key("history-controls").w_full().gap(8.0)
++        .child(Button::new("Mark listed read").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular)
++            .on_press(move |s: &mut Ui| s.history_read(&revisions)).build(k).key("mark-history"))
++        .child(button(k, "clear-history", "Clear history", |s| s.history_clear()))
++        .child(button(k, "stop-history", "Stop and clear", |s| s.history_stop()));
++    let rows = if entries.is_empty() {
++        vec![text("No notifications kept yet.").key("empty").font(k.ty.small).color(k.c.text_muted).px(12.0).py(12.0)]
++    } else {
++        entries.into_iter().map(|entry| {
++            col().key(format!("history-{}", entry.revision)).w_full().px(12.0).py(10.0).gap(4.0)
++                .child(text(if entry.unread { format!("{} · Unread", entry.app) } else { entry.app })
++                    .key("app").font(k.ty.small_medium).color(k.c.text_muted).wrap().w_full())
++                .child(text(entry.summary).key("summary").font(k.ty.ui_medium).color(k.c.text_base).wrap().w_full())
++                .child(text(entry.body).key("body").font(k.ty.ui).color(k.c.text_base).wrap().w_full())
++        }).collect()
++    };
++    vec![title, description, controls, section(k, "history", None, rows)]
++}
++
+ fn content(s: &Ui, k: &Kit) -> El {
+     let c = &k.c;
+     let mut header = col().key("header").w_full().px(24.0).pt(20.0).pb(14.0).gap(8.0).child(status(k, s));
+@@ -737,6 +819,7 @@
+         Page::Appearance => ("appearance", vec![page_title("Appearance"), themes(s, k), own_theme(s, k), files(s, k)]),
+         Page::Behaviour => ("behaviour", vec![page_title("Behaviour"), behaviour(s, k)]),
+         Page::Apps => ("apps", vec![page_title("Applications"), apps(s, k)]),
++        Page::History => ("history", history_page(s, k)),
+         Page::App(app) => {
+             let back = Button::new("Applications")
+                 .icon(&BACK)
+@@ -803,6 +886,7 @@
+         loaded: crate::config::load(),
+         daemon: Daemon::Checking,
+         overlay: None,
++        history: None,
+         bus: None,
+         handle: None,
+         sent: 0,

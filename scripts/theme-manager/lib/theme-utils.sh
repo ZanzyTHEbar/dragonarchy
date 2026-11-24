@@ -7,9 +7,7 @@ if [[ -z ${THEME_UTILS_INITIALIZED:-} ]]; then
 
   THEME_UTILS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   THEME_MANAGER_DIR="$(cd "$THEME_UTILS_DIR/.." && pwd)"
-  DOTFILES_ROOT="$(cd "$THEME_MANAGER_DIR/../.." && pwd)"
-
-  : "${THEMES_DIR:=$(cd "$DOTFILES_ROOT/packages/themes/.config/themes" && pwd)}"
+  : "${THEMES_DIR:=${XDG_CONFIG_HOME:-$HOME/.config}/dragon/theme-inputs}"
 fi
 
 tm_strip_hash() {
@@ -89,4 +87,3 @@ tm_validate_palette() {
     [[ ${seen[$key]+present} ]] || { echo "Missing palette color: $key" >&2; return 1; }
   done
 }
-

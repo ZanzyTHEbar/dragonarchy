@@ -1,0 +1,122 @@
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -36,6 +36,27 @@
+     Broken(String),
+ }
+ 
++/// Control identity contains no notification text. Revisions are never reused;
++/// next_revision also distinguishes an arrival subsequently removed before redraw.
++#[derive(Clone, Debug, PartialEq, Eq)]
++struct HistorySnapshot {
++    generation: Option<u64>,
++    next_revision: Option<u64>,
++    enabled: bool,
++    entries: Vec<(u64, bool)>,
++}
++
++impl HistorySnapshot {
++    fn new(history: &crate::cards::History) -> Self {
++        Self {
++            generation: history.generation,
++            next_revision: history.next_revision,
++            enabled: history.enabled,
++            entries: history.entries.iter().map(|e| (e.revision, e.unread)).collect(),
++        }
++    }
++}
++
+ pub struct Ui {
+     loaded: Loaded,
+     pub daemon: Daemon,
+@@ -84,31 +105,12 @@
+         }
+     }
+ 
+-    fn history_start(&mut self) {
+-        if let Some(history) = &self.history && let Ok(mut history) = history.lock() {
+-            history.start();
+-        }
+-    }
+-
+-    fn history_stop(&mut self) {
+-        if let Some(history) = &self.history && let Ok(mut history) = history.lock() {
+-            history.stop();
+-        }
+-    }
+-
+-    fn history_clear(&mut self) {
+-        if let Some(history) = &self.history && let Ok(mut history) = history.lock() {
+-            history.clear();
+-        }
+-    }
+-
+-    fn history_read(&mut self, revisions: &[u64]) {
+-        if let Some(history) = &self.history && let Ok(mut history) = history.lock() {
+-            for entry in &mut history.entries {
+-                if revisions.contains(&entry.revision) {
+-                    entry.unread = false;
+-                }
+-            }
++    fn history_edit(&mut self, expected: &HistorySnapshot, edit: impl FnOnce(&mut crate::cards::History)) {
++        // A model update or focus reset can precede Rune's next reconciliation.
++        if self.page != Page::History { return; }
++        if let Some(history) = &self.history && let Ok(mut history) = history.lock()
++            && HistorySnapshot::new(&history) == *expected {
++            edit(&mut history);
+         }
+     }
+ 
+@@ -774,7 +776,7 @@
+ 
+ fn history_page(s: &Ui, k: &Kit) -> Vec<El> {
+     let title = text("Notification history").key("title").font(rune::TextStyle { size: 20.0, ..k.ty.ui_medium }.lh(24.0)).color(k.c.text_base);
+-    let Some((enabled, exhausted, entries)) = s.history.as_ref().and_then(|h| h.lock().ok().map(|h| (h.enabled, h.next_revision.is_none() || h.generation.is_none(), h.entries.clone()))) else {
++    let Some((snapshot, exhausted, entries)) = s.history.as_ref().and_then(|h| h.lock().ok().map(|h| (HistorySnapshot::new(&h), h.next_revision.is_none() || h.generation.is_none(), h.entries.clone()))) else {
+         return vec![title, text("History is unavailable.").key("unavailable").font(k.ty.ui).color(k.c.text_muted)];
+     };
+     let description = text("Stored in memory only, until Hokum exits. App names may still be saved by Hokum's settings.")
+@@ -782,15 +784,26 @@
+     if exhausted {
+         return vec![title, description, text("History is unavailable until Hokum restarts.").key("exhausted").font(k.ty.ui).color(k.c.text_muted)];
+     }
+-    if !enabled {
+-        return vec![title, description, button(k, "start-history", "Start keeping notifications", |s| s.history_start())];
+-    }
+-    let revisions: Vec<u64> = entries.iter().filter(|e| e.unread).map(|e| e.revision).collect();
+-    let controls = row().key("history-controls").w_full().gap(8.0)
++    // Rune captures a node path on pointer-down and resolves it again on release.
++    // Different snapshots must therefore have different ancestor paths, not just
++    // different callback captures. Keep the exact identity, without hashing it.
++    let controls_key = format!("history-controls-{snapshot:?}");
++    if !snapshot.enabled {
++        return vec![title, description, col().key(controls_key).child(
++            Button::new("Start keeping notifications").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular)
++                .on_press(move |s: &mut Ui| s.history_edit(&snapshot, |h| h.start())).build(k).key("start-history"))];
++    }
++    let read = snapshot.clone();
++    let clear = snapshot.clone();
++    let controls = row().key(controls_key).w_full().gap(8.0)
+         .child(Button::new("Mark listed read").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular)
+-            .on_press(move |s: &mut Ui| s.history_read(&revisions)).build(k).key("mark-history"))
+-        .child(button(k, "clear-history", "Clear history", |s| s.history_clear()))
+-        .child(button(k, "stop-history", "Stop and clear", |s| s.history_stop()));
++            .on_press(move |s: &mut Ui| s.history_edit(&read, |h| {
++                for entry in &mut h.entries { entry.unread = false; }
++            })).build(k).key("mark-history"))
++        .child(Button::new("Clear history").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular)
++            .on_press(move |s: &mut Ui| s.history_edit(&clear, |h| h.clear())).build(k).key("clear-history"))
++        .child(Button::new("Stop and clear").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular)
++            .on_press(move |s: &mut Ui| s.history_edit(&snapshot, |h| h.stop())).build(k).key("stop-history"));
+     let rows = if entries.is_empty() {
+         vec![text("No notifications kept yet.").key("empty").font(k.ty.small).color(k.c.text_muted).px(12.0).py(12.0)]
+     } else {
+@@ -834,6 +847,9 @@
+         }
+     };
+     let page = col().key(format!("page-{key}")).w_full().px(24.0).pt(20.0).pb(32.0).gap(20.0).children(body);
++    // Replace history text and its snapshot-bound controls together, without
++    // overlapping old/new content or retaining old control exit geometry.
++    let page = if s.page == Page::History { page.instant_changes() } else { page };
+     col()
+         .key("content")
+         .w(CONTENT)

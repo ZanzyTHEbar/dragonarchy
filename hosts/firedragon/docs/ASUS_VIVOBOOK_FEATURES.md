@@ -4,6 +4,8 @@
 
 FireDragon includes specialized support for Asus VivoBook laptops, addressing common Linux compatibility issues and enabling all hardware features.
 
+Legacy configuration examples below are not managed bring-up instructions. The host `setup.sh` refuses execution. See the [FireDragon installation section](../README.md#installation) for the managed path.
+
 ### Keyboard Backlight
 
 The Asus keyboard backlight is fully supported with a custom control script.
@@ -39,7 +41,7 @@ acpi_osi=! acpi_osi='Windows 2020' acpi_backlight=native
 - Battery reporting
 
 **Bootloader Support**:
-The setup script automatically detects and configures:
+The legacy setup handled these bootloader paths:
 - **Limine** - `/boot/limine.conf` or `/boot/limine/limine.conf`
 - **systemd-boot** - `/boot/loader/entries/*.conf`
 - **GRUB** - `/etc/default/grub.d/asus-vivobook.cfg`
@@ -118,11 +120,7 @@ FireDragon includes advanced touchpad gesture support for Hyprland.
 
 For advanced features like pinch-to-zoom workspace overview and edge swipes:
 
-**Load plugins** (if not already loaded):
-```bash
-bash ~/.config/hypr/scripts/load-gesture-plugins.sh
-hyprctl plugin list
-```
+Managed bring-up does not install these plugins or create the legacy plugin loader. See the [gesture quick start](./GESTURES_QUICKSTART.md) for the current gesture configuration.
 
 **Advanced gestures include**:
 - **Pinch**: Workspace overview (hyprexpo plugin)
@@ -174,18 +172,9 @@ Asus-specific and laptop-specific configurations are loaded conditionally:
 - Desktop: Uses `.zshrc.dragon` or `.zshrc.goldendragon`
 - Laptop: Uses `.zshrc.firedragon` with power management aliases
 
-### Setup Script Integration
+### Managed Setup
 
-The `setup.sh` script handles everything:
-
-```bash
-# Check hardware
-setup_asus_vivobook()    # Asus-specific config
-setup_gesture_plugins()  # Touchpad gestures
-
-# Create configurations
-create_host_config()     # Hyprland host config
-```
+Ansible owns ASUS system configuration and chezmoi supplies the selected Hyprland configuration. Optional gesture plugins are not installed by this flow.
 
 ## Quick Command Reference
 
@@ -239,10 +228,6 @@ temp                      # System temperatures
 - `~/.local/bin/kbd-backlight` - Keyboard backlight control script
 - `~/.config/hypr/config/host-config.conf` - Laptop-specific Hyprland config
 - `~/.config/hypr/config/gestures.conf` - Touchpad gesture configuration
-
-### Scripts
-- `setup.sh` - Main setup (includes all Asus-specific setup)
-- (Advanced gestures) use `~/.config/hypr/scripts/load-gesture-plugins.sh` if you need to load plugins manually
 
 ## Troubleshooting
 
@@ -321,4 +306,3 @@ hyprctl reload
 **Last Updated**: January 10, 2026
 **Hardware**: Asus VivoBook with AMD chipset, Radeon graphics, Intel AX210-class WiFi/Bluetooth
 **Software**: Arch Linux (CachyOS), Hyprland, TLP, iwd/NetworkManager
-

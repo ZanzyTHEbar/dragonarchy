@@ -21,6 +21,7 @@ setup() {
   mkdir -p "$FIXTURE/hosts/fixture/dotfiles" "$FIXTURE/packages/fixture/tree"
   printf 'package\n' >"$FIXTURE/packages/fixture/tree/settings.conf"
   printf 'host\n' >"$FIXTURE/hosts/fixture/dotfiles/settings.conf"
+  chmod 0750 "$FIXTURE/packages/fixture/tree"
   chmod 0755 "$FIXTURE/hosts/fixture/dotfiles/settings.conf"
   printf '%s\n' \
     'optional|hosts/fixture/dotfiles/settings.conf|dot_config/tool/settings.conf' \
@@ -28,6 +29,12 @@ setup() {
   sync_source
   [ "$(cat "$SOURCE/dot_config/tool/executable_settings.conf")" = host ]
   [ ! -e "$SOURCE/dot_config/tool/settings.conf" ]
+  [ "$(stat -c %a "$SOURCE/dot_config/tool")" = 750 ]
+  cp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/first-state"
+  sync_source
+  [ "$(stat -c %a "$SOURCE/dot_config/tool")" = 750 ]
+  [ "$(cat "$SOURCE/dot_config/tool/executable_settings.conf")" = host ]
+  cmp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/first-state"
 }
 
 @test "rejects inverse host parent and package child overlay" {
@@ -79,6 +86,147 @@ sync_source() {
   [ "$(cat "$BATS_TEST_TMPDIR/outside")" = outside ]
 }
 
+@test "source sync preserves an unowned hardlink and the completed journal" {
+  sync_source
+  mkdir -p "$SOURCE/personal/nested"
+  printf 'personal\n' >"$BATS_TEST_TMPDIR/outside-hardlink"
+  chmod 0640 "$BATS_TEST_TMPDIR/outside-hardlink"
+  ln "$BATS_TEST_TMPDIR/outside-hardlink" "$SOURCE/personal/nested/linked"
+  before="$(stat -c '%d:%i:%h:%a' "$BATS_TEST_TMPDIR/outside-hardlink")"
+  cp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-before"
+  printf 'new desired content\n' >"$FIXTURE/packages/fixture/base.conf"
+
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"$SOURCE/personal/nested/linked"* ]]
+  [[ "$output" == *"hardlinked"* ]]
+  [ "$(stat -c '%d:%i:%h:%a' "$BATS_TEST_TMPDIR/outside-hardlink")" = "$before" ]
+  [ "$(stat -c '%d:%i:%h:%a' "$SOURCE/personal/nested/linked")" = "$before" ]
+  [ "$(cat "$SOURCE/personal/nested/linked")" = personal ]
+  [ "$(cat "$SOURCE/dot_config/base.conf")" = owned ]
+  cmp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-before"
+  [ ! -e "$SOURCE.chezmoi-sync-stage" ]
+  [ ! -e "$SOURCE.chezmoi-sync-backup" ]
+}
+
+@test "v2 source sync preserves a personal edit during update and removal" {
+  sync_source
+  printf 'personal source edit\n' >"$SOURCE/dot_config/base.conf"
+  cp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-before"
+  printf 'upstream update\n' >"$FIXTURE/packages/fixture/base.conf"
+  for action in update removal; do
+    if [ "$action" = removal ]; then : >"$MANIFEST"; fi
+    run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+      bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"differs from recorded evidence"* ]]
+    [ "$(cat "$SOURCE/dot_config/base.conf")" = 'personal source edit' ]
+    cmp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-before"
+    [ ! -e "$SOURCE.chezmoi-sync-stage" ]
+    [ ! -e "$SOURCE.chezmoi-sync-backup" ]
+  done
+}
+
+@test "v2 sync refuses replacing an owned directory before staging" {
+  mkdir "$FIXTURE/packages/fixture/tree"
+  printf 'initial\n' >"$FIXTURE/packages/fixture/tree/settings.conf"
+  printf 'required|packages/fixture/tree|dot_config/tool\n' >"$MANIFEST"
+  sync_source
+  [ "$(head -c 21 "$SOURCE.chezmoi-sync-state")" = 'chezmoi-sync-state-v2' ]
+  printf 'normal update\n' >"$FIXTURE/packages/fixture/tree/settings.conf"
+  sync_source
+  [ "$(cat "$SOURCE/dot_config/tool/settings.conf")" = 'normal update' ]
+  printf 'unowned\n' >"$SOURCE/dot_config/personal.conf"
+  directory_before="$(stat -c '%d:%i:%a' "$SOURCE/dot_config/tool")"
+  child_before="$(stat -c '%d:%i:%a' "$SOURCE/dot_config/tool/settings.conf")"
+  cp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-before"
+  printf 'required|packages/fixture/base.conf|dot_config/tool\n' >"$MANIFEST"
+
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Owned source directory cannot be replaced by a file"* ]]
+  [[ "$output" == *"$SOURCE/dot_config/tool"* ]]
+  [ "$(cat "$SOURCE/dot_config/tool/settings.conf")" = 'normal update' ]
+  [ "$(cat "$SOURCE/dot_config/personal.conf")" = unowned ]
+  [ "$(stat -c '%d:%i:%a' "$SOURCE/dot_config/tool")" = "$directory_before" ]
+  [ "$(stat -c '%d:%i:%a' "$SOURCE/dot_config/tool/settings.conf")" = "$child_before" ]
+  cmp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-before"
+  [ ! -e "$SOURCE.chezmoi-sync-stage" ]
+  [ ! -e "$SOURCE.chezmoi-sync-backup" ]
+}
+
+@test "source sync refuses an unowned collision and retains shared user directories" {
+  mkdir -p "$FIXTURE/packages/fixture/tree" "$SOURCE/dot_config/tool"
+  printf 'managed\n' >"$FIXTURE/packages/fixture/tree/settings.conf"
+  printf 'personal\n' >"$SOURCE/dot_config/tool/settings.conf"
+  chmod 0700 "$SOURCE/dot_config/tool"
+  printf 'required|packages/fixture/tree|dot_config/tool\n' >"$MANIFEST"
+
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Unowned source path conflicts with manifest"* ]]
+  [ "$(cat "$SOURCE/dot_config/tool/settings.conf")" = personal ]
+  [ ! -e "$SOURCE.chezmoi-sync-state" ]
+  [ ! -e "$SOURCE.chezmoi-sync-stage" ]
+
+  mv "$SOURCE/dot_config/tool/settings.conf" "$SOURCE/dot_config/tool/personal.conf"
+  sync_source
+  printf 'updated\n' >"$FIXTURE/packages/fixture/tree/settings.conf"
+  sync_source
+  [ "$(cat "$SOURCE/dot_config/tool/settings.conf")" = updated ]
+  [ "$(cat "$SOURCE/dot_config/tool/personal.conf")" = personal ]
+  [ "$(stat -c %a "$SOURCE/dot_config/tool")" = 700 ]
+
+  printf 'another managed file\n' >"$FIXTURE/packages/fixture/tree/extra.conf"
+  ln -s personal.conf "$SOURCE/dot_config/tool/extra.conf"
+  cp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-before"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Unowned source path conflicts with manifest"* ]]
+  [ "$(readlink "$SOURCE/dot_config/tool/extra.conf")" = personal.conf ]
+  [ "$(cat "$SOURCE/dot_config/tool/personal.conf")" = personal ]
+  [ "$(cat "$SOURCE/dot_config/tool/settings.conf")" = updated ]
+  cmp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-before"
+  [ ! -e "$SOURCE.chezmoi-sync-stage" ]
+}
+
+@test "untracked transaction directories are preserved on initial and repeat sync" {
+  mkdir "$SOURCE.chezmoi-sync-stage"
+  printf 'personal staging data\n' >"$SOURCE.chezmoi-sync-stage/personal"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
+  [ "$status" -ne 0 ]
+  [ "$(cat "$SOURCE.chezmoi-sync-stage/personal")" = 'personal staging data' ]
+  [ ! -e "$SOURCE.chezmoi-sync-state" ]
+  [ ! -e "$SOURCE/dot_config/base.conf" ]
+
+  mv "$SOURCE.chezmoi-sync-stage" "$BATS_TEST_TMPDIR/reviewed-stage"
+  sync_source
+  mkdir "$SOURCE.chezmoi-sync-stage"
+  printf 'other staging data\n' >"$SOURCE.chezmoi-sync-stage/personal"
+  cp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-before"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
+  [ "$status" -ne 0 ]
+  [ "$(cat "$SOURCE.chezmoi-sync-stage/personal")" = 'other staging data' ]
+  cmp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-before"
+  cmp "$FIXTURE/packages/fixture/base.conf" "$SOURCE/dot_config/base.conf"
+
+  mv "$SOURCE.chezmoi-sync-stage" "$BATS_TEST_TMPDIR/second-reviewed-stage"
+  mkdir "$SOURCE.chezmoi-sync-backup"
+  printf 'personal backup data\n' >"$SOURCE.chezmoi-sync-backup/personal"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
+  [ "$status" -ne 0 ]
+  [ "$(cat "$SOURCE.chezmoi-sync-backup/personal")" = 'personal backup data' ]
+  cmp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-before"
+  cmp "$FIXTURE/packages/fixture/base.conf" "$SOURCE/dot_config/base.conf"
+}
+
 @test "removed mappings prune recorded output but preserve unowned neighbors" {
   printf 'unowned\n' >"$SOURCE/dot_config/unowned.conf"
   sync_source
@@ -102,7 +250,7 @@ sync_source() {
   [ "$(cat "$SOURCE/dot_config/runtime/personal.conf")" = personal ]
 }
 
-@test "rollback journal failure remains retryable" {
+@test "unambiguous finalization journal failure remains retryable" {
   run python3 - "$BATS_TEST_DIRNAME/../../infra/chezmoi/lib" "$BATS_TEST_TMPDIR" <<'PY'
 import errno
 from pathlib import Path
@@ -110,19 +258,13 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 from sync_engine import Transaction
-for topology in ('parked', 'promoted', 'prepark'):
+for topology in ('finalizing', 'staging'):
     root = Path(sys.argv[2]) / topology
     tx = Transaction(root)
-    tx.status, tx.old = 'prepared', ['owned']
-    tx.write('prepared', tx.old, ['new'])
-    if topology != 'parked':
-        root.mkdir()
-        (root / 'owned').write_text('original' if topology == 'prepark' else 'new')
-    if topology != 'promoted':
-        tx.stage.mkdir()
-    if topology != 'prepark':
-        tx.backup.mkdir()
-        (tx.backup / 'owned').write_text('original')
+    tx.status, tx.old = topology, ['owned']
+    tx.write(topology, tx.old)
+    root.mkdir()
+    (root / 'owned').write_text('original')
     def no_space(*args):
         raise OSError(errno.ENOSPC, 'injected journal failure')
     tx.write = no_space
@@ -140,6 +282,37 @@ for topology in ('parked', 'promoted', 'prepark'):
     assert retry.status == 'complete'
 PY
   [ "$status" -eq 0 ]
+}
+
+@test "interrupted promoted source preserves edits on recovery and retry" {
+  sync_source
+  printf 'personal\n' >"$SOURCE/personal"
+  printf 'updated\n' >"$FIXTURE/packages/fixture/base.conf"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin CHEZMOI_SYNC_FAILPOINT=promote:after-root \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
+  [ "$status" -ne 0 ]
+  printf 'personal edit\n' >"$SOURCE/dot_config/base.conf"
+  printf 'new personal file\n' >"$SOURCE/new-personal"
+  cp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/interrupted-state"
+  rm "$FIXTURE/packages/fixture/base.conf"
+  for mode in recover retry; do
+    if [ "$mode" = recover ]; then
+      run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+        bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE" --recover-only
+    else
+      run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+        bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
+    fi
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"needs inspection"* ]]
+    [[ "$output" == *"$SOURCE.chezmoi-sync-backup"* ]]
+    [ "$(cat "$SOURCE/dot_config/base.conf")" = 'personal edit' ]
+    [ "$(cat "$SOURCE/new-personal")" = 'new personal file' ]
+    [ "$(cat "$SOURCE/personal")" = personal ]
+    [ "$(cat "$SOURCE.chezmoi-sync-backup/dot_config/base.conf")" = owned ]
+    cmp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/interrupted-state"
+    [ ! -e "$SOURCE.chezmoi-sync-stage" ]
+  done
 }
 
 @test "sync restores unowned parent directory modes after updates and pruning" {
@@ -177,18 +350,36 @@ PY
   [ "$(cat "$SOURCE/dot_config/tool/symlink_link")" = .nested/file.tmpl ]
 }
 
-@test "reads a Bash-compatible NUL journal and preserves newline filenames" {
+@test "v1 NUL journal refuses stale paths and retains equal newline entries" {
   printf 'stale\n' >"$SOURCE/dot_config/old.conf"
   printf '%s\0' chezmoi-sync-state-v1 complete dot_config/old.conf >"$SOURCE.chezmoi-sync-state"
   mkdir "$FIXTURE/packages/fixture/tree"
   name=$'line\nbreak'
   printf 'newline\n' >"$FIXTURE/packages/fixture/tree/$name"
   printf 'required|packages/fixture/tree|dot_config/tool\n' >"$MANIFEST"
-  sync_source
-  [ ! -e "$SOURCE/dot_config/old.conf" ]
-  cmp "$FIXTURE/packages/fixture/tree/$name" "$SOURCE/dot_config/tool/$name"
-  printf '%s\0' chezmoi-sync-state-v1 complete dot_config/tool "dot_config/tool/$name" >"$BATS_TEST_TMPDIR/expected-state"
-  cmp "$BATS_TEST_TMPDIR/expected-state" "$SOURCE.chezmoi-sync-state"
+  cp "$SOURCE.chezmoi-sync-state" "$BATS_TEST_TMPDIR/stale-state"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Unverified v1 source path is stale"* ]]
+  [ "$(cat "$SOURCE/dot_config/old.conf")" = stale ]
+  cmp "$BATS_TEST_TMPDIR/stale-state" "$SOURCE.chezmoi-sync-state"
+  [ ! -e "$SOURCE.chezmoi-sync-stage" ]
+
+  target="$BATS_TEST_TMPDIR/v1-equal"
+  mkdir -p "$target/dot_config/tool"
+  cp "$FIXTURE/packages/fixture/tree/$name" "$target/dot_config/tool/$name"
+  printf '%s\0' chezmoi-sync-state-v1 complete dot_config/tool "dot_config/tool/$name" >"$target.chezmoi-sync-state"
+  cp "$target.chezmoi-sync-state" "$BATS_TEST_TMPDIR/expected-state"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$target" --recover-only
+  [ "$status" -eq 0 ]
+  cmp "$BATS_TEST_TMPDIR/expected-state" "$target.chezmoi-sync-state"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$target"
+  [ "$status" -eq 0 ]
+  cmp "$FIXTURE/packages/fixture/tree/$name" "$target/dot_config/tool/$name"
+  cmp "$BATS_TEST_TMPDIR/expected-state" "$target.chezmoi-sync-state"
 }
 
 @test "rejects CR manifest records before creating lifecycle state" {
@@ -200,17 +391,57 @@ PY
   [ ! -e "$SOURCE.chezmoi-sync-state" ]
 }
 
-@test "first promotion of an absent source recovers at each promotion boundary" {
-  for point in promote:after-prepare promote:after-root finalize:before-backup-delete; do
+@test "first promotion preserves ambiguous interrupted trees and completes unambiguous finalization" {
+  for point in copy:1 promote:after-prepare promote:after-root; do
     target="$BATS_TEST_TMPDIR/${point//:/-}"
     run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin CHEZMOI_SYNC_FAILPOINT="$point" \
       bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$target"
     [ "$status" -ne 0 ]
+    cp "$target.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-${point//:/-}"
+    if [ -d "$target" ]; then tree="$target"; else tree="$target.chezmoi-sync-stage"; fi
+    printf 'personal\n' >"$tree/personal"
     run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
       bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$target"
-    [ "$status" -eq 0 ]
-    cmp "$FIXTURE/packages/fixture/base.conf" "$target/dot_config/base.conf"
-    [ ! -e "$target.chezmoi-sync-stage" ]
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"needs inspection"* ]]
+    [ "$(cat "$tree/personal")" = personal ]
+    cmp "$target.chezmoi-sync-state" "$BATS_TEST_TMPDIR/state-${point//:/-}"
     [ ! -e "$target.chezmoi-sync-backup" ]
   done
+  target="$BATS_TEST_TMPDIR/finalized-new"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin CHEZMOI_SYNC_FAILPOINT=finalize:before-backup-delete \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$target"
+  [ "$status" -ne 0 ]
+  mv "$FIXTURE/packages/fixture/base.conf" "$BATS_TEST_TMPDIR/base.conf"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$target"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Required source missing"* ]]
+  cmp "$BATS_TEST_TMPDIR/base.conf" "$target/dot_config/base.conf"
+  digest="$(sha256sum "$BATS_TEST_TMPDIR/base.conf" | cut -d' ' -f1)"
+  printf '%s\0' chezmoi-sync-state-v2 complete dot_config/base.conf f 644 "$digest" >"$BATS_TEST_TMPDIR/completed-state"
+  cmp "$BATS_TEST_TMPDIR/completed-state" "$target.chezmoi-sync-state"
+  mv "$BATS_TEST_TMPDIR/base.conf" "$FIXTURE/packages/fixture/base.conf"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$target"
+  [ "$status" -eq 0 ]
+  cmp "$FIXTURE/packages/fixture/base.conf" "$target/dot_config/base.conf"
+  [ ! -e "$target.chezmoi-sync-stage" ]
+  [ ! -e "$target.chezmoi-sync-backup" ]
+
+  target="$BATS_TEST_TMPDIR/finalized-existing"
+  mkdir "$target"
+  printf 'original\n' >"$target/personal"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin CHEZMOI_SYNC_FAILPOINT=finalize:before-backup-delete \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$target"
+  [ "$status" -ne 0 ]
+  printf 'backup edit\n' >"$target.chezmoi-sync-backup/personal"
+  cp "$target.chezmoi-sync-state" "$BATS_TEST_TMPDIR/finalizing-state"
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$target" --recover-only
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"needs inspection"* ]]
+  [ "$(cat "$target.chezmoi-sync-backup/personal")" = 'backup edit' ]
+  [ "$(cat "$target/personal")" = original ]
+  cmp "$target.chezmoi-sync-state" "$BATS_TEST_TMPDIR/finalizing-state"
 }

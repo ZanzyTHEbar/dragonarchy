@@ -63,7 +63,6 @@ Every managed host must define:
 - `host_desktop_stack`
 - `host_gpu_stack`
 - `host_capabilities`
-- `legacy_host_directory`
 
 ## Current host mapping
 

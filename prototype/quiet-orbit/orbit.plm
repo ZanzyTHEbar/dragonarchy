@@ -1,0 +1,124 @@
+language 0.4
+import "palette.plm"
+
+// Source-only prototype; runtime behavior still requires native qualification.
+scene QuietOrbit {
+    permissions { services: "clock", "audio", "audio.mute", "audio.step", "battery", "network", "bluetooth", "workspaces", "workspaces.focus", "window" }
+    service clock { time: text = "--:--"; date: text = "--" }
+    service audio { volume: number = -1; muted: bool }
+    service battery { present: bool; percent: number = -1 }
+    service network { online: bool; kind: unknown | none | wired | wifi }
+    // BlueZ lists connected devices first; the scene model keeps only this flag.
+    model bt_devices max 1 { connected: bool }
+    service bluetooth { present: bool; powered: bool; devices: bt_devices }
+    // Logic sends a copy-and-generation token after matching a connector.
+    text peek_target = ""
+    event peek_toggle
+    event workspace_go ->
+    event audio_mute ->
+    event audio_step ->
+    fact workspaces_available = false
+    model mon max 8 { active: number = 0; title: text; w6: bool; w7: bool; w8: bool; w9: bool; w10: bool }
+
+    component Desk(i: number, active: number, visible: bool) {
+        size: 24, 26
+        box hit { from: 0, 0; size: 24, 26; corner: 8; color: if(active == i, accent, raised); active: visible and workspaces_available; cursor: pointer; label: "Switch to workspace {i}" }
+        text "{i}" { at: 12, 13; anchor: center; size: 12; weight: 600; color: if(active == i, ground, muted) }
+        on press hit { emit workspace_go(i) }
+    }
+
+    component Sound(visible: bool) {
+        size: 88, 24
+        box sound { from: 0, 0; size: 88, 24; corner: 6; color: raised; active: visible and audio.volume >= 0; cursor: pointer; label: "Volume: scroll to adjust, right-click to mute" }
+        text "VOL muted" { at: 44, 12; anchor: center; size: 11; color: ink; show: audio.volume >= 0 and audio.muted }
+        text "VOL {audio.volume * 100}%" { at: 44, 12; anchor: center; size: 11; color: ink; show: audio.volume >= 0 and not audio.muted }
+        text "VOL --" { at: 44, 12; anchor: center; size: 11; color: muted; show: audio.volume < 0 }
+        on press right sound { emit audio_mute }
+        on scroll sound { emit audio_step(wheel) }
+    }
+
+    surface {
+        size: full, 166
+        anchor: top
+        level: top
+        reserve: 0
+        rate: 60
+        screens: each max 8
+    }
+
+    // The component instance is repeated with the main surface. Its state is
+    // local to that instance, unlike facts declared loosely in the scene.
+    component Orbit {
+        fact open = false
+        fact pinned = false
+        fact over_edge = false
+        fact over_panel = false
+        fact date_open = false
+        fact owner_generation = 0
+        prop reveal = 0 ~200ms
+        // State from another sheet generation is inert immediately, even if
+        // this copy slept through a reload or did not observe a change event.
+        let current_owner = screen.generation > 0 and owner_generation == screen.generation
+        follow reveal = if(current_owner and open, 1, 0)
+
+        // Only the edge, revealed bar and visible card receive pointer input.
+        zone box edge { from: 0, 0; size: screen.width, 2 }
+        on enter edge { pinned = owner_generation == screen.generation and pinned; date_open = owner_generation == screen.generation and date_open; over_panel = owner_generation == screen.generation and over_panel; owner_generation = screen.generation; over_edge = true; open = true }
+        on leave edge { over_edge = false }
+        on enter panel { over_panel = true }
+        on leave panel { over_panel = false }
+        // An open card holds this copy until it is explicitly closed.
+        let waiting_to_hide = current_owner and open and not pinned and not date_open and not over_edge and not over_panel
+        on still waiting_to_hide for 500ms while waiting_to_hide { open = false }
+        on peek_toggle(n) while n == screen.generation * 8 + screen.index { pinned = not (owner_generation == screen.generation and pinned); date_open = owner_generation == screen.generation and pinned and date_open; over_panel = owner_generation == screen.generation and pinned and over_panel; over_edge = owner_generation == screen.generation and over_edge; owner_generation = screen.generation; open = pinned }
+
+        // Below the workspace zones so they receive presses, but it still
+        // participates in enter/leave tracking across the whole panel.
+        zone box panel { from: 12, 8; size: screen.width - 24, 38; corner: 10; active: screen.generation > 0 and owner_generation == screen.generation and open and reveal > 0.01 }
+        group {
+            show: current_owner and reveal > 0.01
+            opacity: reveal
+
+            box { from: 12, 8; size: screen.width - 24, 38; corner: 10; color: ground }
+            box { from: 12, 8; size: screen.width - 24, 38; corner: 10; stroke: 1; color: border }
+
+            row {
+                at: 20, 14; gap: 4; align: center; show: screen.width >= 500
+                repeat i in 1..6 { Desk(i, mon.$screen.active, screen.generation > 0 and owner_generation == screen.generation and open and reveal > 0.01 and screen.width >= 500) }
+                Desk(6, mon.$screen.active, screen.generation > 0 and owner_generation == screen.generation and open and reveal > 0.01 and screen.width >= 720 and mon.$screen.w6) { show: screen.width >= 720 and mon.$screen.w6 }
+                Desk(7, mon.$screen.active, screen.generation > 0 and owner_generation == screen.generation and open and reveal > 0.01 and screen.width >= 720 and mon.$screen.w7) { show: screen.width >= 720 and mon.$screen.w7 }
+                Desk(8, mon.$screen.active, screen.generation > 0 and owner_generation == screen.generation and open and reveal > 0.01 and screen.width >= 720 and mon.$screen.w8) { show: screen.width >= 720 and mon.$screen.w8 }
+                Desk(9, mon.$screen.active, screen.generation > 0 and owner_generation == screen.generation and open and reveal > 0.01 and screen.width >= 720 and mon.$screen.w9) { show: screen.width >= 720 and mon.$screen.w9 }
+                Desk(10, mon.$screen.active, screen.generation > 0 and owner_generation == screen.generation and open and reveal > 0.01 and screen.width >= 720 and mon.$screen.w10) { show: screen.width >= 720 and mon.$screen.w10 }
+            }
+            text "WS {mon.$screen.active}" { at: 308, 27; anchor: left center; size: 11; color: muted; show: screen.width >= 800 and mon.$screen.active > 10 }
+            text mon.$screen.title { at: 365, 27; anchor: left center; width: max(0, screen.width / 2 - 415); lines: 1; size: 12; color: muted; show: screen.width >= 1000 }
+            box date_button { from: screen.width / 2 - 45, 12; size: 90, 30; corner: 8; color: raised; active: screen.generation > 0 and owner_generation == screen.generation and open and reveal > 0.01 and screen.width >= 340; cursor: pointer; label: "Show date"; show: screen.width >= 340 }
+            text clock.time { at: screen.width / 2, 27; anchor: center; size: 13; weight: 600; color: ink; show: screen.width >= 340 }
+            on press date_button { toggle date_open }
+            row {
+                at: screen.width - 24, 27; anchor: right middle; gap: 12; align: center
+                text "NET online" { size: 11; color: ink; show: screen.width >= 640 and network.online }
+                text "NET offline" { size: 11; color: muted; show: screen.width >= 640 and not network.online and network.kind != unknown }
+                text "NET --" { size: 11; color: muted; show: screen.width >= 640 and not network.online and network.kind == unknown }
+                text "BAT {battery.percent}%" { size: 11; color: ink; show: screen.width >= 640 and battery.present and battery.percent >= 0 }
+                text "BAT --" { size: 11; color: muted; show: screen.width >= 640 and (not battery.present or battery.percent < 0) }
+                text "BT --" { size: 11; color: muted; show: screen.width >= 800 and not bluetooth.present }
+                text "BT off" { size: 11; color: muted; show: screen.width >= 800 and bluetooth.present and not bluetooth.powered }
+                text "BT on" { size: 11; color: ink; show: screen.width >= 800 and bluetooth.present and bluetooth.powered and not bt_devices.0.connected }
+                text "BT linked" { size: 11; color: ink; show: screen.width >= 800 and bluetooth.present and bluetooth.powered and bt_devices.0.connected }
+                Sound(screen.generation > 0 and owner_generation == screen.generation and open and reveal > 0.01)
+            }
+        }
+        group {
+            show: current_owner and open and date_open
+            box card { from: screen.width / 2 - 120, 56; size: 240, 94; corner: 10; color: ground; active: screen.generation > 0 and owner_generation == screen.generation and open and date_open }
+            text clock.date { at: screen.width / 2 - 102, 81; anchor: left center; size: 14; weight: 600; color: ink }
+            text clock.time { at: screen.width / 2 - 102, 112; anchor: left center; size: 12; color: muted }
+            box close_date { from: screen.width / 2 + 82, 62; size: 28, 28; corner: 7; color: raised; active: screen.generation > 0 and owner_generation == screen.generation and open and date_open; cursor: pointer; label: "Close date" }
+            text "×" { at: screen.width / 2 + 96, 76; anchor: center; size: 16; color: ink }
+            on press close_date { date_open = false }
+        }
+    }
+    Orbit
+}

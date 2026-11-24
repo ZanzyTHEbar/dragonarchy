@@ -1,0 +1,190 @@
+--- a/src/platform/mod.rs
++++ b/src/platform/mod.rs
+@@ -283,16 +283,16 @@
+ /// main one, at `[x, y, width, height]` inside it, that shows the scene
+ /// from `origin`. The sheet reaches the render like the others; if the system
+ /// closes it (someone clicked outside), it reports with `ToRender::PopupClosed`.
+-/// Returns false if an open request cannot be created locally; true does not
+-/// mean the compositor has configured or mapped the popup.
++/// An open returns a unique instance ID if created locally; that does not
++/// mean the compositor has configured or mapped the popup. Closing returns None.
+ ///
+ /// On Wayland, an `xdg_popup`. On Windows it will be a frameless window with
+ /// `WS_EX_NOACTIVATE`; on macOS, an `NSPanel`.
+-pub fn popup(k: usize, what: Option<([i32; 4], (f32, f32))>) -> bool {
++pub fn popup(k: usize, what: Option<([i32; 4], (f32, f32))>) -> Option<u64> {
+     #[cfg(target_os = "linux")]
+     { wayland::popup(k, what) }
+     #[cfg(not(target_os = "linux"))]
+-    { let _ = (k, what); false }
++    { let _ = (k, what); None }
+ }
+ 
+ /// Engages or releases the session lock for surface `which`, which is
+--- a/src/platform/wayland.rs
++++ b/src/platform/wayland.rs
+@@ -1075,6 +1075,7 @@
+ 
+ struct OpenPopup {
+     k: usize,
++    instance: u64,
+     id: u32,
+     backdrop: Option<Arc<BackdropTarget>>,
+     origin: (f32, f32),
+@@ -1492,21 +1493,36 @@
+ }
+ 
+ static POPUPS: std::sync::OnceLock<Popups> = std::sync::OnceLock::new();
++static POPUP_INSTANCES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+ 
+-pub fn popup(k: usize, what: Option<([i32; 4], (f32, f32))>) -> bool {
++pub fn popup(k: usize, what: Option<([i32; 4], (f32, f32))>) -> Option<u64> {
+     let Some(e) = POPUPS.get() else {
+         if what.is_some() { eprintln!("popup  · cannot open: popup protocol unavailable"); }
+-        return false;
++        return None;
+     };
+     let Some(([x, y, w, h], origin)) = what else {
+         e.open.lock().unwrap().retain(|a| a.k != k);
+         let _ = e.connection.flush();
+-        return true;
++        return None;
+     };
+     let Some(parent) = e.parent.lock().unwrap().clone() else {
+         eprintln!("popup  · cannot open: no parent layer surface");
+-        return false;
++        return None;
+     };
++    let mut instance = POPUP_INSTANCES.load(Ordering::Relaxed);
++    loop {
++        let Some(next) = instance.checked_add(1) else {
++            eprintln!("popup  · cannot open: instance IDs exhausted");
++            return None;
++        };
++        match POPUP_INSTANCES.compare_exchange_weak(instance, next, Ordering::Relaxed, Ordering::Relaxed) {
++            Ok(_) => break,
++            Err(now) => instance = now,
++        }
++    }
++    // Configure and done handlers use the same lock: neither can observe a
++    // partially constructed popup or run before its registration.
++    let mut opened = e.open.lock().unwrap();
+     let open = || -> Option<OpenPopup> {
+         let positioner = XdgPositioner::new(&e.xdg).ok()?;
+         positioner.set_size(w, h);
+@@ -1530,7 +1546,6 @@
+         let id = next_surface_id();
+         let viewport = e.viewporter.as_ref().map(|v| v.get_viewport(popup.wl_surface(), &e.qh, Silent));
+         let fractional_scale = e.fractional_scales.as_ref().map(|m| m.get_fractional_scale(popup.wl_surface(), &e.qh, ScaleFor(id)));
+-        popup.wl_surface().commit();
+         let surface = unsafe {
+             e.instance
+                 .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+@@ -1544,12 +1559,18 @@
+             *d.size.lock().unwrap() = (w as u32, h as u32);
+             d
+         });
+-        Some(OpenPopup { k, id, backdrop, origin, size: (w as u32, h as u32), pending: Some(surface), viewport, _fractional_scale: fractional_scale, parent: parent.clone(), popup })
++        Some(OpenPopup { k, instance, id, backdrop, origin, size: (w as u32, h as u32), pending: Some(surface), viewport, _fractional_scale: fractional_scale, parent: parent.clone(), popup })
+     };
+     let accepted = match open() {
+-        Some(a) => { e.open.lock().unwrap().push(a); true }
+-        None => { eprintln!("popup  · could not create its local surface"); false }
++        Some(a) => {
++            let wl = a.popup.wl_surface().clone();
++            opened.push(a);
++            wl.commit();
++            Some(instance)
++        }
++        None => { eprintln!("popup  · could not create its local surface"); None }
+     };
++    drop(opened);
+     let _ = e.connection.flush();
+     accepted
+ }
+@@ -1601,7 +1622,7 @@
+     fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+         let Some(e) = POPUPS.get() else { return };
+         if let Some(a) = e.open.lock().unwrap().iter().find(|a| a.popup.wl_surface() == popup.wl_surface()) {
+-            let _ = self.to_render.send(ToRender::PopupClosed(a.k));
++            let _ = self.to_render.send(ToRender::PopupInstanceClosed(a.k, a.instance));
+         }
+     }
+ }
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -2363,6 +2363,8 @@
+     ExternalFact(&'static str, String),
+     /// The system has closed a popup: someone clicked outside it.
+     PopupClosed(usize),
++    /// The specified Wayland popup instance was dismissed.
++    PopupInstanceClosed(usize, u64),
+     /// What the compositor says about the lock: `true`, the session IS locked
+     /// (and not before); `false`, it has not granted it or has considered it over.
+     LockScreen(bool),
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -504,6 +504,7 @@
+     let mut key_repeat: Option<(u32, u32)> = Some((400, 33));
+     // Each popup of the scene: whether it is open, where, and at what size.
+     let mut popups: Vec<Option<[i32; 4]>> = Vec::new();
++    let mut popup_instances: Vec<Option<u64>> = Vec::new();
+     // The lock surfaces that are engaged (or requested).
+     let mut locks: Vec<usize> = Vec::new();
+     let mut uniforms = [0f32; N_UNIFORMS];
+@@ -832,6 +833,13 @@
+             }
+         }
+         for m in incoming {
++            let m = match m {
++                ToRender::PopupInstanceClosed(k, id) => {
++                    if popup_instances.get(k).copied().flatten() != Some(id) { continue; }
++                    ToRender::PopupClosed(k)
++                }
++                other => other,
++            };
+             if pressed && matches!(m, ToRender::Pointer(_) | ToRender::Button(..) | ToRender::AgentButton(..)) {
+                 held_back.push(m);
+                 continue;
+@@ -1221,12 +1229,16 @@
+                     if let Some(open) = popups.get_mut(k) {
+                         *open = None;
+                     }
++                    if let Some(instance) = popup_instances.get_mut(k) {
++                        *instance = None;
++                    }
+                     if let Some(em) = scene.popups.get(k) {
+                         let h = em.open.0 as usize;
+                         facts[h] = 0.0;
+                         let _ = to_logic.send(Event::Fact(scene.facts[h].0, 0.0));
+                     }
+                 }
++                ToRender::PopupInstanceClosed(..) => unreachable!("handled before dispatch"),
+                 ToRender::ExternalFact(name, written) => match scene.facts.iter().position(|h| h.0 == name) {
+                     Some(i) => {
+                         let kind = scene.types.iter().find(|(n, _)| n == name).map(|(_, t)| t);
+@@ -3537,6 +3549,7 @@
+         // The popups: open while their fact is true, where and how their expressions
+         // say. If they change place or size while open, they are remade.
+         popups.resize(scene.popups.len(), None);
++        popup_instances.resize(scene.popups.len(), None);
+         // What is drawn exists if it falls on some live surface, or on some open
+         // popup. A closed surface does not contribute its own: that way all of its things are discarded when
+         // composing and its next frame comes out empty, which is what makes it disappear.
+@@ -3574,12 +3587,15 @@
+                 if popups[k].is_some() {
+                     sheets.retain(|l| l.view.popup != Some(k));
+                     crate::platform::popup(k, None);
++                    popup_instances[k] = None;
+                     if let Some(g) = &gpu {
+                         assign_pace(g, &mut sheets, size, op.no_vsync);
+                     }
+                 }
+                 if let Some(g) = wants {
+-                    if !crate::platform::popup(k, Some((g, em.origin))) {
++                    if let Some(instance) = crate::platform::popup(k, Some((g, em.origin))) {
++                        popup_instances[k] = Some(instance);
++                    } else {
+                         // A failed local open cannot keep its owner or hold alive.
+                         let h = em.open.0 as usize;
+                         facts[h] = 0.0;

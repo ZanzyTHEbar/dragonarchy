@@ -74,37 +74,6 @@ files_differ() {
     [[ "$src_sum" != "$dest_sum" ]]
 }
 
-# Check if directory contents have changed
-# Args: source_dir destination_dir
-# Returns: 0 if directories differ, 1 if they are the same
-dirs_differ() {
-    local src="$1"
-    local dest="$2"
-    
-    # If destination doesn't exist, dirs differ
-    [[ ! -d "$dest" ]] && return 0
-    
-    # Use rsync dry-run to check for differences
-    if rsync -rcn --out-format="%n" "$src/" "$dest/" 2>/dev/null | grep -q .; then
-        return 0  # Differences found
-    else
-        return 1  # No differences
-    fi
-}
-
-# Check if a systemd service is installed and enabled
-# Args: service_name
-# Returns: 0 if installed and enabled, 1 otherwise
-is_service_installed() {
-    local service="$1"
-    
-    # Check if service unit file exists
-    [[ -f "/etc/systemd/system/${service}" || -f "/usr/lib/systemd/system/${service}" ]] || return 1
-    
-    # Check if service is enabled
-    systemctl is-enabled "$service" &>/dev/null
-}
-
 # Check if a package is installed
 # Args: package_name
 is_package_installed() {
@@ -170,8 +139,6 @@ export -f mark_step_completed
 export -f reset_step
 export -f reset_all_steps
 export -f files_differ
-export -f dirs_differ
-export -f is_service_installed
 export -f is_package_installed
 export -f install_package_if_needed
 export -f show_state_info

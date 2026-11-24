@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# install — Idempotent dotfiles installer
+# install — Managed host convergence and read-only cutover planning
 #
 # Usage: ./install --host <hostname> --user <username> [target options]
 #
@@ -8,7 +8,7 @@
 #   1. System state via Ansible (packages, services, hardware config)
 #   2. User state via chezmoi (dotfiles, shell config, applications)
 #
-# This script is fully idempotent. Running it multiple times is safe.
+# Existing-home convergence requires reviewed ownership and recovery authority.
 
 set -euo pipefail
 
@@ -47,6 +47,10 @@ SYSTEM_ONLY=false
 USER_ONLY=false
 DRY_RUN=false
 UPDATE=false
+RECOVER_USER_SOURCE=false
+CUTOVER_PLAN=false
+OFFLINE_LOCAL_INSPECTION=false
+CUTOVER_INVENTORY=""
 
 # ---------------------------------------------------------------------------
 # Argument parsing
@@ -70,6 +74,13 @@ Options:
                         Expected connection: local or ssh; must match inventory
     --system-only      Apply only Ansible system state
     --user-only        Apply only chezmoi user state
+    --recover-user-source
+                        Recover an interrupted remote source transaction only
+    --cutover-plan      Emit read-only existing-home cutover JSON; never apply
+    --cutover-inventory <file>
+                        Explicit offline ansible-inventory --list JSON for plan
+    --offline-local-inspection
+                        Assert this local filesystem is the selected remote host
     --dry-run          Show what would change without applying
     -h, --help         Show this help
 
@@ -144,6 +155,25 @@ while [[ $# -gt 0 ]]; do
             USER_ONLY=true
             shift
             ;;
+        --recover-user-source)
+            RECOVER_USER_SOURCE=true
+            shift
+            ;;
+        --cutover-plan)
+            CUTOVER_PLAN=true
+            shift
+            ;;
+        --offline-local-inspection)
+            OFFLINE_LOCAL_INSPECTION=true
+            shift
+            ;;
+        --cutover-inventory)
+            if [[ $# -lt 2 || -z "${2}" || "${2}" == -* ]]; then
+                log_fatal "--cutover-inventory requires an offline inventory JSON path."
+            fi
+            CUTOVER_INVENTORY="$2"
+            shift 2
+            ;;
         --dry-run)
             DRY_RUN=true
             shift
@@ -160,6 +190,25 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Separate inspection API: resolve the exact inventory tuple before ordinary
+# dependency checks, source sync, preview staging, or provisioning. No SSH route.
+if [[ "${CUTOVER_PLAN}" == true ]]; then
+    if [[ "${SYSTEM_ONLY}" == true || "${UPDATE}" == true || "${DRY_RUN}" == true || "${RECOVER_USER_SOURCE}" == true ]]; then
+        log_fatal "--cutover-plan cannot be combined with system/update/dry-run/recovery modes."
+    fi
+    [[ -n "${CUTOVER_INVENTORY}" ]] || log_fatal "--cutover-plan requires --cutover-inventory; the planner never launches Ansible or SSH."
+    plan_args=(--inventory-json "${CUTOVER_INVENTORY}" --host "${HOST_NAME}" --user "${TARGET_USER}")
+    [[ -z "${TARGET_PROFILE}" ]] || plan_args+=(--target "${TARGET_PROFILE}")
+    [[ -z "${TARGET_CONNECTION}" ]] || plan_args+=(--connection "${TARGET_CONNECTION}")
+    [[ -z "${TARGET_HOME}" ]] || plan_args+=(--home "${TARGET_HOME}")
+    [[ -z "${TARGET_SOURCE}" ]] || plan_args+=(--source-dir "${TARGET_SOURCE}")
+    [[ "${OFFLINE_LOCAL_INSPECTION}" != true ]] || plan_args+=(--offline-local-inspection)
+    exec python3 -B "${REPO_ROOT}/infra/chezmoi/lib/cutover_plan.py" "${plan_args[@]}"
+fi
+if [[ "${OFFLINE_LOCAL_INSPECTION}" == true || -n "${CUTOVER_INVENTORY}" ]]; then
+    log_fatal "--offline-local-inspection and --cutover-inventory are only valid with --cutover-plan."
+fi
+
 # ---------------------------------------------------------------------------
 # Host detection
 # ---------------------------------------------------------------------------
@@ -169,6 +218,12 @@ done
     log_fatal "--host must be a literal safe inventory host name."
 if [[ "${SYSTEM_ONLY}" == "true" && "${USER_ONLY}" == "true" ]]; then
     log_fatal "--system-only and --user-only are mutually exclusive."
+fi
+if [[ "${RECOVER_USER_SOURCE}" == true ]]; then
+    if [[ "${SYSTEM_ONLY}" == true || "${UPDATE}" == true || "${DRY_RUN}" == true ]]; then
+        log_fatal "--recover-user-source cannot be combined with --system-only, --update, or --dry-run."
+    fi
+    USER_ONLY=true
 fi
 
 # ---------------------------------------------------------------------------
@@ -332,6 +387,10 @@ fi
 
 resolve_target_tuple
 
+if [[ "${RECOVER_USER_SOURCE}" == true && "${TARGET_CONNECTION}" != ssh ]]; then
+    log_fatal "--recover-user-source is only available for a remote-host SSH target."
+fi
+
 if [[ "${UPDATE}" == true && "${TARGET_PROFILE}" == container ]]; then
     if ! systemd-detect-virt --container --quiet; then
         log_fatal "The container profile requires execution inside a detected container."
@@ -347,13 +406,27 @@ if [[ "${UPDATE}" == true && "${DRY_RUN}" == true ]]; then
 fi
 
 if [[ "${SYSTEM_ONLY}" != "true" ]]; then
-    [[ -x "${CHEZMOI_SYNC_COMMAND}" ]] || \
-        log_fatal "chezmoi-sync is required (${CHEZMOI_SYNC_COMMAND}) but not executable."
+    if [[ "${RECOVER_USER_SOURCE}" == true ]]; then
+        [[ -x "${REPO_ROOT}/infra/chezmoi/bin/chezmoi-sync" ]] || \
+            log_fatal "The current recovery engine is missing or not executable."
+    else
+        [[ -x "${CHEZMOI_SYNC_COMMAND}" ]] || \
+            log_fatal "chezmoi-sync is required (${CHEZMOI_SYNC_COMMAND}) but not executable."
+    fi
     if [[ "${TARGET_CONNECTION}" == local ]]; then
         check_cmd chezmoi "Chezmoi dotfile management"
     else
         check_cmd ansible-playbook "Remote chezmoi execution"
     fi
+fi
+
+if [[ "${RECOVER_USER_SOURCE}" == true ]]; then
+    ANSIBLE_CONFIG="${REPO_ROOT}/infra/ansible/ansible.cfg" \
+        python3 -B "${REPO_ROOT}/scripts/lib/remote-sync.py" --recover-only \
+            --inventory "${INVENTORY_FILE}" --host "${HOST_NAME}" --user "${TARGET_USER}" \
+            --home "${TARGET_HOME}" --source "${TARGET_SOURCE}"
+    log_success "Remote source transaction recovery complete; no desired state applied"
+    exit 0
 fi
 
 # ---------------------------------------------------------------------------
@@ -385,7 +458,7 @@ apply_system_state() {
         return 0
     fi
 
-    # Site already imports foundation through the tranche graph.
+    # Site imports foundation before running the system roles.
     log_info "Running site playbook for ${HOST_NAME}..."
     "${wrapper}" "${playbook_dir}/site.yml" \
         --limit "${HOST_NAME}" \
@@ -422,19 +495,42 @@ apply_user_state() {
 
     if [[ "${DRY_RUN}" == "true" ]]; then
         (
-            local dry_run_root dry_run_source
-            dry_run_root="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-chezmoi-dry-run.XXXXXX")"
-            trap 'rm -rf "${dry_run_root}"' EXIT
-            dry_run_source="${dry_run_root}/source"
-            mkdir -- "${dry_run_source}"
-
-            # Dry-run sync must not mutate the user's real chezmoi source tree.
-            if [[ -d "${chezmoi_source}" ]]; then
-                log_info "Copying existing chezmoi source to temporary dry-run source..."
-                cp -a "${chezmoi_source}/." "${dry_run_source}/"
-            else
-                log_info "No existing chezmoi source found; using empty temporary dry-run source..."
+            local dry_run_root="" dry_run_source dry_run_identity="" dry_run_tmp
+            # Keep trailing newlines in a valid path when command substitution
+            # removes its output terminator.
+            if ! dry_run_tmp="$(realpath -e -- "${TMPDIR:-/tmp}" && printf '.')"; then
+                log_fatal "Cannot resolve the preview temporary directory."
             fi
+            dry_run_tmp="${dry_run_tmp%.}"
+            dry_run_tmp="${dry_run_tmp%$'\n'}"
+            [[ -d "${dry_run_tmp}" ]] || log_fatal "Preview temporary path is not a directory."
+            export TMPDIR="${dry_run_tmp}"
+            cleanup_preview() {
+                local result=$?
+                trap - EXIT HUP INT TERM
+                if [[ -n "${dry_run_root}" ]]; then
+                    if [[ -z "${dry_run_identity}" ]] || ! python3 -B "${REPO_ROOT}/infra/chezmoi/lib/preview_cleanup.py" \
+                        "${dry_run_root}" "${dry_run_identity}"; then
+                        printf 'Error: private preview cleanup failed; review %s\n' "${dry_run_root}" >&2
+                        (( result != 0 )) || result=1
+                    fi
+                fi
+                exit "${result}"
+            }
+            trap cleanup_preview EXIT
+            trap 'exit 129' HUP
+            trap 'exit 130' INT
+            trap 'exit 143' TERM
+            dry_run_root="$(mktemp -d -- "${dry_run_tmp%/}/dotfiles-chezmoi-dry-run.XXXXXX")"
+            dry_run_identity="$(stat -c '%d:%i' -- "${dry_run_root}")"
+            dry_run_source="${dry_run_root}/source"
+            # Copy the matching journal with the source under the sync lock;
+            # otherwise already-owned files look like unowned collisions.
+            log_info "Snapshotting chezmoi source for an isolated preview..."
+            python3 -B "${REPO_ROOT}/infra/chezmoi/lib/preview_snapshot.py" \
+                "${chezmoi_source}" "${dry_run_source}"
+
+            printf 'Warning: preview does not verify future source write permissions or target apply safety.\n' >&2
 
             log_info "Syncing dotfiles from repo to temporary chezmoi source..."
             INVENTORY_JSON="${INVENTORY_JSON}" "${CHEZMOI_SYNC_COMMAND}" \
@@ -457,6 +553,10 @@ apply_user_state() {
         local desktop_stack
         desktop_stack="$(INVENTORY_JSON="${INVENTORY_JSON}" python3 -c 'import json, os; print(json.loads(os.environ["INVENTORY_JSON"])["host_desktop_stack"])')"
         if [[ "${desktop_stack}" == hyprland ]]; then
+            HOME="${TARGET_HOME}" XDG_CONFIG_HOME="${TARGET_HOME}/.config" XDG_DATA_HOME="${TARGET_HOME}/.local/share" \
+                "${TARGET_HOME}/.local/libexec/dragon/mime-defaults"
+            HOME="${TARGET_HOME}" XDG_STATE_HOME="${TARGET_HOME}/.local/state" \
+                "${TARGET_HOME}/.local/libexec/dragon/user-icon-cache"
             HOME="${TARGET_HOME}" XDG_CONFIG_HOME="${TARGET_HOME}/.config" \
                 "${TARGET_HOME}/.local/bin/theme-bootstrap"
         fi

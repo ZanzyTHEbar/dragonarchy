@@ -23,9 +23,8 @@ ansible_become_method: sudo
 
 managed_users:
   - name: coder
+    shell: /usr/bin/zsh
     home: /home/coder
     chezmoi_source: /home/coder/.local/share/chezmoi
     groups:
       - sudo
-
-legacy_host_directory: hosts/opencode-runtime

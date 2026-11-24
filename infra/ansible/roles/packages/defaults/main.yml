@@ -11,6 +11,6 @@ packages_manifest_group_aliases:
 # Repo root (dotfiles) on the controller; used to locate export-package-plan.sh.
 packages_dotfiles_repo_root: "{{ playbook_dir }}/../../.."
 
-# Required pending tiers block managed completion. Legacy report overrides are refused.
+# Required unprovided tiers block completion. Legacy report overrides are refused.
 packages_pending_paru_policy: fail
 packages_pending_script_policy: fail

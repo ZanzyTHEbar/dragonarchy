@@ -33,7 +33,7 @@ hosts/
 ## Creating Or Updating A Managed Host
 
 1. Add the host to `infra/ansible/inventory/hosts.yml` under the correct platform, role, and execution groups.
-2. Add `infra/ansible/inventory/host_vars/<host>.yml` with `host_role`, `host_platform_family`, `host_desktop_stack`, `host_gpu_stack`, `host_capabilities`, `managed_users`, and `legacy_host_directory`.
+2. Add `infra/ansible/inventory/host_vars/<host>.yml` with `host_role`, `host_platform_family`, `host_desktop_stack`, `host_gpu_stack`, `host_capabilities`, and `managed_users`.
 3. Put host-specific system payloads under `hosts/<host>/etc/` only when an Ansible role consumes them explicitly.
 4. Put host-specific user payloads under `hosts/<host>/dotfiles/` only when a chezmoi manifest consumes them explicitly.
 5. Validate with `ansible-inventory` and `./infra/validate-parity.sh --host <host>`.

@@ -1,15 +1,12 @@
-# FireDragon - Quick Setup Reference
+# FireDragon - Limine Reference
 
 ## Bootloader: Limine
 
-FireDragon uses **Limine** as the bootloader. The setup script automatically detects this and configures ACPI kernel parameters accordingly.
+FireDragon uses **Limine**. The managed Ansible `asus_laptop` role declares the ASUS ACPI kernel parameters.
 
 ## First Time Setup
 
-```bash
-cd ~/dotfiles/hosts/firedragon
-bash setup.sh
-```
+Follow the [managed FireDragon installation instructions](../README.md#installation). The host `setup.sh` refuses execution and does not modify the bootloader. The legacy paths and fallback examples below are reference material, not a managed boot repair procedure.
 
 ## Post-Setup Steps
 
@@ -72,11 +69,11 @@ Try these multi-touch gestures:
 
 ## Limine Configuration Location
 
-The setup script automatically handles Limine configuration at either:
+Legacy Limine configuration could be found at either:
 - `/boot/limine.conf` (most common)
 - `/boot/limine/limine.conf` (alternative location)
 
-**No manual Limine reconfiguration needed** - parameters are applied directly and take effect on next boot.
+Check the running kernel command line after a managed change and reboot; do not infer that a file edit reached the running kernel.
 
 ## Difference from GRUB
 
@@ -167,7 +164,7 @@ ip link show                   # Check interfaces
 
 ## For Other Bootloaders
 
-The setup script also supports:
+Historical bootloader paths from the legacy setup:
 
 ### systemd-boot
 - Config: `/boot/loader/entries/*.conf`
@@ -181,12 +178,7 @@ The setup script also supports:
 
 ## Additional Documentation
 
-- [Full Setup Guide](./README.md)
+- [Full Setup Guide](../README.md)
 - [Asus VivoBook Features](./ASUS_VIVOBOOK_FEATURES.md)
 - [Gesture Guide](./GESTURES_QUICKSTART.md)
 - [Suspend/Resume Fix](./SUSPEND_RESUME_COMPLETE_FIX.md)
-
----
-
-**Quick Start**: `bash setup.sh` → `reboot` → verify with `cat /proc/cmdline`
-

@@ -1,0 +1,117 @@
+--- a/src/bus.rs
++++ b/src/bus.rs
+@@ -244,6 +244,11 @@
+ 
+ #[zbus::interface(name = "app.hokum.Daemon")]
+ impl Control {
++    /// History availability, unread count, and do-not-disturb; never notification content.
++    fn status(&self) -> zbus::fdo::Result<(bool, u32, bool)> {
++        self.ask(|s| s.status())?
++    }
++
+     /// Re-read config.kdl, its theme and the script, and restyle live.
+     fn reload(&self) {
+         let config = crate::watch::load();
+@@ -451,6 +456,57 @@
+     let call = |method: &str, body: &dyn Body| body.call(&conn, method);
+     let flag = |f: &str| args.iter().any(|a| a == f);
+     match args.first().map(String::as_str) {
++        Some("status") => {
++            let watch = flag("--watch");
++            let bus = match zbus::blocking::fdo::DBusProxy::new(&conn) {
++                Ok(bus) => bus,
++                Err(e) => return fail(&e),
++            };
++            let name = match zbus::names::BusName::try_from(NAME) {
++                Ok(name) => name,
++                Err(e) => return fail(&e),
++            };
++            let owner = match bus.get_name_owner(name.clone()) {
++                Ok(owner) => owner,
++                Err(e) => return fail(&e),
++            };
++            let mut previous = None;
++            loop {
++                match bus.get_name_owner(name.clone()) {
++                    Ok(current) if current == owner => {}
++                    Ok(_) => return fail(&"notification owner changed"),
++                    Err(e) => return fail(&e),
++                }
++                let state = match conn.call_method(Some(owner.as_str()), DAEMON_PATH, Some(DAEMON_IFACE), "Status", &())
++                    .and_then(|m| m.body().deserialize::<(bool, u32, bool)>()) {
++                    Ok(state) => state,
++                    Err(e) => return fail(&e),
++                };
++                // The old owner may have lost the name while answering Status.
++                match bus.get_name_owner(name.clone()) {
++                    Ok(current) if current == owner => {}
++                    Ok(_) => return fail(&"notification owner changed"),
++                    Err(e) => return fail(&e),
++                }
++                if previous != Some(state) {
++                    let (enabled, unread, dnd) = state;
++                    let alt = if !enabled { "history-disabled" } else if dnd && unread > 0 { "dnd-notification" }
++                        else if dnd { "dnd-none" } else if unread > 0 { "notification" } else { "none" };
++                    let tooltip = if enabled { format!("{unread} unread") } else { "History is off".into() };
++                    let output = serde_json::json!({
++                        "text": if enabled { unread.to_string() } else { "?".into() },
++                        "alt": alt, "class": alt, "tooltip": tooltip,
++                        "history_enabled": enabled, "unread": if enabled { Some(unread) } else { None }, "dnd": dnd,
++                    });
++                    println!("{output}");
++                    use std::io::Write;
++                    if let Err(e) = std::io::stdout().flush() { return fail(&e); }
++                    previous = Some(state);
++                }
++                if !watch { return 0; }
++                std::thread::sleep(Duration::from_secs(1));
++            }
++        }
+         Some("dismiss") => match call("Dismiss", &(flag("--all") || flag("-a"),)).and_then(|m| m.body().deserialize::<u32>()) {
+             Ok(0) => fail(&"no notifications"),
+             Ok(_) => 0,
+--- a/src/cards.rs
++++ b/src/cards.rs
+@@ -187,6 +187,13 @@
+         if let Some(window) = &self.window { window.update(|_, _| {}); }
+     }
+ 
++    /// Aggregate state only; notification content stays inside the process.
++    pub fn status(&self) -> zbus::fdo::Result<(bool, u32, bool)> {
++        let history = self.history.lock().map_err(|_| zbus::fdo::Error::Failed("history is unavailable".into()))?;
++        let unread = history.entries.iter().filter(|entry| entry.unread).count() as u32;
++        Ok((history.enabled, unread, self.settings.do_not_disturb))
++    }
++
+     fn upsert_inner(&mut self, mut n: Note, retention: Option<(u64, bool)>) {
+         if let Some(script) = &self.script {
+             match script.apply(&mut n) {
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -38,7 +38,7 @@
+ use std::sync::mpsc;
+ use std::time::{Duration, Instant};
+ 
+-const HELP: &str = "usage: hokum [service [--replace] | check [path] | dismiss | invoke | dnd | update] [--version] [--help]
++const HELP: &str = "usage: hokum [service [--replace] | check [path] | dismiss | invoke | dnd | status | update] [--version] [--help]
+   hokum                  show the settings window (starts Hokum if needed)
+   hokum service          run Hokum in the background (what hokum.service starts)
+     --replace            take org.freedesktop.Notifications from another daemon
+@@ -52,6 +52,8 @@
+                          saved to config.kdl like the settings window's switch
+     --json               print {\"dnd\":true} instead
+     --watch              keep printing it whenever it changes (for bars)
++  hokum status [--watch] print aggregate history/DND state as Waybar JSON;
++                         --watch polls once a second and prints changes
+   hokum update           check for a new build on this build's channel now
+     --install            and install it, as clicking the update card does
+   dismiss and invoke exit 1 when there are no notifications
+@@ -74,7 +76,7 @@
+     if argv.first().is_some_and(|a| a == "update") {
+         std::process::exit(update::cli(&argv));
+     }
+-    if argv.first().is_some_and(|a| matches!(a.as_str(), "dismiss" | "invoke" | "dnd")) {
++    if argv.first().is_some_and(|a| matches!(a.as_str(), "dismiss" | "invoke" | "dnd" | "status")) {
+         std::process::exit(bus::control(&argv));
+     }
+     let headless = argv.iter().any(|a| {

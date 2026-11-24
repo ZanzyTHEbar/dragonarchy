@@ -44,9 +44,11 @@ def render(source):
 def apply(source, config_home):
     text, palette = render(source)
     output = config_home / 'wayle/palette.toml'
-    repo = Path(__file__).resolve().parents[2]
-    if output.is_symlink() or output.resolve().is_relative_to(repo):
-        raise ValueError('Wayle palette must be a runtime-owned file outside the dotfiles checkout')
+    if output.is_symlink():
+        raise ValueError('Wayle palette must be a regular runtime-owned file')
+    for parent in (*reversed(output.parent.parents), output.parent):
+        if parent.is_symlink() or parent.exists() and not parent.is_dir():
+            raise ValueError(f'Wayle runtime parent must not redirect writes: {parent}')
 
     config = tomllib.loads((output.parent / 'config.toml').read_text())
     imports = config.get('imports', [])

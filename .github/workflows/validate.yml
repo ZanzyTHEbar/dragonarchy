@@ -176,7 +176,7 @@ jobs:
           exit "$exit_code"
 
   validate:
-    name: Validate System (JSON)
+    name: Legacy System Diagnostics (JSON)
     runs-on: ubuntu-latest
     needs: [syntax-check, shell-test-suite]
     steps:
@@ -187,53 +187,76 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq jq stow zsh git
 
-      - name: Run validation in JSON mode
+      - name: Collect legacy runner findings
         id: validate
         run: |
-          # Source logging so validate.sh can find its dependencies
-          chmod +x scripts/install/validate.sh
+          stdout="$RUNNER_TEMP/validate-stdout.log"
+          stderr="$RUNNER_TEMP/validate-stderr.log"
+          report="$RUNNER_TEMP/validate.json"
 
-          # Run validation — allow non-zero exit (some checks will fail in CI)
-          set +e
-          output=$(bash scripts/install/validate.sh --json 2>/tmp/validate-stderr.log)
-          rc=$?
-          set -e
+          # Host findings are in the report; a nonzero exit means collection failed.
+          rc=0
+          bash scripts/install/validate.sh --json >"$stdout" 2>"$stderr" || rc=$?
+          if (( rc != 0 )); then
+            echo "::error::validate.sh exited with status $rc; see the validation-results artifact."
+            exit "$rc"
+          fi
 
-          echo "$output" | jq . || {
-            echo "::warning::validate.sh did not produce valid JSON"
-            echo "::warning::stderr output:"
-            cat /tmp/validate-stderr.log 2>/dev/null || true
-            echo '{"status":"error","passed":0,"failed":0,"warnings":0,"results":[]}' > /tmp/validate.json
-            exit 0
-          }
+          if ! metrics=$(python3 - "$stdout" <<'PY'
+          import json
+          import sys
 
-          echo "$output" > /tmp/validate.json
+          def reject_constant(value):
+              raise ValueError(f"Invalid JSON constant: {value}")
 
-          # Extract counts
-          passed=$(echo "$output" | jq '.passed')
-          failed=$(echo "$output" | jq '.failed')
-          warnings=$(echo "$output" | jq '.warnings')
-          status=$(echo "$output" | jq -r '.status')
+          try:
+              with open(sys.argv[1], encoding="utf-8") as stream:
+                  report = json.load(stream, parse_constant=reject_constant)
+          except (OSError, ValueError) as error:
+              sys.exit(str(error))
+
+          if not isinstance(report, dict):
+              sys.exit("Expected a JSON report object")
+          status = report.get("status")
+          counts = [report.get(key) for key in ("passed", "failed", "warnings")]
+          if (status not in ("pass", "warn", "fail")
+                  or any(type(count) is not int or count < 0 for count in counts)
+                  or not isinstance(report.get("results"), list)):
+              sys.exit("Unexpected JSON report fields")
+          print(status, *counts)
+          PY
+          ); then
+            echo "::error::validate.sh did not produce a valid JSON report; see the validation-results artifact."
+            exit 1
+          fi
+          mv -- "$stdout" "$report"
+
+          read -r status passed failed warnings <<<"$metrics"
 
           echo "status=$status" >> "$GITHUB_OUTPUT"
           echo "passed=$passed" >> "$GITHUB_OUTPUT"
           echo "failed=$failed" >> "$GITHUB_OUTPUT"
           echo "warnings=$warnings" >> "$GITHUB_OUTPUT"
 
-          echo "### Validation Results" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Legacy system diagnostics" >> "$GITHUB_STEP_SUMMARY"
+          echo "Findings describe the CI runner, not an installed-host acceptance gate." >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
           echo "| Metric | Count |" >> "$GITHUB_STEP_SUMMARY"
           echo "|--------|-------|" >> "$GITHUB_STEP_SUMMARY"
           echo "| Passed | $passed |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Failed | $failed |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Warnings | $warnings |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Status | $status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Reported status | $status |" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload validation results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: validation-results
-          path: /tmp/validate.json
+          path: |
+            ${{ runner.temp }}/validate.json
+            ${{ runner.temp }}/validate-stdout.log
+            ${{ runner.temp }}/validate-stderr.log
 
   manifest-check:
     name: Validate TOML Manifest
@@ -246,6 +269,11 @@ jobs:
           YQ_VERSION="v4.44.6"
           sudo wget -qO /usr/local/bin/yq "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
           sudo chmod +x /usr/local/bin/yq
+
+      - name: Install Ansible for managed inventory resolution
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ansible
 
       - name: Validate manifest TOML syntax
         run: yq -p=toml -o=yaml eval '.' scripts/install/deps.manifest.toml > /dev/null
@@ -267,6 +295,9 @@ jobs:
           done
 
           exit "$exit_code"
+
+      - name: Check managed package plans for active hosts (no provisioning)
+        run: /usr/bin/python3 -B tests/shell/package-plan-export-check.py
 
   debian-headless-smoke:
     name: Debian Headless Smoke (${{ matrix.name }})
