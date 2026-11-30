@@ -1,6 +1,6 @@
 ---
 # Both install and update run tiers-preflight before native package actions.
-- name: Converge the admitted developer VM pinned tools
+- name: Converge the admitted developer VM Rustup and cache tooling
   become: true
   become_user: root
   when:
@@ -10,10 +10,6 @@
     - packages_dev_vm_script_tools | difference(packages_pending_script) | length == 0
     - not ansible_check_mode
   block:
-    - name: Install or verify the pinned developer VM releases
-      ansible.builtin.import_role:
-        name: dev_vm_agent_tools
-
     - name: Install or verify the pinned isolated Rustup driver
       ansible.builtin.import_role:
         name: dev_vm_rust

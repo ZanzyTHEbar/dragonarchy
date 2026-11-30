@@ -14,22 +14,22 @@
       - ansible_facts.distribution == 'Ubuntu'
       - ansible_facts.distribution_version == '26.04'
       - ansible_facts.architecture == 'x86_64'
+      - ansible_facts.virtualization_role | default('') == 'guest'
+      - >-
+        ([ansible_facts.virtualization_type | default('')] + (ansible_facts.virtualization_tech_guest | default([])))
+        | intersect(['docker', 'podman', 'containerd', 'container', 'lxc', 'lxc-libvirt', 'lxd',
+                     'systemd-nspawn', 'openvz', 'chroot']) | length == 0
       - "['core_cli', 'dev', 'dev_vm_toolchain'] | difference(packages_manifest_resolved_groups) | length == 0"
       - >-
         packages_manifest_plan.groups | selectattr('group', 'equalto', 'dev_vm_toolchain')
         | selectattr('manager', 'equalto', 'script') | map(attribute='packages') | flatten | unique | sort
         == packages_dev_vm_script_tools | sort
       - "['git', 'openjdk-17-jdk-headless', 'rustc', 'cargo', 'golang-go', 'ccache', 'curl'] | difference(resolved_package_list_apt) | length == 0"
-    fail_msg: "The complete dev_vm_toolchain selection requires the headless dev-vm profile over SSH on Ubuntu 26.04 amd64."
+    fail_msg: "The complete dev_vm_toolchain selection requires the headless dev-vm profile over SSH on an Ubuntu 26.04 amd64 VM."
 
 - name: Admit definitive developer VM cache storage before package actions
   ansible.builtin.import_role:
     name: dev_vm_caches
-    tasks_from: preflight
-
-- name: Admit the pinned developer VM releases before package actions
-  ansible.builtin.import_role:
-    name: dev_vm_agent_tools
     tasks_from: preflight
 
 - name: Admit the isolated Rustup driver before package actions
