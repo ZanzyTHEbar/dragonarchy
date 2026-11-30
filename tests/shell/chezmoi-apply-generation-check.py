@@ -322,6 +322,7 @@ class ApplyGeneration(unittest.TestCase):
         account = SimpleNamespace(pw_uid=os.geteuid(), pw_dir=str(home))
         env = {'HOME': str(home), 'XDG_CONFIG_HOME': str(xdg), 'XDG_CONFIG_DIRS': str(xdg_global),
                'PATH': '/fixture/bin'}
+        os.umask(0o002)
         with (patch.object(guarded_apply.pwd, 'getpwnam', return_value=account),
               patch.object(guarded_apply.subprocess, 'Popen',
                            side_effect=AssertionError('no child process may execute')),
@@ -335,10 +336,13 @@ class ApplyGeneration(unittest.TestCase):
                     'chezmoi', '--config', '/dev/null', '--config-format', 'toml',
                     '--persistent-state', str(home / '.config/chezmoi/chezmoistate.boltdb'),
                     '--source', str(self.source), '--destination', str(home), 'apply'],))
-                self.assertEqual(first.kwargs, {'check': True, 'env': env})
+                self.assertEqual(first.kwargs, {'check': True, 'env': env, 'umask': 0o022})
                 self.assertEqual([Path(call.args[0][0]).name for call in child.call_args_list],
                                  ['chezmoi', 'zoom-configure', 'mime-defaults', 'user-icon-cache',
                                   'theme-bootstrap'])
+                for call in child.call_args_list[1:]:
+                    self.assertNotIn('umask', call.kwargs)
+                self.assertEqual(os.umask(0o002), 0o002)
             self.assertEqual(publication_snapshot(self.root), before)
             child.reset_mock()
             for name, value in (('CHEZMOI_CONFIG_FILE', str(override)),
@@ -1516,6 +1520,12 @@ class ApplyGeneration(unittest.TestCase):
         self.run_guard(generation)
         os.umask(0o002)
         marker.chmod(0o664)
+        self.run_guard(generation, 'Existing optional target has different mode')
+        marker.chmod(0o644)
+        self.run_guard(generation)
+        os.umask(0o077)
+        self.run_guard(generation, 'Existing optional target has different mode')
+        marker.chmod(0o600)
         self.run_guard(generation)
         marker.write_text('personal\n')
         self.run_guard(generation, 'Existing optional target differs from selected content')
