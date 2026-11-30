@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline checks for fresh Git helper admission; no package tools run."""
+"""Offline checks for guarded dpkg configuration and fresh Git helper admission."""
 
 from contextlib import ExitStack
 import importlib.util
@@ -17,6 +17,95 @@ source = (Path(__file__).resolve().parents[2] /
 spec = importlib.util.spec_from_file_location("git_libsecret", source)
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
+
+
+class DpkgLogPolicy(unittest.TestCase):
+    stock = "/var/log/dpkg.log"
+    alternate_dir = "/var/lib/dragonarchy-dpkg-log"
+    alternate = alternate_dir + "/dpkg.log"
+
+    def setUp(self):
+        directory = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+        self.log_file = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=0, st_nlink=1)
+        self.metadata = dict.fromkeys((
+            "/", "/var", "/var/lib", self.alternate_dir, "/var/lib/another-service",
+            "/etc", "/etc/dpkg", "/etc/dpkg/dpkg.cfg.d",
+        ), directory)
+        self.metadata["/var/log"] = SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_uid=0)
+        self.metadata[self.stock] = self.metadata[self.alternate] = self.log_file
+        self.enterContext(patch.object(guard.os, "lstat", side_effect=self.lstat))
+
+    def lstat(self, path):
+        if path not in self.metadata:
+            raise FileNotFoundError(path)
+        return self.metadata[path]
+
+    def check_config(self, *, main, fragment=None):
+        main_path = "/etc/dpkg/dpkg.cfg"
+        fragment_name = "99-local"
+        configs = {main_path: main}
+        names = []
+        if fragment is not None:
+            configs["/etc/dpkg/dpkg.cfg.d/" + fragment_name] = fragment
+            names.append(fragment_name)
+        self.metadata.update(dict.fromkeys(configs, self.log_file))
+
+        def open_config(path, mode, encoding):
+            config = StringIO(configs[path])
+            config.fileno = lambda: 10
+            return config
+
+        with (
+            patch.object(guard.os, "environ", {}),
+            patch.object(guard.os, "listdir", return_value=names),
+            patch.object(guard.os, "open", side_effect=lambda path, flags: path),
+            patch.object(guard.os, "fdopen", side_effect=open_config),
+            patch.object(guard.os, "fstat", return_value=self.log_file),
+        ):
+            guard.require_simple_dpkg_config()
+
+    def test_stock_log_requires_protected_parent(self):
+        with self.assertRaisesRegex(ValueError, "unsafe default dpkg log"):
+            self.check_config(main="# No explicit log\n")
+        self.assertFalse(guard.safe_dpkg_log(f"log {self.stock}"))
+        self.metadata["/var/log"] = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+        self.check_config(main="# No explicit log\n")
+        self.assertTrue(guard.safe_dpkg_log("log /var/log/local-dpkg.log"))
+
+    def test_accepts_explicit_protected_alternate(self):
+        self.check_config(main=f"log {self.alternate}\n")
+        self.check_config(main="# No explicit log\n", fragment=f"log {self.alternate}\n")
+
+    def test_alternate_fragment_does_not_hide_unsafe_stock_directive(self):
+        with self.assertRaisesRegex(ValueError, "dpkg configuration needs guarded transaction review"):
+            self.check_config(main=f"log {self.stock}\n", fragment=f"log {self.alternate}\n")
+
+    def test_only_exact_canonical_alternate_is_admitted(self):
+        for path in (
+            self.alternate_dir + "/another.log",
+            self.alternate_dir + "/./dpkg.log",
+            self.alternate_dir + "//dpkg.log",
+            self.alternate_dir + "/dpkg-log",
+            "/var/lib/another-service/dpkg.log",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(guard.safe_dpkg_log(f"log {path}"))
+
+    def test_alternate_parent_and_leaf_require_safe_metadata(self):
+        for path, mode, uid, links in (
+            (self.alternate_dir, stat.S_IFDIR | 0o770, 0, 1),
+            (self.alternate_dir, stat.S_IFDIR | 0o707, 0, 1),
+            (self.alternate_dir, stat.S_IFDIR | 0o700, 1000, 1),
+            (self.alternate_dir, stat.S_IFLNK | 0o777, 0, 1),
+            (self.alternate, stat.S_IFREG | 0o620, 0, 1),
+            (self.alternate, stat.S_IFREG | 0o600, 1000, 1),
+            (self.alternate, stat.S_IFREG | 0o600, 0, 2),
+            (self.alternate, stat.S_IFLNK | 0o777, 0, 1),
+        ):
+            with self.subTest(path=path, mode=oct(mode), uid=uid, links=links):
+                metadata = SimpleNamespace(st_mode=mode, st_uid=uid, st_nlink=links)
+                with patch.dict(self.metadata, {path: metadata}):
+                    self.assertFalse(guard.safe_dpkg_log(f"log {self.alternate}"))
 
 
 class Enrollment(unittest.TestCase):

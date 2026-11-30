@@ -853,7 +853,12 @@ def require_host_dpkg_config(binary="apt-get"):
 def safe_dpkg_log(line):
     # A custom log must not alias protected state or be replaceable through an
     # untrusted directory. Apply the same checks to dpkg's default log.
-    match = re.fullmatch(r"""log(?:[ \t]*=[ \t]*|[ \t]+)(["']?)(/var/log/[A-Za-z0-9._/-]+)\1""", line)
+    # Outside /var/log, admit only the dedicated Dragonarchy log.
+    match = re.fullmatch(
+        r"""log(?:[ \t]*=[ \t]*|[ \t]+)(["']?)"""
+        r"""(/var/log/[A-Za-z0-9._/-]+|/var/lib/dragonarchy-dpkg-log/dpkg\.log)\1""",
+        line,
+    )
     if not match:
         return False
     path = match.group(2)

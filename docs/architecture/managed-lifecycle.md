@@ -3114,6 +3114,12 @@ reusing a finding. They are non-operating evidence, not procedures or prerequisi
   as safe leaves; noncanonical HOME paths are refused. Missing optional
   directories and files remain optional.
 
+  The exact path `/var/lib/dragonarchy-dpkg-log/dpkg.log` is also admitted under
+  the same metadata checks. A host must explicitly select it in dpkg's
+  configuration; the guard does not create it or override a directive. An
+  unsafe stock log directive still causes refusal even when the alternate
+  path is also configured.
+
   Host dpkg admission now rejects `DPKG_FORCE` even when it is present but
   empty: the installed dpkg manual says an empty value disables built-in force
   defaults. It also rejects `DPKG_PATH_PASSWD` and `DPKG_PATH_GROUP`, which the
