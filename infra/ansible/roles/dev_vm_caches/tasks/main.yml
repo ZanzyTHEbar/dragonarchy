@@ -40,7 +40,15 @@
         include: "{{ dev_vm_cache_corepack_files | map(attribute='path') | list }}"
         owner: root
         group: root
+
+    # unarchive also applies its mode to the top-level package directory.
+    - name: Set permissions on the staged Corepack files only
+      ansible.builtin.file:
+        path: "{{ dev_vm_cache_corepack_stage.path }}/release/{{ item.path }}"
+        state: file
+        follow: false
         mode: '0644'
+      loop: "{{ dev_vm_cache_corepack_files }}"
 
     - name: Verify the staged Corepack runtime before publication
       ansible.builtin.include_tasks: verify-corepack.yml
