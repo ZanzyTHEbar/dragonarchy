@@ -290,7 +290,7 @@ def require_existing_optional_target(target, info, evidence, source_rel, logical
         require(matches, f'Existing optional target differs from selected content: {target}; preserve and review it')
 
 
-def check_optional_mappings(source, home, owned):
+def check_optional_mappings(source, home, owned, umask):
     """Fence app destinations against the *verified generation's* journal."""
     activation = [record for rel, record in owned.items() if normalized(rel) == ACTIVATION]
     require(len(activation) == 1 and activation[0][0] == 'f',
@@ -298,10 +298,6 @@ def check_optional_mappings(source, home, owned):
     require(activation[0][2] in {hashlib.sha256(value).hexdigest() for value in ACTIVATION_BYTES},
             'Managed OpenCode activation record is invalid; reconcile again')
     owned_parents = {str(parent) for rel in owned for parent in Path(rel).parents}
-    # chezmoi's default target modes follow the inherited process umask.
-    umask = os.umask(0)
-    os.umask(umask)
-
     def walk(directory, logical_parent='', source_parent='', target_parent=home):
         for path in directory.iterdir():
             part = logical_part(path.name)
@@ -352,6 +348,11 @@ def main():
         return
     home = Path(args.home)
     source = Path(args.source)
+    # Bulk apply must not create directories its publishers will refuse.
+    # Check existing optional files against the same mask as the child.
+    umask = os.umask(0)
+    os.umask(umask)
+    umask |= 0o022
     with source_lock(source, identity['uid']) as held_lock:
         require(validate_identity(args) == identity, 'Apply identity changed while acquiring the lock')
         owned = verify_generation(args, source, held_lock)
@@ -366,7 +367,7 @@ def main():
         # The former empty scaffold is now exclusively a personal import slot.
         check_runtime_mappings(source, home, 'Neovim personal plugin init.lua',
                                ('.config/nvim/lua/custom/plugins/init.lua',))
-        check_optional_mappings(source, home, owned)
+        check_optional_mappings(source, home, owned, umask)
         # Retained Zoom evidence must survive subsequent deselection as well.
         check_runtime_mappings(source, home, 'Zoom preference state', (ZOOM_PREFERENCE_STATE,))
         if args.desktop_stack == 'hyprland':
@@ -398,7 +399,7 @@ def main():
             ['chezmoi', '--config', os.devnull, '--config-format', 'toml',
              '--persistent-state', str(home / '.config/chezmoi/chezmoistate.boltdb'),
              '--source', str(source), '--destination', str(home), 'apply'],
-            check=True, env=apply_env)
+            check=True, env=apply_env, umask=umask)
         for publisher in publishers:
             publisher.publish()
         if args.desktop_stack == 'hyprland':
