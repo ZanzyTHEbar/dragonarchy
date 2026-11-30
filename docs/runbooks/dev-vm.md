@@ -1,0 +1,411 @@
+# Developer VM profile
+
+[`dev-vm`](../../infra/ansible/inventory/hosts.yml) is Dragonarchy's canonical
+post-bootstrap profile for an Ubuntu 26.04 Server amd64 developer guest over
+SSH. Use the standard `./install --host dev-vm` entrypoint with a privately
+declared `ubuntu` account; no inventory override is needed. It does not replace the
+`ubuntu-mobile-dev` desktop profile or change the three incumbent profiles.
+
+Ansible owns the baseline system policy, the selected account and the
+`core_cli`, `dev` and `dev_vm_toolchain` package groups. The shared `dev`
+group still supplies GCC/G++, Make, Go and Rust/Cargo from apt, plus the
+existing pinned Node LTS (with npm/npx), fnm and dua. The guest-only group
+adds Clang/LLVM tools, CMake, Ninja, GDB, Autotools, ccache, zip and the
+Ubuntu package `openjdk-17-jdk-headless`. These apt packages track Ubuntu
+26.04; `universe` must be enabled. It also supplies the [checksum-pinned
+Bun 1.4.2 Linux x64 baseline release][bun] (requires SSE4.2), the
+operator-run Android SDK installer, [OpenCode V2 2.4.1][opencode],
+[Workmux 0.1.276][workmux], [Twig 0.6.0][twig], [Cargo-GC 0.1][cargo-gc]
+and an isolated [Rustup 1.29.3][rustup] driver.
+Provisioning does not run the SDK installer, install a Rust toolchain or
+start an agent service.
+
+Chezmoi selects the existing headless Zsh, Git/SSH and developer configs.
+This profile does not provision EAS CLI, Android Studio, an emulator,
+a system image or KVM; it is not full parity with the mobile VM.
+
+The profile selects no desktop session, printing, Bluetooth, power or hardware
+activation, and leaves Dragonarchy's guest time and firewall management off.
+The existing base role writes a polkit admin rule for the `sudo` group. VM
+creation, SSH bootstrap, networking, passthrough and data migration remain
+outside this profile.
+
+## Docker
+
+`dev-vm` opts in to Ubuntu's `docker.io`, `docker-compose` (Compose v2) and
+`docker-buildx`. A full managed install enables the vendor `docker.socket`
+and enables/starts `docker.service`; it adds no user to the root-equivalent
+`docker` group. Use `sudo docker ...`, `sudo docker compose ...` and
+`sudo docker buildx ...`. The daemon API uses the native Unix socket; Docker's
+default bridge, NAT and forwarding still apply. Published ports can bypass
+UFW rules; bind to loopback explicitly when access should be local only.
+
+Install and update both check the native systemd target, selected packages,
+existing providers, unit overrides and `daemon.json` before package actions.
+Use a separately approved full install to enroll missing Docker packages or
+converge service enablement; `--update` only upgrades installed native packages
+and their maintainer hooks can restart Docker. Removing the capability does
+not stop Docker or remove packages, configuration or data. See the
+[system service contract](../../infra/ansible/roles/system_services/README.md#docker-approved-native-defaults)
+for safety and recovery boundaries.
+
+## Preview from the controller
+
+From the repository root, with `DOTFILES_INVENTORY` unset, inspect membership
+and playbook syntax offline:
+
+```bash
+inventory="$PWD/infra/ansible/inventory/hosts.yml"
+ansible-inventory -i "$inventory" --graph
+ANSIBLE_CONFIG="$PWD/infra/ansible/ansible.cfg" \
+  ansible-playbook -i "$inventory" infra/ansible/playbooks/site.yml --syntax-check
+```
+
+For a target-bound plan, create the ignored
+`infra/ansible/inventory/host_vars/dev-vm/90-local.yml` on the controller.
+Replace every placeholder below. Declare the existing SSH login separately
+from the managed `ubuntu` account (UID and GID 1000), even if they are the
+same. Its home is `/home/ubuntu`. Select supplementary groups
+explicitly; use `[]` if none are needed. Keep SSH identity selection in local
+SSH configuration or the agent and don't put private keys or tokens in the
+inventory. Review the guest's host key through your normal SSH trust process
+before any future connection.
+
+```yaml
+ansible_host: "<guest-address-or-ssh-alias>"
+ansible_user: "<ssh-login>"
+target_home: "/home/ubuntu"
+target_source: "/home/ubuntu/.local/share/chezmoi"
+managed_users:
+  - name: "ubuntu"
+    home: "/home/ubuntu"
+    chezmoi_source: "/home/ubuntu/.local/share/chezmoi"
+    shell: /usr/bin/zsh
+    groups: []
+```
+
+```bash
+./install --host dev-vm --user ubuntu --update --dry-run
+```
+
+This exact combination resolves the inventory tuple and prints the update
+outline without connecting to the guest. It does not enumerate pinned tools,
+simulate packages or show a chezmoi diff. Plain `--dry-run` with system tasks
+**does contact the guest** and runs Ansible checks. The pinned provider roles
+inspect local ownership on the guest in check mode but do not download or
+publish releases. Do not use that mode for offline preview.
+
+Before any separately approved apply, complete the definitive guest storage
+bootstrap. Full install and update refuse unprovisioned or mismatched storage
+before package actions. Verify the SSH login, sudo and guest
+prerequisites (including Python with python-apt and chezmoi for user state),
+the controller's [Ansible collection](../../infra/ansible/requirements.yml)
+and mikefarah yq v4, and review incumbent package and home ownership.
+Inventory and plan checks do not qualify install, repeat convergence,
+recovery, or working tools on the guest.
+
+## How install and update handle pinned tools
+
+A full install checks the complete `dev_vm_toolchain` selection and provider
+ownership before base provisioning, then installs the pinned tools after
+native packages and before user state. `./install --host dev-vm --user ubuntu
+--update` checks that same selection before upgrading
+installed apt packages, then reconciles the pinned release tools, Rust
+driver and native cache tooling before chezmoi. This requires the existing
+managed Git helper enrollment.
+Use full install to enroll missing apt packages (including Docker), Bun or the Android SDK
+installer; update does not install or refresh those. `--user-only` does not
+run package providers.
+
+Ansible's [`dev_vm_agent_tools` role][agent-role] owns the versioned
+`/opt/dragonarchy-dev-vm-agent-tools-2.4.1-0.1.276` release directory and the
+`/usr/local/bin/opencode` and `/usr/local/bin/workmux` links. Twig has a
+separate versioned directory, `/opt/dragonarchy-dev-vm-twig-0.6.0`, and
+the `/usr/local/bin/git-twig` link. Cargo-GC has its own
+`/opt/dragonarchy-dev-vm-cargo-gc-0.1` directory and `/usr/local/bin/cargo-gc`
+link. The role uses specific GitHub release archives over HTTPS, not
+`latest` or vendor installers. The repository
+pins each archive and executable by SHA-256.
+The OpenCode pin matches upstream `SHA256SUMS` and GitHub release metadata;
+Ansible does not verify upstream attestations. The Workmux pin matches the
+upstream checksum sidecar and the inspected release asset. The Twig and
+Cargo-GC pins match upstream `SHA256SUMS` and GitHub release metadata. The
+[`dev_vm_rust` role][rust-role] pins the official Linux x86-64 `rustup-init`
+executable by the published SHA-256 and installs it as `rustup`. These are reviewed
+digest pins, not independent proof of publisher identity or build provenance.
+
+Repeat runs verify installed bytes. A foreign system command, modified
+release or stale link needs explicit review; the roles do not take over
+incumbents or switch pins in place. A user-local command may still win on
+`PATH`. The package roles don't manage authentication, sessions, history,
+running services, or mutable Workmux state; chezmoi manages only declared
+static configuration. The unversioned `oc2-worker` and `oc2-mcp` helpers,
+history migration and runtime/integration setup remain outstanding.
+
+## Use Twig manually
+
+Twig requires Git 2.40 or newer. On the guest, these checks don't create or
+move worktrees:
+
+```bash
+git --version
+/usr/local/bin/git-twig --version
+git twig --version
+git twig new --help
+```
+
+If the two Twig versions differ, check your PATH for a user-local copy.
+Twig creates ordinary linked Git worktrees that share Git metadata. It is
+not a sandbox or security boundary. Use it only for manually managed
+worktrees; Workmux remains the only lifecycle manager for worker worktrees.
+Provisioning doesn't install lifecycle hooks, change coordinator settings,
+or inject Twig instructions into agents.
+
+On Linux, native copy-on-write (CoW) requires the source checkout (or chosen
+donor), destination and Git metadata to be on the same Btrfs or
+reflink-enabled XFS filesystem. Don't assume CoW on ext4 or `/mnt/common`
+via virtiofs. On unsupported layouts or requests, Twig uses stock Git.
+A successful checkout alone doesn't demonstrate CoW; for an authorized
+manual creation, `TWIG_TRACE=1` reports which path Twig used.
+
+## Select a project toolchain on the guest
+
+Go uses Ubuntu's `golang-go`; there is no second system Go installation. Use
+`GOTOOLCHAIN=local dragonarchy-cache go version` to inspect the bundled toolchain
+without downloading anything. In a trusted project, `GOTOOLCHAIN=auto dragonarchy-cache go version`
+lets Go honor the `go` and `toolchain` directives in `go.mod` or `go.work`.
+It may fetch a verified toolchain through the configured Go module proxy
+and checksum database, writing to the guarded module cache. See [Go Toolchains][go].
+
+The shared system Node stays the default. In a shell initialized for fnm,
+use this for projects that require [Node 22.23.2][node22]:
+
+```bash
+# For a shell without the managed Zsh init, first activate fnm for that shell:
+# eval "$(fnm env --shell bash)"     # Bash
+# eval "$(fnm env --shell zsh)"      # Zsh
+fnm install 22.23.2
+fnm use 22.23.2
+node --version
+npm --version
+corepack --version
+```
+
+`fnm install` downloads into user-owned state; no system Node or global fnm
+default changes. The official Node 22 distribution includes Corepack; the
+cache command supplies its own version for the shared Node 26. This profile
+does not enable Corepack shims or install global pnpm, Yarn or TypeScript.
+Use the project's locked TypeScript dependency. Do not run project
+package-manager commands as root.
+
+## Native developer caches
+
+Ansible installs `/usr/local/bin/dragonarchy-cache` on full installs and normal
+updates, not `--user-only`. It changes no login defaults, PATH, credentials or
+project configuration. Use the wrapper explicitly from an interactive shell,
+CI job or agent command. It validates the root-owned `/etc/dev-vm-storage.json`
+and calls `/usr/local/bin/dev-vm-storage-check` as `ubuntu` before directing
+tools to `/workspaces/.dev-cache`. A missing, redirected or
+mismatched mount is an error, not a reason to write to the OS disk. Coordinate
+maintenance with running jobs; validation isn't an unmount interlock.
+
+Cache directories are private to `ubuntu` and are intended for one trusted
+account and its jobs. Don't use the same account or its cache for untrusted
+builds. Private dependency contents can remain in caches. No external cache
+service, cache of whole worktrees, or global build-output directory is used.
+
+```bash
+dragonarchy-cache pnpm                # pinned, frozen-lockfile install
+dragonarchy-cache pnpm --offline      # both pnpm itself and deps must be cached
+dragonarchy-cache bun install
+dragonarchy-cache go test ./...
+dragonarchy-cache cargo gc build --locked
+dragonarchy-cache ccache gcc -c source.c -o source.o
+dragonarchy-cache ccache --show-stats
+dragonarchy-cache uv sync             # optional: uv must already be on PATH
+```
+
+- **pnpm:** Start at the checkout/workspace root under `/workspaces`, with a
+  regular `package.json` and `pnpm-lock.yaml`, and an exact pnpm 9 or 10
+  `packageManager` version (an optional Corepack integrity suffix is
+  honored). The profile installs checksum-pinned [Corepack 0.36.0][corepack],
+  whose published Node range includes the shared Node 26 and the Node 22 pin
+  above. No `latest` selection, shims or `package.json` edits. Use `--ignore-scripts` when needed;
+  only run reviewed projects. The wrapper sets an absolute native store and
+  metadata path, enforces `package-import-method=clone`, disables the shared
+  virtual store on pnpm 10 and keeps `node_modules` and `.pnpm` per checkout.
+  It does not cache post-install build artifacts or change registry/auth
+  configuration. The reflink probe refuses filesystems that cannot clone
+  from the approved cache mount. Start with fresh, per-checkout `node_modules`;
+  for an incumbent tree, review pnpm's normal reinstall behavior first.
+  pnpm 11.29.0 was observed falling back to copying with `clone`; neither
+  pnpm 11 nor the changed pnpm 12 CLI is admitted by this strict wrapper.
+- **Bun, Go and uv:** The wrapper supplies native cache variables
+  `BUN_INSTALL_CACHE_DIR`, `GOMODCACHE`/`GOCACHE` and optional
+  `UV_CACHE_DIR` for the subprocess only. Nonempty environment overrides are
+  preserved; do not use a different cache destination by accident. The wrapper's
+  Go variables supersede saved cache paths from `go env -w`; it doesn't set
+  `GOPATH`, `GOBIN` or change executable/output locations. Use Bun's
+  `--backend=copyfile` if you're modifying installed dependency files.
+- **ccache:** `dragonarchy-cache ccache` and `ccache-run` use the same native
+  cache as `sudo dev-vm-storage run JOB --ccache`:
+  `/workspaces/.dev-cache/.dev-vm-storage/ccache`. For CMake, configure `ccache`
+  as the compiler launcher, then run `dragonarchy-cache ccache-run cmake --build build`.
+  Keep it in the foreground: both wrappers hold a shared lease for the command.
+  `sudo dev-vm-storage cache-evict --to-bytes BYTES` takes that lease exclusively;
+  it refuses while the cache is busy, regardless of unrelated jobs. Don't use raw
+  ccache or its manual cleanup flags against this directory outside this workflow.
+  Both wrappers read `ccache_budget_bytes` from root's
+  `/etc/dev-vm-storage-policy.json` (default **20 GiB**). It is a native soft
+  cleanup target, not a quota; storage jobs also check use and filesystem
+  headroom at launch. Managed invocations use local-only ccache settings and
+  ignore inherited `CCACHE_*` settings that could redirect storage or change
+  behavior. To use your own ccache settings, set an explicit nonempty
+  `CCACHE_DIR` outside the managed cache; the wrapper preserves your other
+  `CCACHE_*` variables in that scope, outside the managed lease, budget and
+  eviction. No data is copied from any older cache such as `/workspaces/.dev-cache/ccache`.
+- **Cargo:** There is no supported Cargo option for a download-only directory.
+  The wrapper links only `registry/` and `git/` to the cache. Each real Cargo
+  home gets its own namespace, keeping Cargo's existing locks, configuration,
+  credentials, installed binaries and tracking files in that home. The default
+  remains `~/.cargo`; a custom `CARGO_HOME` must be a real, existing owned
+  directory without symlink or group-writable ancestors. `CARGO_TARGET_DIR` is
+  left alone: use a checkout-local target or set a per-job value deliberately.
+  After linking, raw Cargo can follow the links but does not run the storage
+  guard. Use guarded invocations for work on the guest.
+
+### Cargo build artifact retention
+
+On the managed developer account, `cargo gc --version` should report
+`cargo-gc 0.1`. Run Cargo commands that build artifacts through `cargo gc`,
+for example `cargo gc build --locked` or `dragonarchy-cache cargo gc clippy`.
+Regular Cargo commands remain available and do not invoke Cargo-GC.
+
+Chezmoi's guarded publisher provides `~/.cargo/config.toml` with `[gc]`
+settings `keep = 4` and `max-size = "20G"`. Cargo-GC normally ages artifacts
+out after four generations without use and may remove older generations
+sooner above the 20 GiB soft target for each build profile directory. The
+newest generation and artifacts used in the last run are protected, so a
+profile may exceed 20 GiB. Provisioning doesn't run collection or select a
+target directory.
+
+Nearer Cargo configs override the home defaults key by key.
+`CARGO_GC_KEEP` and `CARGO_GC_MAX_SIZE` override file settings; command-line
+flags before the Cargo subcommand override both. In the same directory,
+Cargo-GC chooses legacy `config` over `config.toml`. Guarded apply refuses
+an existing `~/.cargo/config` or any `~/.cargo/config.toml` without this
+publisher's ownership receipt; it does not merge or take over personal
+settings. If either file is already yours, keep it and review the conflict
+before retrying apply.
+
+An alternate `CARGO_HOME`, including the isolated Rust driver's Cargo home,
+uses its own config. For projects outside the managed login home, the
+managed defaults are not read under those invocations; use project settings
+or explicit Cargo-GC flags if needed. For projects inside that home,
+`~/.cargo` may still be read as an ancestor of the working directory.
+
+### Keep an existing Cargo cache before switching
+
+`dragonarchy-cache cargo …` refuses a legacy `registry/` or `git/` directory,
+even if empty, before changing it. Stop builds, editors, agents and raw Cargo
+commands that use that Cargo home. As `ubuntu`, select that same home and run:
+
+```bash
+dragonarchy-cache cargo-adopt --cargo-idle
+# For a custom or isolated home, use the same value for adopt and for Cargo:
+CARGO_HOME="$HOME/.dragonarchy-dev-vm-rust/cargo" dragonarchy-cache cargo-adopt --cargo-idle
+```
+
+This is an explicit cold-cache cutover, not a merge. The command moves only the
+old download directories into a new private `.dragonarchy-cache-backup-*`
+directory inside the same Cargo home, prints that path and installs links to
+the fresh cache. Unknown links and unsafe directories are refused. After an
+interruption, inspect the printed backup and remaining originals before
+rerunning; the command never replaces a backup or an unexpected link.
+Keep backups until you have reviewed the new cache. To roll back while Cargo
+is idle, verify the exact managed links, unlink only those links, and restore
+the matching backup directories to their vacant original names without
+overwriting anything. A raw Cargo process doesn't participate in the wrapper's
+setup lock; `--cargo-idle` is your acknowledgment that writers are stopped.
+
+### Rust with an explicit toolchain
+
+Ubuntu's apt `rustc` and `cargo` remain the system defaults. As the developer,
+invoke the isolated driver by its full path and choose the exact compiler
+release and optional targets required by a trusted project:
+
+```bash
+rust_vm=/usr/local/lib/dragonarchy-dev-vm-rust/dragonarchy-rust
+"$rust_vm" install 1.85.0 aarch64-linux-android
+"$rust_vm" run 1.85.0 rustc --version
+"$rust_vm" run 1.85.0 /usr/local/bin/dragonarchy-cache cargo gc build --target aarch64-linux-android
+```
+
+`install` fetches the chosen release and requested target libraries from
+Rust's distribution server. These on-demand toolchains are separate from
+the Rustup driver checksum pin. Omit the target for a host-only install; an
+Android target doesn't supply the NDK or configure a cross linker. `run`
+requires that exact release to be installed and selects it only for the
+child command. It doesn't install a missing release or read or edit project
+toolchain files. There is no login `PATH` override, default Rustup toolchain
+or Rustup self-update. The driver's `RUSTUP_HOME` and `CARGO_HOME` are under
+`~/.dragonarchy-dev-vm-rust/{rustup,cargo}`; the driver does not adopt or
+change personal `~/.rustup`, `~/.cargo` or shell configuration.
+
+## Opt in to the headless Android SDK
+
+On the provisioned guest, run `dragonarchy-android-sdk` as the developer
+in an interactive terminal, without `sudo`. Open the [Android SDK terms][android]
+shown by the tool before typing `accept` on a fresh or resumed install.
+This is your acknowledgment of the SDK license and authorization for the
+downloads. The helper stages and verifies Google's command-line tools 23.0
+archive before publishing it under `~/.local/share/dragonarchy/android-sdk`.
+The included Android CLI then contacts Google's repositories. Allow roughly
+1 GB of downloads and more space for the extracted SDK. The CLI may use
+your normal Android preferences and caches. Dragonarchy never pre-seeds
+licenses or answers vendor prompts for you. If you interrupt the install,
+review the output and rerun to finish. The helper does not adopt another SDK
+or update an already complete one.
+
+The [Android CLI][android-cli] requests stable SDK package IDs `platform-tools`,
+`platforms;android-36`, `build-tools;35.0.0`, `build-tools;36.0.0` and
+`ndk;27.1.12297006`. The versioned IDs select those build tools and NDK;
+`platform-tools` and the revision behind API 36 are chosen by Google's
+stable repository and aren't byte-for-byte pins. In particular, this does
+not pin Platform-Tools to the source VM's 37.0.1. Verify the installed
+revision in `platform-tools/source.properties`. No sources, emulator, virtual
+device, system image, Studio, passthrough, udev changes or ADB server start
+are part of setup.
+
+For builds in this shell (or equivalent CI/project settings):
+
+```bash
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+export ANDROID_HOME="$HOME/.local/share/dragonarchy/android-sdk"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/23.0/bin:$PATH"
+java -version
+javac -version
+adb version
+```
+
+If `ANDROID_SDK_ROOT` is already set, unset it or make it match `ANDROID_HOME`.
+The underlying system `java` alternative and your shell config are not changed.
+Inspect any existing `/usr/local/bin/bun` or `dragonarchy-android-sdk` before
+guest provisioning; Ansible refuses to replace another owner. A future Bun
+pin change needs explicit review of the old system link. If a failed initial
+apply left an unmarked system directory, inspect it rather than claiming it
+or deleting it automatically.
+
+[bun]: https://github.com/oven-sh/bun/releases/tag/bun-v1.4.2
+[opencode]: https://github.com/anomalyco/opencode/releases/tag/v2.4.1
+[workmux]: https://github.com/raine/workmux/releases/tag/v0.1.276
+[twig]: https://twig.leostera.dev/llms.txt
+[cargo-gc]: https://github.com/leostera/cargo-gc/releases/tag/v0.1
+[rustup]: https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init.sha256
+[agent-role]: ../../infra/ansible/roles/dev_vm_agent_tools/README.md
+[rust-role]: ../../infra/ansible/roles/dev_vm_rust/README.md
+[go]: https://go.dev/doc/toolchain
+[node22]: https://nodejs.org/dist/v22.23.2/SHASUMS256.txt
+[corepack]: https://github.com/nodejs/corepack/releases/tag/v0.36.0
+[android]: https://developer.android.com/studio#command-line-tools-only
+[android-cli]: https://developer.android.com/tools/agents/android-cli/commands/sdk_install

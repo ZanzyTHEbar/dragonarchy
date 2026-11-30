@@ -1,0 +1,22 @@
+---
+# Ubuntu 26.04 developer guest. Inherit the shared remote-host target policy.
+host_role: server
+host_platform_family: debian
+host_desktop_stack: none
+host_gpu_stack: []
+host_capabilities:
+  - docker
+ansible_connection: ssh
+
+host_profile_packages:
+  - core_cli
+  - dev
+  - dev_vm_toolchain
+
+base_manage_time: false
+base_firewall_enabled: false
+base_polkit_admin_identities:
+  - unix-group:sudo
+
+# Endpoint, SSH account, and managed user tuple belong in ignored 90-local.yml.
+managed_users: []

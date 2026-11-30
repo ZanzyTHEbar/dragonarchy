@@ -1,0 +1,53 @@
+---
+# No stop/restart/remount operation exists here: preflight requires explicit
+# quiescence for drift/removal. Directories/data are never deleted or chmodded.
+- name: Disable explicitly absent inactive owned automount
+  ansible.builtin.systemd_service:
+    name: "{{ nfs_entry.unit }}.automount"
+    enabled: false
+  when: nfs_entry.state == 'absent' and nfs_entry.owned
+
+- name: Remove only explicitly absent owned native files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "/etc/systemd/system/{{ nfs_entry.unit }}.mount"
+    - "/etc/systemd/system/{{ nfs_entry.unit }}.automount"
+    - "/etc/dragonarchy-nfs-client.d/{{ nfs_entry.unit }}.json"
+  when: nfs_entry.state == 'absent' and nfs_entry.owned
+
+- name: Write declared native mount pair
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ nfs_entry.unit }}.{{ item }}"
+    content: "{{ nfs_entry[item] }}"
+    owner: root
+    group: root
+    mode: '0644'
+    backup: true
+  loop: [mount, automount]
+  when: nfs_entry.state == 'present'
+  diff: false
+
+- name: Record exact configured ownership for subsequent drift/removal checks
+  ansible.builtin.copy:
+    dest: "/etc/dragonarchy-nfs-client.d/{{ nfs_entry.unit }}.json"
+    content: "{{ nfs_entry.catalog | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+  when: nfs_entry.state == 'present'
+  diff: false
+
+- name: Reload native unit definitions after the declared plan
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: nfs_entry.state == 'present' or nfs_entry.owned
+
+# Start only autofs. No access probe, ping, showmount, eager mount or user unit.
+- name: Enable on-demand activation without connecting to the NFS server
+  ansible.builtin.systemd_service:
+    name: "{{ nfs_entry.unit }}.automount"
+    enabled: true
+    state: started
+  when: nfs_entry.state == 'present'

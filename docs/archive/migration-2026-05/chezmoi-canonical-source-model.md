@@ -1,5 +1,8 @@
 # Chezmoi Canonical Source Model
 
+> Historical model only. For the current contract, see
+> [chezmoi ownership](../../../infra/chezmoi/README.md).
+
 ## Purpose
 
 This document defines how chezmoi integrates with the repository without replacing the canonical user-state source trees.
@@ -69,7 +72,6 @@ The first generated-source slice stages:
 - `packages/hyprland/.config/waybar`
 - `packages/hyprland/.config/walker`
 - `packages/hyprland/.config/elephant`
-- optional host overlays such as `hosts/<host>/dotfiles/.config/waybar-hosts/<host>`
 
 ## Current slice set
 

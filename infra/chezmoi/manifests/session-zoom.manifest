@@ -1,0 +1,10 @@
+# Explicit host_zoom_external opt-in; the native client is supplied externally.
+required|packages/theme-runtime/.local/libexec/dragon/zoom-configure|dot_local/libexec/dragon/zoom-configure
+required|packages/theme-runtime/.config/dragon/zoom.defaults.ini|dot_config/dragon/zoom.defaults.ini
+required|packages/theme-runtime/.config/dragon/zoom.desktop|dot_config/dragon/zoom.desktop
+# Personal preferences, accounts and the initialized launcher are never static.
+exclude||dot_config/zoomus.conf
+exclude||dot_zoom
+exclude||dot_zoommeetings
+exclude||dot_local/share/applications/Zoom.desktop
+exclude||dot_local/share/applications/zoom.desktop

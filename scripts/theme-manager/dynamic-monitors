@@ -13,7 +13,6 @@
 set -euo pipefail
 IFS=$'\n\t'
 
-log_info() { echo "[INFO] $1"; }
 log_success() { echo "[SUCCESS] $1"; }
 log_warning() { echo "[WARNING] $1" >&2; }
 log_error() { echo "[ERROR] $1" >&2; }
@@ -25,30 +24,57 @@ POWER_POLICY="${MONITOR_BATTERY_POLICY:-0}"
 REFRESH_OVERRIDE="${XDG_CONFIG_HOME:-$HOME/.config}/dynamic-monitors/internal-refresh-rate"
 
 power_source() {
-  local supply type online battery=0 external=0
+  local require_battery="${1:-0}" supply type online scope battery=0 external=0 external_online=0
   for supply in /sys/class/power_supply/*; do
-    [[ -r "$supply/type" ]] || continue
-    read -r type < "$supply/type"
+    if [[ ! -r "$supply/type" ]]; then
+      if (( require_battery )) && [[ -e "$supply" ]]; then
+        log_error 'Cannot read power supply type'; return 1
+      fi
+      continue
+    fi
+    read -r type < "$supply/type" || return 1
+    scope=""
+    if (( require_battery )) && [[ -e "$supply/scope" && ! -r "$supply/scope" ]]; then
+      log_error 'Cannot read power supply scope'; return 1
+    fi
+    if [[ -r "$supply/scope" ]]; then read -r scope < "$supply/scope" || return 1; fi
+    [[ "$scope" != Device ]] || continue
     [[ "$type" != Battery ]] || battery=1
     case "$type" in Mains|USB|USB_C|USB_PD|USB_PD_DRP) ;; *) continue ;; esac
-    [[ -r "$supply/online" ]] || continue
+    if [[ ! -r "$supply/online" ]]; then
+      if (( require_battery )); then log_error 'Cannot read external power state'; return 1; fi
+      continue
+    fi
     external=1
-    read -r online < "$supply/online"
-    if [[ "$online" == 1 ]]; then echo ac; return; fi
+    read -r online < "$supply/online" || return 1
+    [[ "$online" == 0 || "$online" == 1 ]] || { log_error 'Invalid external power state'; return 1; }
+    [[ "$online" != 1 ]] || external_online=1
   done
-  if (( battery && external )); then echo bat
-  elif (( ! battery )); then echo ac
+  if (( battery && external )); then
+    if (( external_online )); then echo ac; else echo bat; fi
+  elif (( ! battery && ! require_battery )); then echo ac
   else log_error 'Cannot identify external power state'; return 1
   fi
 }
 
-internal_refresh() {
-  local rate=auto source
+refresh_preference() {
+  local rate=auto
   [[ ! -r "$REFRESH_OVERRIDE" ]] || read -r rate < "$REFRESH_OVERRIDE" || true
+  printf '%s\n' "$rate"
+}
+
+internal_refresh() {
+  local rate source
+  rate="$(refresh_preference)"
   if [[ "$rate" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
     printf '%s\n' "$rate"
+  elif [[ "$rate" != auto ]]; then
+    log_error "Invalid internal refresh preference: $rate"
+    return 1
   elif [[ "$POWER_POLICY" == 1 ]]; then
-    source="$(power_source)" || return 1
+    source="${WATCH_POWER_SOURCE:-}"
+    [[ -n "$source" ]] || source="$(power_source)" || return 1
+    if [[ "$source" == unknown ]]; then echo unknown; return; fi
     if [[ "$source" == bat ]]; then echo 60; else echo 0; fi
   else echo 0
   fi
@@ -56,39 +82,7 @@ internal_refresh() {
 
 power_brightness_transition() {
   [[ "$POWER_POLICY" == 1 ]] || return 0
-  local source="$1" device current maximum target saved applied state temporary
-  local devices=()
-  state="${XDG_RUNTIME_DIR:?}/dynamic-monitors-power"
-  [[ ! -L "$state" ]] || { log_error 'Refusing symlink brightness state'; return 1; }
-  mkdir -p -m 700 "$state"
-  [[ "$(stat -c '%u:%a' "$state")" == "$(id -u):700" ]] || return 1
-  # Discover the sole panel backlight instead of hard-coding amdgpu_bl1.
-  for device in /sys/class/backlight/*; do [[ ! -e "$device" ]] || devices+=("${device##*/}"); done
-  (( ${#devices[@]} <= 1 )) || { log_error 'Ambiguous panel backlight'; return 1; }
-  [[ ! -e /sys/class/leds/asus::kbd_backlight ]] || devices+=('asus::kbd_backlight')
-  for device in "${devices[@]}"; do
-    current="$(brightnessctl -d "$device" get)" || return 1
-    maximum="$(brightnessctl -d "$device" max)" || return 1
-    [[ "$current" =~ ^[0-9]+$ && "$maximum" =~ ^[0-9]+$ ]] || return 1
-    [[ ! -L "$state/$device" ]] || return 1
-    if [[ "$source" == bat ]]; then
-      [[ ! -f "$state/$device" ]] || continue
-      if [[ "$device" == asus::kbd_backlight ]]; then target=0; else target=$((maximum * 40 / 100)); fi
-      (( current > target )) || target="$current"
-      brightnessctl -q -d "$device" set "$target" || return 1
-      applied="$(brightnessctl -d "$device" get)" || return 1
-      temporary="$(mktemp "$state/.snapshot.XXXXXX")"
-      printf '%s %s\n' "$current" "$applied" > "$temporary"
-      mv "$temporary" "$state/$device"
-    elif [[ -f "$state/$device" ]]; then
-      IFS=' ' read -r saved applied < "$state/$device"
-      [[ "$saved" =~ ^[0-9]+$ && "$applied" =~ ^[0-9]+$ ]] || return 1
-      if [[ "$applied" == "$current" ]]; then
-        brightnessctl -q -d "$device" set "$saved" || return 1
-      fi
-      rm -- "$state/$device"
-    fi
-  done
+  "$HOME/.local/bin/power-saving-mode" --monitor-power "$1" "$2"
 }
 
 usage() {
@@ -98,12 +92,12 @@ dynamic-monitors - Hyprland monitor layout helper
 Commands:
   --dry-run   Print the monitor commands that would be applied
   --apply     Apply the current layout once
-  --watch     Watch for monitor topology changes and re-apply
+  --watch     Own layout; native Lua hotplug events restart this service
   --status    Validate dependencies and print the current topology signature
   --suspend-if-battery  Idle action; suspend only on a discovered battery source
 
 Environment:
-  MONITOR_LAYOUT_POLL_SECONDS   Poll interval for --watch (default: 5)
+  MONITOR_LAYOUT_POLL_SECONDS   Power/preference poll interval (default: 5)
   MONITOR_BATTERY_POLICY        1: native60Hz / brightness cap40 / keyboard off
   ~/.config/dynamic-monitors/internal-refresh-rate: auto or available native Hz
 EOF
@@ -186,7 +180,7 @@ native_dimensions_for_modes() {
   local modes_json="[]"
 
   if [[ -n "$available_modes_b64" ]]; then
-    modes_json="$(printf '%s' "$available_modes_b64" | base64 -d 2>/dev/null || echo '[]')"
+    modes_json="$(printf '%s' "$available_modes_b64" | base64 -d)" || return 1
   fi
 
   printf '%s' "$modes_json" | jq -r \
@@ -217,10 +211,10 @@ choose_mode_for_monitor() {
   local _physical_width_mm="${4:-}"
   local available_modes_b64="${5:-}"
   local modes_json='[]' refresh=0
-  if is_internal_name "$_name"; then refresh="$(internal_refresh)"; fi
+  if is_internal_name "$_name"; then refresh="$(internal_refresh)" || return 1; fi
 
   if [[ -n "$available_modes_b64" ]]; then
-    modes_json="$(printf '%s' "$available_modes_b64" | base64 -d 2>/dev/null || echo '[]')"
+    modes_json="$(printf '%s' "$available_modes_b64" | base64 -d)" || return 1
   fi
 
   printf '%s' "$modes_json" | jq -r \
@@ -230,7 +224,10 @@ choose_mode_for_monitor() {
     | map({width: (.width | tonumber), height: (.height | tonumber), refresh: (.refresh | tonumber)})
     | map(select(.width == $native_width and .height == $native_height))
     | sort_by(.refresh)
-    | (if $refresh > 0 then (map(select((.refresh - $refresh) | fabs < 0.5)) | first) // last else last end) // null
+    | (if $refresh > 0 then
+         (map(select((.refresh - $refresh) | fabs < 0.5)) | first)
+         // error("Requested internal refresh is not available at native resolution")
+       else last end) // null
     | if . then "\(.width)x\(.height)@\(.refresh)Hz" else "preferred" end
   '
 }
@@ -271,24 +268,30 @@ logical_width_for_mode() {
   }'
 }
 
-write_runtime_monitor_conf() {
-  local rules=("$@")
-  local tmpfile
-
-  mkdir -p "$(dirname "$RUNTIME_MONITOR_CONF")"
+validate_runtime_monitor_conf() {
   [[ ! -L "$RUNTIME_MONITOR_CONF" ]] || { log_error 'Runtime monitor file is a symlink; cutover required'; return 1; }
   if [[ -e "$RUNTIME_MONITOR_CONF" ]] && ! grep -qxF -- '-- Generated by Dragon dynamic-monitors; runtime-owned.' "$RUNTIME_MONITOR_CONF"; then
     log_error 'Unknown runtime monitor file; preserve and reconcile before cutover'
     return 1
   fi
-  tmpfile="$(mktemp "${RUNTIME_MONITOR_CONF}.XXXXXX")"
+}
+
+write_runtime_monitor_conf() {
+  local rules=("$@")
+  local tmpfile
+
+  mkdir -p "$(dirname "$RUNTIME_MONITOR_CONF")" || return 1
+  validate_runtime_monitor_conf || return 1
+  tmpfile="$(mktemp "${RUNTIME_MONITOR_CONF}.XXXXXX")" || return 1
   {
     printf '%s\n' '-- Generated by Dragon dynamic-monitors; runtime-owned.'
-    printf '%s\n' "${rules[@]}"
-  } >"$tmpfile"
+    printf '%s\n' 'dragon_monitor_layout({'
+    printf '  %s,\n' "${rules[@]}"
+    printf '%s\n' '})'
+  } >"$tmpfile" || { rm -- "$tmpfile"; return 1; }
   if [[ -f "$RUNTIME_MONITOR_CONF" ]] && cmp -s "$tmpfile" "$RUNTIME_MONITOR_CONF"; then
     rm -- "$tmpfile"
-  else mv "$tmpfile" "$RUNTIME_MONITOR_CONF"
+  else mv "$tmpfile" "$RUNTIME_MONITOR_CONF" || return 1
   fi
 }
 
@@ -311,21 +314,6 @@ topology_signature() {
   '
 }
 
-current_layout_signature() {
-  monitors_json | jq -r '
-    sort_by(.name)
-    | map([
-        .name,
-        (.x | tostring),
-        (.y | tostring),
-        ((.scale // 1) | tostring | sub("\\.?0+$"; "")),
-        (.width | tostring), (.height | tostring),
-        ((.refreshRate * 10 | round) | tostring)
-      ] | join(":"))
-    | join("|")
-  '
-}
-
 layout_rows() {
   monitors_json | jq -r '
     sort_by((if (.name | test("^(eDP|LVDS|DSI)")) then 0 else 1 end), .x, .name)
@@ -338,44 +326,25 @@ layout_rows() {
         (.physicalHeight | tostring),
         ((.availableModes // []) | tojson | @base64),
         (if (.name | test("^(eDP|LVDS|DSI)")) then "1" else "0" end),
-        (.refreshRate | tostring)
+        (.refreshRate | tostring),
+        (if (.x | type) == "number" and (.width | type) == "number"
+            and (.height | type) == "number" and (.scale | type) == "number"
+            and (.transform | type) == "number"
+            and .width > 0 and .height > 0 and .scale > 0
+            and .transform == 0
+         then (.x + .width / .scale | ceil | tostring)
+         else "unknown" end)
       ]
     | @tsv
   '
 }
 
-desired_layout_signature() {
-  local xpos=0
-  local rows=()
-  local parts=()
-
-  mapfile -t rows < <(layout_rows)
-  if (( ${#rows[@]} == 0 )); then
-    return 1
-  fi
-
-  for row in "${rows[@]}"; do
-    local name width height physical_width physical_height available_modes internal current_refresh native_width native_height selected_mode scale effective_width logical_width
-    IFS=$'\t' read -r name width height physical_width physical_height available_modes internal current_refresh <<<"$row"
-    IFS=$'\t' read -r native_width native_height <<<"$(native_dimensions_for_modes "$width" "$height" "$available_modes")"
-    selected_mode="$(choose_mode_for_monitor "$name" "$native_width" "$native_height" "$physical_width" "$available_modes")"
-    scale="$(scale_for_selected_mode "$name" "$native_width" "$physical_width" "$selected_mode")"
-    effective_width="$(width_for_mode "$width" "$selected_mode")"
-    logical_width="$(logical_width_for_mode "$effective_width" "$scale")"
-
-    local rate_tenths mode_height
-    if [[ "$selected_mode" == preferred ]]; then
-      mode_height="$native_height"
-      rate_tenths="$(awk -v rate="$current_refresh" 'BEGIN {printf "%.0f", rate * 10}')"
-    else
-      mode_height="$(cut -dx -f2 <<<"${selected_mode%%@*}")"
-      rate_tenths="$(awk -v rate="${selected_mode#*@}" 'BEGIN {printf "%.0f", rate * 10}')"
-    fi
-    parts+=("$name:$xpos:0:$scale:$effective_width:$mode_height:$rate_tenths")
-    xpos=$((xpos + logical_width))
-  done
-
-  printf '%s\n' "${parts[@]}" | LC_ALL=C sort | paste -sd'|' -
+layout_geometry_signature() {
+  local row name width height physical_width physical_height modes internal refresh right_edge
+  while IFS= read -r row; do
+    IFS=$'\t' read -r name width height physical_width physical_height modes internal refresh right_edge <<<"$row"
+    if [[ "$internal" == 1 ]]; then printf '%s\t%s\n' "$name" "$right_edge"; fi
+  done <<<"$1"
 }
 
 apply_layout() {
@@ -384,37 +353,73 @@ apply_layout() {
   local rows=()
   local rules=()
 
-  mapfile -t rows < <(layout_rows)
-  if (( ${#rows[@]} == 0 )); then
+  local output="${2:-}" refresh="" invalid_internal_geometry=0 partial=0
+  [[ -n "$output" ]] || output="$(layout_rows)" || return 1
+  if [[ -z "$output" ]]; then
     log_warning "No active monitors detected"
     return 1
   fi
-
+  mapfile -t rows <<<"$output"
   for row in "${rows[@]}"; do
-    local name width height physical_width physical_height available_modes internal current_refresh native_width native_height selected_mode scale spec effective_width logical_width
-    IFS=$'\t' read -r name width height physical_width physical_height available_modes internal current_refresh <<<"$row"
-    IFS=$'\t' read -r native_width native_height <<<"$(native_dimensions_for_modes "$width" "$height" "$available_modes")"
-    selected_mode="$(choose_mode_for_monitor "$name" "$native_width" "$native_height" "$physical_width" "$available_modes")"
+    local name width height physical_width physical_height available_modes internal current_refresh right_edge native_width native_height selected_mode scale spec effective_width logical_width
+    IFS=$'\t' read -r name width height physical_width physical_height available_modes internal current_refresh right_edge <<<"$row"
+    if [[ "$internal" == 1 ]]; then
+      [[ -n "$refresh" ]] || refresh="$(internal_refresh)" || return 2
+      if [[ "$refresh" == unknown ]]; then
+        partial=1
+        log_warning "Automatic refresh for $name deferred until power source is known"
+        if [[ ! "$right_edge" =~ ^-?[0-9]+$ ]]; then
+          invalid_internal_geometry=1
+        elif (( right_edge > xpos )); then
+          xpos="$right_edge"
+        fi
+        continue
+      fi
+    elif (( invalid_internal_geometry )); then
+      log_error 'Cannot position external displays safely: internal geometry is unavailable'
+      DEFERRED_LAYOUT_GEOMETRY="$(layout_geometry_signature "$output")"
+      return 3
+    fi
+    local dimensions
+    dimensions="$(native_dimensions_for_modes "$width" "$height" "$available_modes")" || return 1
+    IFS=$'\t' read -r native_width native_height <<<"$dimensions"
+    if ! selected_mode="$(choose_mode_for_monitor "$name" "$native_width" "$native_height" "$physical_width" "$available_modes")"; then
+      if [[ "$internal" == 1 ]]; then return 2; fi
+      return 1
+    fi
     scale="$(scale_for_selected_mode "$name" "$native_width" "$physical_width" "$selected_mode")"
-    spec="hl.monitor({output=$(jq -Rn --arg value "$name" '$value'),mode=$(jq -Rn --arg value "${selected_mode%Hz}" '$value'),position=\"${xpos}x0\",scale=$scale})"
+    spec="{output=$(jq -Rn --arg value "$name" '$value'),mode=$(jq -Rn --arg value "${selected_mode%Hz}" '$value'),position=\"${xpos}x0\",scale=\"$scale\"}"
     effective_width="$(width_for_mode "$width" "$selected_mode")"
     logical_width="$(logical_width_for_mode "$effective_width" "$scale")"
     rules+=("$spec")
 
-    if [[ "$action" == "dry-run" ]]; then
-      printf 'hyprctl eval %q\n' "$spec"
-    else
-      log_info "Applying monitor layout: $spec"
-      local result
-      result="$(hyprctl eval "$spec")" || return 1
-      [[ "$result" == ok ]] || { log_error "$result"; return 1; }
-    fi
-
     xpos=$((xpos + logical_width))
   done
 
-  if [[ "$action" != "dry-run" ]]; then
-    write_runtime_monitor_conf "${rules[@]}"
+  if (( ${#rules[@]} == 0 )); then
+    return 0
+  fi
+  local code result
+  code="$(if (( partial )); then printf '%s\n' 'dragon_monitor_partial_layout({'; else printf '%s\n' 'dragon_monitor_layout({'; fi; printf '  %s,\n' "${rules[@]}"; printf '%s\n' '})')"
+  if [[ "$action" == "dry-run" ]]; then
+    printf 'hyprctl eval %q\n' "$code"
+    return
+  fi
+  # Never replace a complete runtime file with a partial layout. The
+  # compositor guards transient updates against unhandled personal rules.
+  if (( partial )); then
+    validate_runtime_monitor_conf || return 2
+  else
+    write_runtime_monitor_conf "${rules[@]}" || return 1
+  fi
+  if ! result="$(hyprctl eval "$code")"; then
+    if (( partial )); then log_error 'Transient monitor layout failed or was refused'; return 2; fi
+    return 1
+  fi
+  if [[ "$result" != ok ]]; then
+    log_error "$result"
+    if (( partial )); then return 2; fi
+    return 1
   fi
 }
 
@@ -424,43 +429,127 @@ acquire_owner() {
   [[ ! -L "$XDG_RUNTIME_DIR/dynamic-monitors.lock" ]] || return 1
   exec 9>"$XDG_RUNTIME_DIR/dynamic-monitors.lock"
   flock -n 9 || { log_error 'Another monitor owner holds the lock'; return 1; }
-  # Unknown checkout instances do not share this lock: require quiescent cutover.
-  local pid arg
-  for pid in /proc/[0-9]*; do
-    [[ "${pid##*/}" != "$$" && -r "$pid/cmdline" && -O "$pid" ]] || continue
-    while IFS= read -r -d '' arg; do
-      if [[ "${arg##*/}" == dynamic-monitors ]]; then
-        log_error "Existing monitor process ${pid##*/} requires approved cutover"
-        return 1
-      fi
-    done < "$pid/cmdline" || true
-  done
 }
 
 watch_layout() {
-  [[ "${INVOCATION_ID:-}" ]] || { log_error 'Start through dynamic-monitors.service'; return 1; }
-  acquire_owner
-  local last_signature="" last_power_source="" source
+  [[ "${INVOCATION_ID:-}" ]] || { log_error 'The managed desktop session starts the monitor worker'; return 1; }
+  acquire_owner || return 1
+  local last_signature="" last_power_source="" source=ac signature retry_source="" retry_keys=both retries=0 result recorded
+  local permanent_panel="" permanent_keyboard="" transition_output="" key outcome detail retry_panel retry_keyboard
+  local exhausted_panel="" exhausted_keyboard=""
+  local WATCH_POWER_SOURCE=""
+  local DEFERRED_LAYOUT_GEOMETRY="" deferred_rows="" geometry="" reconsider=0
+  # Hotplug uses monitor.added/removed. Poll power and the refresh preference,
+  # plus internal geometry only while a mixed layout is waiting on it. This
+  # is not a topology/drift enforcer that fights personal rules.
   while true; do
-    local signature=""
-    local desired_signature=""
-    local current_signature=""
-    source="$(power_source)" || return 1
-    if [[ "$source" != "$last_power_source" ]]; then
-      power_brightness_transition "$source" || return 1
-      last_power_source="$source"
+    recorded=1
+    if [[ "$POWER_POLICY" == 1 ]]; then
+      if ! source="$("$HOME/.local/bin/power-saving-mode" --monitor-source)"; then
+        log_error 'Could not observe power under the journal lock; brightness policy deferred'
+        recorded=0
+        # This independent reading drives layout only; never replay it as
+        # journal history or use it to authorize a brightness transition.
+        source="$(power_source 1)" || source=""
+      fi
     fi
-    signature="$(topology_signature 2>/dev/null || true):$source:$(internal_refresh)"
-    desired_signature="$(desired_layout_signature 2>/dev/null || true)"
-    current_signature="$(current_layout_signature 2>/dev/null || true)"
-
-    if [[ -n "$signature" && "$signature" != "$last_signature" ]]; then
-      log_step "Monitor topology changed; recalculating layout"
-      apply_layout apply || log_warning "Failed to apply dynamic monitor layout"
-      last_signature="$signature"
-    elif [[ -n "$desired_signature" && -n "$current_signature" && "$current_signature" != "$desired_signature" ]]; then
-      log_step "Monitor layout drifted; reapplying layout"
-      apply_layout apply || log_warning "Failed to apply dynamic monitor layout"
+    WATCH_POWER_SOURCE="${source:-unknown}"
+    if [[ "$POWER_POLICY" == 1 ]] && (( recorded )) && [[ "$source" != "$last_power_source" ]]; then
+      last_power_source="$source"
+      retry_source="$source"
+      retry_keys=both
+      if [[ -n "$permanent_panel" && -n "$permanent_keyboard" ]]; then
+        retry_source=""
+      elif [[ -n "$permanent_panel" ]]; then
+        retry_keys=keyboard
+      elif [[ -n "$permanent_keyboard" ]]; then
+        retry_keys=panel
+      fi
+      retries=0
+    fi
+    if (( recorded )) && [[ "$retry_source" == "$source" ]]; then
+      if transition_output="$(power_brightness_transition "$source" "$retry_keys")"; then result=0; else result=$?; fi
+      retry_panel=0; retry_keyboard=0
+      for key in panel keyboard; do
+        [[ "$retry_keys" == both || "$retry_keys" == "$key" ]] || continue
+        outcome="$(printf '%s' "$transition_output" | jq -er --arg key "$key" '.effects[$key].state // empty' 2>/dev/null)" || outcome=error
+        detail="$(printf '%s' "$transition_output" | jq -r --arg key "$key" '.effects[$key].detail // "missing or invalid transition result"' 2>/dev/null)" || detail='missing or invalid transition result'
+        [[ -n "$detail" ]] || detail='missing or invalid transition result'
+        case "$outcome" in
+          ok)
+            if [[ "$key" == panel ]]; then exhausted_panel=""; else exhausted_keyboard=""; fi
+            ;;
+          retry)
+            if [[ "$result" =~ ^(75|76|77|78|79|80)$ ]]; then
+              if (( retries < 2 )); then
+                if [[ "$key" == panel ]]; then retry_panel=1; else retry_keyboard=1; fi
+                continue
+              fi
+              detail="safe pre-write retries exhausted: $detail"
+              if [[ "$key" == panel ]]; then exhausted_panel="$detail"; else exhausted_keyboard="$detail"; fi
+              log_error "$key brightness unresolved: $detail; next source transition can retry"
+              if ! timeout 5s notify-send --app-name=dynamic-monitors --urgency=critical \
+                  'Brightness policy deferred' "$key: $detail. No write was made in this attempt; a later source transition can retry."; then
+                log_error "Could not notify about deferred $key brightness"
+              fi
+              continue
+            fi
+            detail="invalid retry result: $detail"
+            ;&
+          *)
+            if [[ "$key" == panel ]]; then
+              permanent_panel="$detail"; exhausted_panel=""
+            else
+              permanent_keyboard="$detail"; exhausted_keyboard=""
+            fi
+            log_error "$key brightness unresolved: $detail"
+            if ! timeout 5s notify-send --app-name=dynamic-monitors --urgency=critical \
+                'Brightness policy incomplete' "$key: $detail. Earlier effects may remain; review before restart."; then
+              log_error "Could not notify about unresolved $key brightness"
+            fi
+            ;;
+        esac
+      done
+      if (( retry_panel || retry_keyboard )); then
+        if (( retry_panel && retry_keyboard )); then retry_keys=both
+        elif (( retry_panel )); then retry_keys=panel
+        else retry_keys=keyboard
+        fi
+        retries=$((retries + 1))
+        log_warning 'Power source changed or journal was busy before a brightness write; retrying only safe effects on the next poll'
+      else
+        retry_source=""
+        [[ -z "$permanent_panel" ]] || log_error "Panel brightness remains unresolved: $permanent_panel"
+        [[ -z "$permanent_keyboard" ]] || log_error "Keyboard brightness remains unresolved: $permanent_keyboard"
+        [[ -z "$exhausted_panel" ]] || log_error "Panel brightness remains deferred: $exhausted_panel"
+        [[ -z "$exhausted_keyboard" ]] || log_error "Keyboard brightness remains deferred: $exhausted_keyboard"
+      fi
+    fi
+    signature="$(refresh_preference)" || return 1
+    signature="${source:-unknown}:$signature"
+    reconsider=0
+    deferred_rows=""
+    if [[ -n "$DEFERRED_LAYOUT_GEOMETRY" && "$signature" == "$last_signature" ]]; then
+      if deferred_rows="$(layout_rows)" && [[ -n "$deferred_rows" ]]; then
+        geometry="$(layout_geometry_signature "$deferred_rows")"
+        if [[ "$geometry" != "$DEFERRED_LAYOUT_GEOMETRY" ]]; then reconsider=1; fi
+      fi
+    fi
+    if [[ "$signature" != "$last_signature" ]] || (( reconsider )); then
+      log_step "Applying monitor layout and power/refresh preferences"
+      DEFERRED_LAYOUT_GEOMETRY=""
+      if apply_layout apply "$deferred_rows"; then
+        last_signature="$signature"
+      else
+        result=$?
+        if [[ "$result" != 2 && "$result" != 3 ]]; then return "$result"; fi
+        if [[ "$result" == 3 ]]; then
+          log_error 'Layout deferred until internal geometry, source or refresh preference changes'
+        else
+          log_error 'Layout selection deferred until source or refresh preference changes, or owner restarts'
+        fi
+        last_signature="$signature"
+      fi
     fi
     sleep "$POLL_SECONDS"
   done

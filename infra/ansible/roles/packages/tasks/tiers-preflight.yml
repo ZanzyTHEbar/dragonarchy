@@ -1,0 +1,27 @@
+---
+- name: Admit the Docker capability and its exact native package provenance
+  ansible.builtin.import_tasks: docker-plan-preflight.yml
+
+- name: Refuse incomplete required AUR / paru tier before any package action
+  ansible.builtin.fail:
+    msg: >-
+      Host '{{ inventory_hostname }}', groups={{ packages_manifest_resolved_groups }}: required paru/AUR tier
+      has no managed provider; packages={{ packages_pending_paru | join(', ') }}. Provisioning is incomplete.
+  when: packages_pending_paru | length > 0
+
+- name: Separate concrete providers from unprovided requirements
+  ansible.builtin.set_fact:
+    packages_unprovided_script: "{{ packages_pending_script | difference(['passage', 'clipse', 'walker', 'elephant', 'wl-screenrec', 'node-lts', 'fnm', 'workspace-indicator', 'bibata-cursors', 'hokum', 'pleamar'] + (['git-credential-libsecret', 'hyprshot', 'wl-clip-persist', 'caskaydiamono-nerd-font', 'satty', 'dua-cli', 'vivaldi-stable', 'yazi'] + packages_dev_vm_script_tools if host_platform_family == 'debian' else ['wlogout'])) }}"
+
+- name: Refuse unprovided required script tier before any package action
+  ansible.builtin.fail:
+    msg: >-
+      Host '{{ inventory_hostname }}', groups={{ packages_manifest_resolved_groups }}: required script/vendor tier
+      has no managed provider; packages={{ packages_unprovided_script | join(', ') }}. Provisioning is incomplete.
+  when: packages_unprovided_script | length > 0
+
+- name: Admit the selected developer guest toolchain before package actions
+  ansible.builtin.import_tasks: dev-vm-preflight.yml
+  when: >-
+    inventory_hostname == 'dev-vm' or 'dev_vm_toolchain' in packages_manifest_resolved_groups
+    or packages_pending_script | intersect(packages_dev_vm_script_tools) | length > 0

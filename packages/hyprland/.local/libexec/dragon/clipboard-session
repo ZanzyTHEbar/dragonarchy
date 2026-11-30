@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Clipboard admission and provider argv shared with the legacy fixed units."""
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+
+UNITS = {
+    'text': 'clipse-text.service',
+    'image': 'clipse-image.service',
+    'persist': 'wl-clip-persist.service',
+}
+CLIPBOARD_PREFIX = 'dragon-output-clipboard-'
+
+
+def fail(message):
+    raise RuntimeError(message)
+
+
+@contextmanager
+def clipboard_lock(runtime, role):
+    # Legacy and transient workers share the lifetime locks. These are not
+    # authentication against arbitrary same-UID writers.
+    fd = os.open(Path(runtime) / f'dragon-clipboard-{role}.lock',
+                 os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            fail('unexpected clipboard lock')
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def conflicting_unit(name, owned=None):
+    return name != owned and (
+        name.startswith(CLIPBOARD_PREFIX)
+        or (('clipse' in name or 'wl-clip-persist' in name) and name not in UNITS.values())
+    )
+
+
+def check_processes(allowed=()):
+    for process in Path('/proc').iterdir():
+        if not process.name.isdecimal() or int(process.name) == os.getpid():
+            continue
+        try:
+            if process.stat().st_uid != os.getuid():
+                continue
+            args = [os.fsdecode(arg) for arg in (process / 'cmdline').read_bytes().split(b'\0') if arg]
+            if not args:
+                continue
+            program = Path(args[0]).name
+            listener = (program == 'wl-clip-persist' or
+                        (program == 'clipse' and any(arg in (
+                            '-listen', '--listen', '-listen-shell', '--listen-shell',
+                            '-listen-x11', '--listen-x11', '-listen-darwin', '--listen-darwin',
+                            '-pause', '--pause') or arg.startswith((
+                                '-listen=', '--listen=', '-listen-shell=', '--listen-shell=',
+                                '-listen-x11=', '--listen-x11=', '-listen-darwin=', '--listen-darwin=',
+                                '-pause=', '--pause='))
+                            for arg in args[1:])) or
+                        (program == 'wl-paste' and any(arg in ('--watch', '-w') for arg in args) and
+                         any(Path(arg).name == 'clipse' for arg in args[1:])))
+            if listener and int(process.name) not in allowed:
+                fail('unmanaged Clipse watcher/listener or persistence process; approved quiescent cutover required')
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+
+
+def config_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            fail(f'Clipse config.json has duplicate key {key!r}; approved repair required')
+        result[key] = value
+    return result
+
+
+def invalid_constant(value):
+    fail(f'Clipse config.json contains non-JSON number {value}; approved repair required')
+
+
+def check_config_fields(value, fields, name):
+    # Go also matches struct fields case-insensitively and uses 64-bit ints
+    # on both selected architectures.
+    canonical = {key.casefold(): key for key in fields}
+    for key, item in value.items():
+        expected = canonical.get(key.casefold())
+        if expected is not None and key != expected:
+            fail(f'Clipse config.json has ambiguous {name}{key}; use {expected} after review')
+        if key not in fields:
+            continue
+        if type(item) is not fields[key]:
+            fail(f'Clipse config.json has incompatible {name}{key}; approved repair required')
+        if fields[key] is int and not -(1 << 63) <= item < (1 << 63):
+            fail(f'Clipse config.json has out-of-range {name}{key}; approved repair required')
+
+
+def require_config():
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or str(Path.home() / '.config')) / 'clipse/config.json'
+    # Do not invoke Clipse's default-creating Init on absent/broken preferences.
+    with os.fdopen(os.open(config, os.O_RDONLY | os.O_NONBLOCK)) as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            fail('existing Clipse config.json must be a regular file; no preferences were changed')
+        value = json.load(stream, object_pairs_hook=config_object, parse_constant=invalid_constant)
+    if not isinstance(value, dict) or not value:
+        fail('existing Clipse config.json must be a nonempty JSON object; no preferences were changed')
+    types = {
+        'allowDuplicates': bool, 'historyFile': str, 'maxHistory': int,
+        'deleteAfter': int, 'logFile': str, 'pollInterval': int, 'maxEntryLength': int,
+        'themeFile': str, 'tempDir': str, 'keyBindings': dict, 'imageDisplay': dict,
+        'excludedApps': list, 'autoPaste': dict, 'enableMouse': bool, 'enableDescription': bool,
+    }
+    check_config_fields(value, types, '')
+    nested = {
+        'imageDisplay': {'type': str, 'scaleX': int, 'scaleY': int, 'heightCut': int},
+        'autoPaste': {'enabled': bool, 'keybind': str, 'buffer': int},
+    }
+    for group, fields in nested.items():
+        check_config_fields(value.get(group, {}), fields, group + '.')
+    if (any(type(item) is not str for item in value.get('excludedApps', []))
+            or any(type(item) is not str for item in value.get('keyBindings', {}).values())):
+        fail('Clipse config.json has incompatible app exclusions/key bindings; approved repair required')
+
+
+def provider_commands():
+    require_config()
+    clipse, paste = '/usr/local/bin/clipse', '/usr/bin/wl-paste'
+    for binary in (clipse, paste):
+        if not os.path.isfile(binary) or not os.access(binary, os.X_OK):
+            fail(f'required managed provider missing or not executable: {binary}')
+    # Debian's pinned source recipe and Arch's native package are alternatives.
+    persist = [path for path in ('/usr/local/bin/wl-clip-persist', '/usr/bin/wl-clip-persist')
+               if os.path.lexists(path)]
+    if len(persist) != 1 or not os.path.isfile(persist[0]) or not os.access(persist[0], os.X_OK):
+        fail('exactly one known wl-clip-persist provider is required; inspect missing/conflicting installs')
+    # Precisely the two Clipse 1.2.1 shell.RunWaylandListener watchers, run
+    # in the foreground rather than detached by -listen.
+    return {
+        'text': (paste, ['wl-paste', '--type', 'text', '--watch', clipse, '--wl-store']),
+        'image': (paste, ['wl-paste', '--type', 'image/png', '--watch', clipse, '--wl-store']),
+        'persist': (persist[0], ['wl-clip-persist', '--clipboard', 'regular',
+                                 '--all-mime-type-regex', '^(?!x-kde-passwordManagerHint).+']),
+    }
+
+
+if __name__ == '__main__':
+    args = sys.argv[1:] or ['--start']
+    if args not in (['--start'], ['--restart']):
+        sys.exit('usage: dragon-clipboard-session [--start|--restart]')
+    if not os.environ.get('WAYLAND_DISPLAY'):
+        sys.exit('dragon-clipboard-session: a real Wayland session is required')
+    # Compatibility/TUI callers require the recorded group; only startup and
+    # explicit restart submit it. Do not launch a listener from the TUI path.
+    operation = 'clipboard-check' if args == ['--start'] else 'clipboard-restart'
+    try:
+        if args == ['--start']:
+            require_config()  # Also validate the TUI caller's own XDG config.
+        control = Path.home() / '.local/bin/dragon-session-outputs'
+        os.execv(control, [str(control), operation])
+    except (OSError, RuntimeError, ValueError) as error:
+        sys.exit(f'dragon-clipboard-session: {error}; no fallback')

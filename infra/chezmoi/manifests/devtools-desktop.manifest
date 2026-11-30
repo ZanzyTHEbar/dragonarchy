@@ -1,0 +1,6 @@
+# mode|source|dest
+required|packages/kitty/.config/kitty|dot_config/kitty
+exclude||dot_config/kitty/colors.conf
+exclude||dot_config/kitty/font.conf
+required|packages/kitty/.config/kitty/font.conf|dot_config/dragon/kitty-font.defaults.conf
+required|packages/fcitx5/.config/fcitx5|dot_config/fcitx5

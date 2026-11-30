@@ -279,6 +279,16 @@ run_install() {
   [[ "$output" == *"--user requires a non-empty value"* ]]
 }
 
+@test "rejects retired transition options before inventory resolution" {
+  for option in --cutover-plan --cutover-inventory --offline-local-inspection; do
+    run env HOME="$TARGET_HOME" PATH="$MOCK_DIR:$PATH" "$INSTALL" \
+      --host microdragon --user remoteuser "$option"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Unknown option: $option"* ]]
+    [ ! -s "$LOG" ]
+  done
+}
+
 @test "binds a local profile to one user home source and local connection" {
   run_install local local-profile localuser --target local-profile --connection local --system-only
 
@@ -291,13 +301,21 @@ run_install() {
   [[ "$(<"$LOG")" == *"dotfiles_target_connection=local"* ]]
 }
 
-@test "binds opencode-runtime as an explicit local container" {
-  run_install container opencode-runtime coder --target container --connection local --system-only
+@test "binds a synthetic host declared as a local container in inventory" {
+  run_install container container-fixture coder --target container --connection local --system-only
 
   [ "$status" -eq 0 ]
   [[ "$(<"$LOG")" == *"ansible-playbook"* && "$(<"$LOG")" == *"--connection local"* ]]
   [[ "$(<"$LOG")" == *"dotfiles_target_profile=container"* ]]
   [[ "$(<"$LOG")" == *"dotfiles_target_user=coder"* ]]
+}
+
+@test "rejects a container profile when inventory does not opt in" {
+  run_install local container-fixture localuser --target container --connection local --system-only
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"does not match inventory profile 'local-profile'"* ]]
+  [[ "$(<"$LOG")" != *"ansible-playbook"* ]]
 }
 
 @test "remote user convergence preserves the controller home sentinel" {
@@ -308,28 +326,42 @@ run_install() {
 
   [ "$status" -eq 0 ]
   [ "$(<"$sentinel")" = "preserve-me" ]
-  [[ "$(<"$LOG")" == *"ansible-playbook"*"sync.json"* ]]
+  [ ! -e "$TARGET_SOURCE" ]
+  [[ "$(<"$LOG")" == *"ansible-playbook"*"sync.json --limit microdragon --connection ssh" ]]
   run python3 - "$LOG.payload" <<'PY'
 import json, pathlib, sys
 play, = json.loads(pathlib.Path(sys.argv[1]).read_text())
+home = '/remote/microdragon/home/remoteuser'
+source = home + '/.local/share/chezmoi'
+remote = '{{ dotfiles_remote_stage.path }}'
+assert play['hosts'] == 'microdragon'
+assert play['become'] is True
 assert play['become_user'] == 'remoteuser'
-assert play['environment']['HOME'] == '/remote/microdragon/home/remoteuser'
+assert play['environment']['HOME'] == home
 stage, transaction = play['tasks']
 assert stage['ansible.builtin.tempfile']['state'] == 'directory'
-unpack, check, sync, apply = transaction['block']
+unpack, check, preflight, sync, apply = transaction['block']
 archive = unpack['ansible.builtin.unarchive']
 assert archive['extra_opts'] == ['--same-permissions', '--no-same-owner']
 assert archive['remote_src'] is False
-assert archive['dest'] == '{{ dotfiles_remote_stage.path }}/'
+assert archive['dest'] == remote + '/'
 assert not pathlib.Path(archive['src']).exists()  # controller staging cleaned
-assert 'check-paths' in check['ansible.builtin.command']['argv']
-assert sync['ansible.builtin.command']['argv'][-1] == '/remote/microdragon/home/remoteuser/.local/share/chezmoi'
-assert sync['ansible.builtin.command']['argv'][1].endswith('/infra/chezmoi/bin/chezmoi-sync')
-assert apply['ansible.builtin.command']['argv'][-1] == 'apply'
+assert check['ansible.builtin.command']['argv'] == [
+    'python3', remote + '/scripts/lib/target-tuple.py', 'check-paths', home, source]
+guard = ['python3', '-B', remote + '/infra/chezmoi/lib/guarded_apply.py',
+         '--user', 'remoteuser', '--home', home, '--source', source, '--desktop-stack', 'none']
+assert preflight['ansible.builtin.command']['argv'] == guard + ['--preflight-only']
+assert preflight['changed_when'] is False
+assert sync['ansible.builtin.command']['argv'] == [
+    'bash', remote + '/infra/chezmoi/bin/chezmoi-sync', '--host', 'microdragon',
+    '--source-dir', source, '--print-apply-generation']
+assert sync['register'] == 'dotfiles_source_reconciliation'
+assert apply['ansible.builtin.command']['argv'] == guard + [
+    '--source-generation', '{{ dotfiles_source_reconciliation.stdout }}']
 cleanup, = transaction['always']
 cleanup_argv = cleanup['ansible.builtin.command']['argv']
 assert cleanup_argv[:2] == ['python3', '-c']
-assert cleanup_argv[-1] == '{{ dotfiles_remote_stage.path }}'
+assert cleanup_argv[-1] == remote
 assert 'followlinks=False' in cleanup_argv[2]
 PY
   [ "$status" -eq 0 ]
@@ -351,10 +383,12 @@ PY
 
 @test "unsafe bundled payload prevents remote transfer and cleans controller staging" {
   fixture="$TEST_ROOT/repository"
-  mkdir -p "$fixture/infra/chezmoi/manifests" "$fixture/packages/fixture"
+  staging="$TEST_ROOT/controller-staging"
+  mkdir -p "$fixture/infra/chezmoi/manifests" "$fixture/packages/fixture" "$staging"
   (cd "$REPOSITORY_ROOT" && cp --parents install scripts/lib/logging.sh \
     scripts/lib/manifest-toml.sh scripts/lib/target-tuple.py scripts/lib/remote-sync.py \
-    infra/chezmoi/bin/chezmoi-sync "$fixture")
+    infra/chezmoi/bin/chezmoi-sync infra/chezmoi/manifests/app-opencode-disabled.manifest \
+    infra/chezmoi/app-state/opencode-disabled "$fixture")
   cp -R "$REPOSITORY_ROOT/infra/chezmoi/lib" "$fixture/infra/chezmoi/lib"
   touch "$fixture/infra/chezmoi/manifests/git-ssh.manifest" \
     "$fixture/infra/chezmoi/manifests/session-zsh.manifest"
@@ -362,13 +396,12 @@ PY
   printf 'unsafe synthetic payload\n' >"$fixture/packages/fixture/id_ed25519"
   INSTALL="$fixture/install"
 
-  run_install remote microdragon remoteuser
+  TMPDIR="$staging" run_install remote microdragon remoteuser
   [ "$status" -ne 0 ]
-  [[ "$output" == *"Unsafe distributable artifact:"* ]]
-  [[ "$output" =~ Unsafe\ distributable\ artifact:\ (.*)/repo/packages/fixture/id_ed25519 ]]
-  staging="${BASH_REMATCH[1]}"
-  [[ "$staging" == */dotfiles-remote-* ]]
-  [ ! -e "$staging" ]
+  # Planning rejects the original input before copying it into the bundle.
+  [[ "$output" == *"Unsafe distributable artifact: $fixture/packages/fixture/id_ed25519"* ]]
+  [ "$(cat "$fixture/packages/fixture/id_ed25519")" = "unsafe synthetic payload" ]
+  [ -z "$(find "$staging" -mindepth 1 -print -quit)" ]
   [ ! -s "$LOG" ]
   [ ! -e "$LOG.validation" ]
   [ ! -e "$TARGET_SOURCE" ]

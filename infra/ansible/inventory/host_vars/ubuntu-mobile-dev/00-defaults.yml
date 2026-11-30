@@ -3,8 +3,16 @@ host_timezone: Europe/Lisbon
 host_role: desktop
 host_platform_family: debian
 host_desktop_stack: hyprland
+display_manager: sddm
+keyboard_layouts:
+  - { layout: us, variant: altgr-intl }
+  - { layout: pt, variant: '' }
 host_gpu_stack: []
-host_capabilities: []
+host_capabilities:
+  - power_profiles
+  - bluetooth_ui
+  - brightness_control
+thermal_control_backend: ppd
 platform_matrix_id: ubuntu-mobile-dev
 # Private target_home, target_source and managed_users belong in 90-local.yml.
 # Each account declares name, home, chezmoi_source, shell: /usr/bin/zsh, groups.
@@ -15,6 +23,5 @@ base_polkit_admin_identities:
   - unix-group:sudo
 host_profile_packages:
   - core_cli
-  - dev
   - hyprland_session
 legacy_host_directory: hosts/ubuntu-mobile-dev

@@ -170,7 +170,7 @@ _ssh_tint_watch() {
 (( $+aliases[ssh] )) && unalias ssh
 
 ssh() {
-    if [[ "$TERM" != xterm-kitty || "${KITTY_WINDOW_ID:-}" != <-> || -n ${SSH_CONNECTION:-} || -n ${SSH_TTY:-} ]]; then
+    if [[ "$TERM" != xterm-kitty || "${KITTY_WINDOW_ID:-}" != <-> || -n ${SSH_CONNECTION:-} || -n ${SSH_TTY:-} ]] || (( ! $+commands[kitty] )); then
         command ssh "$@"
         return $?
     fi

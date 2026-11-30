@@ -1,0 +1,13 @@
+---
+packages_dev_vm_root: /usr/local/lib/dragonarchy-dev-vm
+packages_dev_vm_owner: dragonarchy-dev-vm-toolchain-v1
+
+# GitHub release bun-v1.4.2, linux x64 baseline (SSE4.2 without requiring AVX2).
+packages_dev_vm_bun_version: 1.4.2
+packages_dev_vm_bun_asset: bun-linux-x64-baseline
+packages_dev_vm_bun_sha256: c678040f14fe0440eb839d37cbd0ce4c051a32da72806ac97de6a6aab6bf728f
+packages_dev_vm_bun_root: "{{ packages_dev_vm_root }}/bun-{{ packages_dev_vm_bun_version }}"
+packages_dev_vm_bun_archive_dir: "{{ packages_dev_vm_bun_root }}/{{ packages_dev_vm_bun_asset }}"
+packages_dev_vm_links:
+  - {name: bun, target: "{{ packages_dev_vm_bun_archive_dir }}/bun"}
+  - {name: dragonarchy-android-sdk, target: "{{ packages_dev_vm_root }}/dragonarchy-android-sdk"}

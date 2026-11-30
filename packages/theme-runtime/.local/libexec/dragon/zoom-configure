@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Initialize missing Zoom preferences for an explicitly selected native client."""
+import base64
+import configparser
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import sys
+import tempfile
+from typing import NamedTuple
+
+
+PREFERENCE_STATE = '.dragon-zoom-preferences'
+SIGNATURE = ('st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_gid', 'st_nlink',
+             'st_size', 'st_mtime_ns', 'st_ctime_ns')
+
+
+class PriorPreference(NamedTuple):
+    signature: tuple[int, ...]
+    content: bytes
+
+
+def directory(path):
+    if not path.is_absolute() or '..' in path.parts:
+        raise ValueError(f'Expected absolute canonical directory: {path}')
+    for parent in (*reversed(path.parents), path):
+        if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+            raise ValueError(f'Preserve redirected/conflicting directory: {parent}')
+
+
+def personal(path):
+    directory(path.parent)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+        raise ValueError(f'Preserve conflicting personal file: {path}')
+    return info, path.read_bytes()
+
+
+def signature(info):
+    return [getattr(info, field) for field in SIGNATURE]
+
+
+def witnessed(path, mode=None, *, allow_xattrs=False):
+    directory(path.parent)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+            or (mode is not None and stat.S_IMODE(info.st_mode) != mode)):
+        raise ValueError(f'Preserve conflicting Zoom preference evidence: {path}')
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOATIME), 'rb') as stream:
+        fd = stream.fileno()
+        if signature(os.fstat(fd)) != signature(info) or (not allow_xattrs and os.listxattr(fd)):
+            raise ValueError(f'Unsupported metadata or changed Zoom preference evidence: {path}')
+        content = stream.read()
+        if signature(os.fstat(fd)) != signature(info) or signature(path.lstat()) != signature(info):
+            raise ValueError(f'Changed Zoom preference evidence: {path}')
+    return signature(info), content
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+def encode(record):
+    return json.dumps(record, sort_keys=True, separators=(',', ':')).encode('ascii')
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_new(path, content, mode=0o600):
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'wb') as output:
+        output.write(content)
+        output.flush()
+        os.fchmod(fd, mode)
+        os.fsync(fd)
+        return signature(os.fstat(fd)), content
+
+
+def identity(info):
+    return [info.st_dev, info.st_ino]
+
+
+def preference_context(target, state):
+    directory(state)
+    info = state.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError(f'Preserve conflicting Zoom preference state: {state}')
+    return {'operation': 'zoom-initialize-missing-v1', 'target': str(target),
+            'parent': identity(target.parent.lstat()), 'state': identity(info)}
+
+
+def verified_intent(target, state, intent, context, original, candidate):
+    if (witnessed(state / 'intent', 0o600) != intent
+            or witnessed(state / 'candidate') != candidate
+            or preference_context(target, state) != context or witnessed(target) != original):
+        raise ValueError(f'Zoom preference intent or baseline changed; preserve and inspect: {state}')
+
+
+def seal_record(intent, current, receipt):
+    return {'intent': [intent[0], digest(intent[1])],
+            'emitted': [current[0], digest(current[1])], 'receipt': receipt}
+
+
+def admits_emitted(plan, current):
+    # Rename/link changes ctime. The final receipt binds ctime as well.
+    return current is not None and plan == [current[0][:-1], digest(current[1])]
+
+
+def decode_prior(record, emitted):
+    if record is None:
+        if stat.S_IMODE(emitted[2]) != 0o600:
+            raise ValueError
+        return None
+    if not isinstance(record, list) or len(record) != 2:
+        raise ValueError
+    metadata, encoded = record
+    if (not isinstance(metadata, list) or len(metadata) != len(SIGNATURE)
+            or any(type(value) is not int for value in metadata)
+            or not isinstance(encoded, str)):
+        raise ValueError
+    dev, ino, mode, uid, gid, links, size, _, _ = metadata
+    # The prior and staged files coexisted; publication preserves mode and group.
+    if (dev < 0 or ino <= 0 or not 0 <= mode <= 0o177777 or not stat.S_ISREG(mode)
+            or uid != os.getuid() or gid < 0 or links != 1
+            or metadata[:2] == emitted[:2] or mode != emitted[2] or gid != emitted[4]):
+        raise ValueError
+    content = base64.b64decode(encoded, validate=True)
+    if len(content) != size or base64.b64encode(content).decode('ascii') != encoded:
+        raise ValueError
+    return PriorPreference(tuple(metadata), content)
+
+
+def admit_preference_restore(target) -> PriorPreference | None:
+    """Return typed prior evidence (None for sealed absence), or refuse. No writes."""
+    if target.name != 'zoomus.conf':
+        raise ValueError('Zoom preference admission is only for zoomus.conf')
+    state = target.parent / PREFERENCE_STATE
+    context = preference_context(target, state)
+    intent = witnessed(state / 'intent', 0o600)
+    receipt = witnessed(state / 'receipt', 0o600)
+    current = witnessed(target)
+    if (intent is not None and receipt is not None and current is not None
+            and not os.path.lexists(state / 'candidate')
+            and receipt[1] == encode(seal_record(intent, current, receipt[0][:2]))):
+        try:
+            plan = json.loads(intent[1])
+            # Require the publisher's encoding, including a single unambiguous prior.
+            if (isinstance(plan, dict) and set(plan) == {*context, 'prior', 'candidate'}
+                    and all(plan[key] == value for key, value in context.items())
+                    and admits_emitted(plan['candidate'], current)
+                    and encode(plan) == intent[1]):
+                return decode_prior(plan['prior'], current[0])
+        except (ValueError, RecursionError):
+            # Do not expose JSON or base64 decoder diagnostics about private data.
+            pass
+    raise ValueError(f'Zoom preference restore not admitted; preserve and inspect: {state}')
+
+
+def emit_preferences(target, staged, existed):
+    if existed:
+        os.replace(staged, target)
+    else:
+        os.link(staged, target)
+        staged.unlink()
+
+
+def publish_preferences(target, original, content):
+    state = target.parent / PREFERENCE_STATE
+    if witnessed(target) != original:
+        raise ValueError(f'Concurrent Zoom preference edit; preserve and retry: {target}')
+    # One retained intent. Never adopt, reuse, or clear an incumbent slot.
+    try:
+        state.mkdir(mode=0o700)
+    except FileExistsError:
+        raise ValueError(f'Zoom preference baseline slot already exists; preserve and inspect: {state}') from None
+    sync_dir(target.parent)
+    context = preference_context(target, state)
+    staged = state / 'candidate'
+    mode = stat.S_IMODE(original[0][2]) if original else 0o600
+    candidate = write_new(staged, content, mode)
+    if original and (candidate[0][2] != original[0][2] or candidate[0][4] != original[0][4]):
+        raise ValueError(f'Cannot preserve Zoom preference metadata; retain and inspect: {state}')
+    plan = [candidate[0][:-1], digest(content)]
+    prior = [original[0], base64.b64encode(original[1]).decode('ascii')] if original else None
+    raw = encode({**context, 'candidate': plan, 'prior': prior})
+    intent = write_new(state / 'intent', raw)
+    sync_dir(state)
+    verified_intent(target, state, intent, context, original, candidate)
+    # Keep all evidence on exceptions, including uncertain backend results.
+    emit_preferences(target, staged, original is not None)
+    sync_dir(target.parent)
+    sync_dir(state)
+    current = witnessed(target)
+    if not admits_emitted(plan, current):
+        raise ValueError(f'Cannot witness emitted Zoom preferences; retain and inspect: {state}')
+    # Capture the seal inode before writing it so a copied seal is not admission.
+    fd = os.open(state / 'receipt', os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'wb') as output:
+        output.write(encode(seal_record(intent, current, identity(os.fstat(fd)))))
+        output.flush()
+        os.fchmod(fd, 0o600)
+        os.fsync(fd)
+    sync_dir(state)
+    admit_preference_restore(target)
+    print(f'zoom-configure: initialized missing preferences in {target.name}')
+
+
+def parse(content, path):
+    parser = configparser.ConfigParser(interpolation=None, delimiters=('=',),
+                                       comment_prefixes=('#', ';'), strict=True)
+    parser.optionxform = str
+    try:
+        parser.read_string(content.decode('utf-8'), source=str(path))
+    except (UnicodeError, configparser.Error):
+        # Parser diagnostics can contain personal preference values.
+        raise ValueError(f'Unsupported INI structure; preserve and inspect: {path}') from None
+    if parser.defaults():
+        raise ValueError(f'Unsupported DEFAULT section: {path}')
+    return parser
+
+
+def provided():
+    # This deliberately supports one native layout, not Flatpak/Snap, old
+    # releases, arbitrary wrappers, a PATH search or a download/install route.
+    executable = Path('/opt/zoom/zoom')
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        raise ValueError('Selected external Zoom requires executable /opt/zoom/zoom')
+    if not Path('/opt/zoom/platforms/libqxcb.so').is_file():
+        raise ValueError('Selected external Zoom requires its native Qt XCB platform plugin')
+    if not os.access('/usr/bin/Xwayland', os.X_OK):
+        raise ValueError('Selected external Zoom requires the provided XWayland runtime')
+    desktop = Path('/usr/share/applications/Zoom.desktop')
+    parser = parse(desktop.read_bytes(), desktop)
+    entry = parser['Desktop Entry']
+    command = shlex.split(entry.get('Exec', ''))
+    if (entry.get('Type') != 'Application' or
+            entry.get('Hidden', 'false').lower() == 'true' or
+            command not in (['/usr/bin/zoom', '%U'], ['/opt/zoom/zoom', '%U']) or
+            not os.access(command[0], os.X_OK)):
+        raise ValueError('Selected external Zoom requires compatible native Zoom.desktop')
+    types = {'x-scheme-handler/zoommtg', 'x-scheme-handler/zoomphonecall',
+             'x-scheme-handler/zoomus'}
+    if not types <= set(entry.get('MimeType', '').split(';')):
+        raise ValueError('Native Zoom.desktop is missing retained Zoom URI handlers')
+
+
+def publish(path, original, content):
+    directory(path.parent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix='.zoom-configure-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as output:
+            os.fchmod(output.fileno(), stat.S_IMODE(original[0].st_mode) if original else 0o600)
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        current = personal(path)
+        fields = ('st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_gid', 'st_nlink',
+                  'st_size', 'st_mtime_ns', 'st_ctime_ns')
+        if (original is None) != (current is None) or (
+                original is not None and
+                (original[1] != current[1] or any(
+                    getattr(original[0], key) != getattr(current[0], key) for key in fields))):
+            raise ValueError(f'Concurrent Zoom preference edit; preserve and retry: {path}')
+        if original is None:
+            os.link(temporary, path)
+        else:
+            os.replace(temporary, path)
+        print(f'zoom-configure: initialized missing preferences in {path.name}')
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def initialize(config, data):
+    provided()  # Validate the external boundary before any preference mutation.
+    target = config / 'zoomus.conf'
+    original = witnessed(target, allow_xattrs=True)
+    content = original[1] if original else b''
+    parser = parse(content, target)
+    defaults_path = config / 'dragon/zoom.defaults.ini'
+    defaults = parse(defaults_path.read_bytes(), defaults_path)['General']
+    additions = [f'{key}={value}\n' for key, value in defaults.items()
+                 if not parser.has_option('General', key)]
+    launcher = data / 'applications/Zoom.desktop'
+    previous_launcher = personal(launcher)
+    # A lowercase incumbent can shadow URI handling or be the old personal
+    # launcher. Preserve that choice rather than introduce a second launcher.
+    lower_launcher = personal(data / 'applications/zoom.desktop')
+    launcher_content = (config / 'dragon/zoom.desktop').read_bytes()
+    if additions:
+        lines = content.decode('utf-8').splitlines(keepends=True)
+        section = False
+        insertion = None
+        for index, line in enumerate(lines):
+            header = re.fullmatch(r'\s*\[([^\]]+)\]\s*', line)
+            if header:
+                if section:
+                    insertion = index
+                    break
+                section = header[1] == 'General'
+        if section and insertion is None:
+            insertion = len(lines)
+        if insertion is None:
+            lines.append(('\n' if content and not content.endswith(b'\n') else '') + '[General]\n')
+            insertion = len(lines)
+        elif insertion and not lines[insertion - 1].endswith('\n'):
+            additions.insert(0, '\n')
+        lines[insertion:insertion] = additions
+        result = ''.join(lines).encode('utf-8')
+        parse(result, target)
+        publish_preferences(target, original, result)
+    if previous_launcher is None and lower_launcher is None:
+        publish(launcher, None, launcher_content)
+    # No app launch, backend probe, compositor reload, MIME default replacement,
+    # private-state import or readiness claim. GUI edits require a quiescent app.
+
+
+def main():
+    if len(sys.argv) != 1 or os.getuid() == 0:
+        raise ValueError('Run zoom-configure without arguments as the selected desktop user')
+    config = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
+    data = Path(os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local/share')))
+    directory(config)
+    directory(data)
+    lock = config / 'dragon/zoom-configure.lock'
+    personal(lock)
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'r+') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise ValueError(f'Preserve conflicting lock: {lock}')
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        current = personal(lock)
+        if current is None or (current[0].st_dev, current[0].st_ino) != (info.st_dev, info.st_ino):
+            raise ValueError(f'Lock changed; preserve and retry: {lock}')
+        initialize(config, data)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, configparser.Error) as error:
+        print(f'zoom-configure: {error}', file=sys.stderr)
+        sys.exit(1)

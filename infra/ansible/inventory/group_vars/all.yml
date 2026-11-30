@@ -2,8 +2,9 @@
 dotfiles_architecture:
   system_owner: ansible
   user_owner: chezmoi
-  migration_stage: hot_paths
   no_fallbacks: true
+
+display_manager: none
 
 dotfiles_supported_os_families:
   - Archlinux
@@ -20,8 +21,7 @@ dotfiles_supported_distribution_families:
 dotfiles_group_capability_map:
   tlp: tlp
   fingerprint: fingerprint
-  netbird: netbird
-  fortinet_vpn: fortinet_vpn
+  resolved: resolved
   asus: asus
   hibernation: hibernation
   aio-cooler: aio_cooler
@@ -30,6 +30,8 @@ dotfiles_group_capability_map:
   iwd: iwd
   networkmanager: networkmanager
   acpi_wakeup: acpi_wakeup
+  bootvine: bootvine
+  nfs_client: nfs_client
 
 dotfiles_group_gpu_map:
   amd-gpu: amd_gpu
@@ -56,3 +58,7 @@ platform_remote_connection_policy: required
 platform_controller_home_policy: forbidden
 platform_unsupported_combination_policy: reject
 platform_generic_family_fallback: forbidden
+platform_decision_state: PENDING
+platform_decision_owner: leaf-1.1.2
+platform_maintainer_gate: G2_PENDING
+platform_evidence: repository-inventory-only

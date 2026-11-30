@@ -1,0 +1,170 @@
+diff --git a/app/model.go b/app/model.go
+--- a/app/model.go
++++ b/app/model.go
+@@ -48,5 +48,6 @@
+ 	TimeStamp string // timestamp needed for deletion
+ 	Value     string // full val needed for copy
++	FilePath  string // full path needed to revalidate the selected identity
+ 	Pinned    bool   // pinned val needed to determine whether confirmation screen is needed
+ }
+ 
+diff --git a/app/update.go b/app/update.go
+--- a/app/update.go
++++ b/app/update.go
+@@ -12,3 +12,2 @@
+ 	"github.com/savedra1/clipse/display"
+-	"github.com/savedra1/clipse/utils"
+ )
+@@ -140,5 +140,6 @@
+ 					TimeStamp: i.timeStamp,
+ 					Value:     i.titleFull,
++					FilePath:  i.filePath,
+ 					Pinned:    i.pinned,
+ 				},
+ 			)
+@@ -171,33 +172,3 @@
+ 			}
+ 
+-			currentIndex := m.list.Index()
+-			statusMsg := "Deleted: "
+-
+-			if len(selectedItems) >= 1 {
+-				timeStamps := []string{}
+-				m.list.RemoveItem(currentIndex)
+-				m.removeMultiSelected()
+-				for _, item := range selectedItems {
+-					timeStamps = append(timeStamps, item.TimeStamp)
+-				}
+-
+-				timeStamps = append(timeStamps, i.timeStamp)
+-				statusMsg += "*selected items*"
+-				if err := config.DeleteItems(timeStamps); err != nil {
+-					utils.LogERROR(fmt.Sprintf("failed to delete all items from history file: %s", err))
+-				}
+-			} else {
+-				m.list.RemoveItem(currentIndex)
+-				utils.HandleError(config.DeleteItems([]string{i.timeStamp}))
+-				statusMsg += i.title
+-			}
+-
+-			if len(m.list.Items()) == 0 {
+-				m.list.SetShowStatusBar(false)
+-			}
+-
+-			m.itemCache = []SelectedItem{}
+-			cmds = append(
+-				cmds,
+-				m.list.NewStatusMessage(statusMessageStyle(statusMsg)),
+-			)
++			cmds = m.deleteCachedItems(cmds)
+@@ -204,4 +175,7 @@
+ 		case key.Matches(msg, m.keys.togglePin):
+-			isPinned, err := config.TogglePinClipboardItem(i.timeStamp)
+-			utils.HandleError(err)
++			isPinned, err := config.ToggleSelectedItem(config.ClipboardItem{Value: i.titleFull, Recorded: i.timeStamp, FilePath: i.filePath, Pinned: i.pinned})
++			if err != nil {
++				cmds = append(cmds, m.list.NewStatusMessage(statusMessageStyle(fmt.Sprintf("Failed to update pin: %s", err))))
++				break
++			}
+ 			m.togglePinUpdate()
+@@ -448,5 +422,6 @@
+ 					TimeStamp: item.TimeStamp(),
+ 					Value:     item.titleFull,
++					FilePath:  item.filePath,
+ 					Pinned:    item.pinned,
+ 				},
+ 			)
+@@ -510,6 +485,11 @@
+ 		switch {
+ 		case i.filePath != "null":
+-			display.DisplayServer.CopyImage(i.filePath)
++			if err := display.DisplayServer.CopyImage(i.filePath); err != nil {
++				cmds = append(cmds, m.list.NewStatusMessage(
++					statusMessageStyle(fmt.Sprintf("Failed to copy image: %s", err)),
++				))
++				return m, cmds, false
++			}
+ 
+ 		default:
+ 			display.DisplayServer.CopyText(i.titleFull)
+@@ -534,28 +514,28 @@
+ func (m *Model) deleteCachedItems(cmds []tea.Cmd) []tea.Cmd {
+-	timeStamps := []string{}
++	selection := make([]config.ClipboardItem, 0, len(m.itemCache))
+ 	for _, item := range m.itemCache {
+-		timeStamps = append(timeStamps, item.TimeStamp)
+-		m.removeCachedItem(item.TimeStamp)
++		selection = append(selection, config.ClipboardItem{Value: item.Value, Recorded: item.TimeStamp, FilePath: item.FilePath, Pinned: item.Pinned})
+ 	}
+-
+-	statusMsg := "Deleted: *selected items*"
+-	if len(m.itemCache) == 1 {
+-		statusMsg += strings.Replace(statusMsg, "*selected items*", m.itemCache[0].Value, 1)
++	if err := config.DeleteSelectedItems(selection); err != nil {
++		m.itemCache = []SelectedItem{}
++		return append(cmds, m.list.NewStatusMessage(statusMessageStyle(fmt.Sprintf("Failed to delete: %s", err))))
+ 	}
+-
+-	if err := config.DeleteItems(timeStamps); err != nil {
+-		utils.LogERROR(fmt.Sprintf("could not delete all items from history: %s", err))
++	for _, item := range m.itemCache {
++		m.removeCachedItem(item)
+ 	}
+-
++	statusMsg := "Deleted: *selected items*"
++	if len(m.itemCache) == 1 {
++		statusMsg = "Deleted: " + m.itemCache[0].Value
++	}
+ 	cmds = append(
+ 		cmds,
+ 		m.list.NewStatusMessage(statusMessageStyle(statusMsg)),
+ 	)
+ 	m.itemCache = []SelectedItem{}
+ 
+ 	if len(m.list.Items()) == 0 {
+ 		m.list.SetShowStatusBar(false)
+ 	}
+ 
+ 	return cmds
+ }
+@@ -563,5 +543,5 @@
+-func (m *Model) removeCachedItem(ts string) {
++func (m *Model) removeCachedItem(selected SelectedItem) {
+ 	// helper func for deleteCachedItems
+ 	items := m.list.Items()
+ 	for i := len(items) - 1; i >= 0; i-- {
+-		if item, ok := items[i].(item); ok && item.timeStamp == ts {
++		if item, ok := items[i].(item); ok && item.timeStamp == selected.TimeStamp && item.titleFull == selected.Value && item.filePath == selected.FilePath && item.pinned == selected.Pinned {
+diff --git a/cmd/root.go b/cmd/root.go
+--- a/cmd/root.go
++++ b/cmd/root.go
+@@ -44,4 +44,14 @@
+ func Main() int {
+ 	flag.Parse()
+ 
++	if *dragonClear {
++		if !prepareDragonClear() {
++			return 1
++		}
++		if err := config.InitDragonClear(); err != nil {
++			fmt.Fprintln(os.Stderr, "Clipse clear not started:", err)
++			return 1
++		}
++		return runDragonClear()
++	}
+ 	utils.HandleError(config.Init())
+@@ -110,4 +119,8 @@
+ 	case *wlStore:
+-		handlers.StoreWLData()
++		if err := handlers.StoreWLData(); err != nil {
++			fmt.Fprintf(os.Stderr, "failed to store clipboard data: %s\n", err)
++			utils.LogERROR(fmt.Sprintf("failed to store clipboard data: %s", err))
++			return 1
++		}
+ 
+ 	case *realTime:
+@@ -170,4 +183,3 @@
+ func launchTUI() {
+-	shell.KillExistingFG()
+ 	newModel := app.NewModel()
+ 	p := tea.NewProgram(

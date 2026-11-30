@@ -1,0 +1,82 @@
+--- a/src/logic_luau.rs
++++ b/src/logic_luau.rs
+@@ -810,14 +810,19 @@
+ 
+         let tx = self.tx.clone();
+         let (pre, c) = (self.prefix.clone(), self.c.clone());
+-        g.set("emit", lua.create_function(move |_, n: String| {
++        g.set("emit", lua.create_function(move |_, (n, payload): (String, Option<f64>)| {
+             let n = qualified(&pre, &n);
+             // An event that does not exist used to be a warning lost in the render: here it is an error, with its line.
+             if !c.lock().unwrap().signals.contains(&n) {
+                 let known: Vec<String> = c.lock().unwrap().signals.iter().cloned().collect();
+                 return Err(not_found(&pre, "no event", &n, known.iter()));
+             }
+-            Ok(tx.send(ToRender::Signal(intern(&n))).is_ok())
++            let message = match payload {
++                None => ToRender::Signal(intern(&n)),
++                Some(v) if v.is_finite() && (v as f32).is_finite() => ToRender::LogicSignal(intern(&n), v as f32),
++                Some(_) => return Err(mlua::Error::runtime("event payload must be finite")),
++            };
++            Ok(tx.send(message).is_ok())
+         })?)?;
+         // focus("query") puts the text cursor in a field; focus() removes it.
+         let tx = self.tx.clone();
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -972,7 +972,15 @@
+                 }
+                 ToRender::Sheet(n) => {
+                     if let Some(surface) = (n.view.popup.is_none()).then(|| scene.surfaces.get(n.view.surface)).flatten().filter(|s| s.name.is_empty()) {
+-                        if let Some(i) = scene.facts.iter().position(|h| h.0 == format!("screen.{}.generation", surface.instance)) { facts[i] += 1.0; }
++                        if let Some(i) = scene.texts.iter().position(|t| t.0 == format!("screen.{}.name", surface.instance)) {
++                            texts.resize(scene.texts.len().max(texts.len()), String::new());
++                            texts[i].clear();
++                            let _ = to_logic.send(Event::Text(scene.texts[i].0, String::new()));
++                        }
++                        if let Some(i) = scene.facts.iter().position(|h| h.0 == format!("screen.{}.generation", surface.instance)) {
++                            facts[i] += 1.0;
++                            let _ = to_logic.send(Event::Fact(scene.facts[i].0, facts[i]));
++                        }
+                     }
+                     let g = gpu.get_or_insert_with(|| {
+                         Gpu::new(&instance, match &n.target {
+@@ -1064,7 +1072,15 @@
+                 }
+                 ToRender::SheetGone(id) => {
+                     if let Some(surface) = sheets.iter().find(|s| s.id == id && s.view.popup.is_none()).and_then(|s| scene.surfaces.get(s.view.surface)).filter(|s| s.name.is_empty()) {
+-                        if let Some(i) = scene.facts.iter().position(|h| h.0 == format!("screen.{}.generation", surface.instance)) { facts[i] += 1.0; }
++                        if let Some(i) = scene.texts.iter().position(|t| t.0 == format!("screen.{}.name", surface.instance)) {
++                            texts.resize(scene.texts.len().max(texts.len()), String::new());
++                            texts[i].clear();
++                            let _ = to_logic.send(Event::Text(scene.texts[i].0, String::new()));
++                        }
++                        if let Some(i) = scene.facts.iter().position(|h| h.0 == format!("screen.{}.generation", surface.instance)) {
++                            facts[i] += 1.0;
++                            let _ = to_logic.send(Event::Fact(scene.facts[i].0, facts[i]));
++                        }
+                     }
+                     sheets.retain(|l| l.id != id);
+                     crate::platform::sheet_released(id);
+@@ -1282,6 +1298,10 @@
+                     Some(i) => signals.push((i, true, None)),
+                     None => eprintln!("render · I don't know the event '{name}'"),
+                 },
++                ToRender::LogicSignal(name, payload) => match scene.signals.iter().position(|s| s.0 == name) {
++                    Some(i) => signals.push((i, true, Some(payload))),
++                    None => eprintln!("render · I don't know the event '{name}'"),
++                },
+                 ToRender::ExternalSignal(name, payload) => match scene.signals.iter().position(|s| s.0 == name) {
+                     Some(i) => signals.push((i, false, payload)),
+                     None => eprintln!("render · I don't know the event '{name}'"),
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -2312,6 +2312,8 @@
+     Fact(&'static str, f32),
+     Text(&'static str, String),
+     Signal(&'static str),
++    /// A numeric signal from scene logic, without echoing it back to logic.
++    LogicSignal(&'static str, f32),
+     /// A signal that comes from outside the program: the scene and the logic hear it.
+     ExternalSignal(&'static str, Option<f32>),
+     Gesture(&'static str),

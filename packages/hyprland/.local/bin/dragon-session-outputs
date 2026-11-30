@@ -1,0 +1,2509 @@
+#!/usr/bin/env python3
+"""Own selected desktop workers for one live compositor."""
+from contextlib import ExitStack, contextmanager
+import errno
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import secrets
+import select
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import time
+from typing import NamedTuple
+
+
+BIN = Path.home() / ".local/bin"
+SERVICE_PATH = f"{BIN}:/usr/local/sbin:/usr/local/bin:/usr/bin"
+WORKSPACE_BINARY = "/usr/local/bin/workspace-indicator"
+WORKSPACE_CONFIG = "/usr/local/share/dragon-workspace-indicator/config.toml"
+IDENTITY = ("XDG_RUNTIME_DIR", "HYPRLAND_INSTANCE_SIGNATURE", "WAYLAND_DISPLAY", "XDG_SESSION_ID")
+SESSION_ENV = (*IDENTITY, "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS",
+               "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
+               "XDG_DATA_DIRS", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
+               "XCURSOR_THEME", "XCURSOR_SIZE", "HYPRCURSOR_THEME", "HYPRCURSOR_SIZE")
+# The fixed applet services inherited the imported desktop environment.
+# Pin the applets' display, toolkit and input-method values to this compositor;
+# keep the manager's PATH for native providers and their own configured actions.
+APPLET_ENV = (*SESSION_ENV, "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "GTK_IM_MODULE",
+              "QT_IM_MODULE", "XMODIFIERS", "XCOMPOSEFILE", "GDK_BACKEND", "GDK_SCALE",
+              "QT_QPA_PLATFORM", "QT_QPA_PLATFORMTHEME", "QT_CURSOR_SIZE", "QT_STYLE_OVERRIDE",
+              "QT_WAYLAND_DISABLE_WINDOWDECORATION", "QT_AUTO_SCREEN_SCALE_FACTOR",
+              "SDL_IM_MODULE", "GLFW_IM_MODULE", "SDL_VIDEODRIVER", "ELECTRON_OZONE_PLATFORM_HINT",
+              "OZONE_PLATFORM", "NIXOS_OZONE_WL", "SSH_AUTH_SOCK", "MOZ_ENABLE_WAYLAND",
+              "RADV_PERFTEST", "AMD_VULKAN_ICD", "DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1",
+              "PROTON_ENABLE_NVAPI", "PROTON_HIDE_NVIDIA_GPU", "PROTON_ENABLE_NGX_UPDATER",
+              "PROTON_ENABLE_WAYLAND", "mesa_glthread", "MESA_NO_ERROR", "__GL_THREADED_OPTIMIZATION",
+              "__GL_SHADER_DISK_CACHE", "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP")
+APPLETS = {
+    "fcitx5": (("/usr/bin/fcitx5",), ("org.fcitx.Fcitx5",)),
+    "swayosd": (("/usr/bin/swayosd-server",), ("org.erikreider.swayosd-server", "org.erikreider.swayosd")),
+    "network-applet": (("/usr/bin/nm-applet", "--indicator"), ("org.freedesktop.network-manager-applet",)),
+    "udiskie": (("/usr/bin/udiskie", "--tray", "--notify", "--automount"), ()),
+}
+APPLET_PREFIX = "dragon-output-applet-"
+LEGACY = {"monitors": "dynamic-monitors.service", "workspace": "workspace-indicator.service"}
+IDLE_LEGACY = "hypridle.service"
+IDLE_OPERATIONS = ("idle-start", "idle-toggle", "idle-status")
+CLIPBOARD_PREFIX = "dragon-output-clipboard-"
+CLIPBOARD_OPERATIONS = ("clipboard-start", "clipboard-restart", "clipboard-check")
+START_OPERATIONS = ("verify", "start", "battery-start", "clipboard-start", "applets-start", "wob-start",
+                    "polkit-start", "orbit-start")
+ORBIT_BINARY = "/usr/local/bin/pleamar"
+ORBIT_LEGACY = "dragon-quiet-orbit.service"
+ORBIT_PREFIX = "dragon-output-orbit-"
+ORBIT_OPERATIONS = ("orbit-reload", "orbit-peek", "orbit-status")
+HOKUM_UNIT = "dragon-hokum.service"
+HOKUM_BINARY = "/usr/local/lib/dragon-hokum/hokum"
+HOKUM_PREPARE = Path.home() / ".local/libexec/dragon/hokum-prepare"
+HOKUM_OPERATIONS = ("hokum-verify", "hokum-check", "hokum-reload")
+HOKUM_ADMISSION = ("hokum-admit", "hokum-register")
+WALLPAPER_PREFIX = "dragon-output-wallpaper-"
+WALLPAPER_FIXED = "dragon-wallpaper.service"
+WALLPAPER_BINARY = Path("/usr/bin/swaybg")
+WALLPAPER_OPERATIONS = ("wallpaper-start", "wallpaper-refresh")
+LAUNCHER_RELEASE = Path("/usr/local/lib/dragon-launcher/2.17.2-2.22.1")
+LAUNCHER_UNITS = {
+    "elephant.service": LAUNCHER_RELEASE / "elephant-linux-amd64",
+    "walker.service": Path("/usr/local/bin/walker"),
+}
+WOB_BINARY = "/usr/bin/wob"
+WOB_LEGACY = "dragon-wob.service"
+WOB_REAP_INTERVAL = 1
+WOB_RESTART_DELAYS = (1, 2, 4)
+POLKIT_LEGACY = "polkit-agent.service"
+POLKIT_PREFIX = "dragon-output-polkit-"
+POLKIT_PROVIDER = Path.home() / ".config/dragon/polkit-agent"
+POLKIT_BINARIES = (
+    "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1",
+    "/usr/libexec/polkit-mate-authentication-agent-1",
+)
+POLKIT_PROCESS_NAMES = (
+    "polkit-mate-authentication-agent-1", "polkit-gnome-authentication-agent-1",
+    "polkit-kde-authentication-agent-1", "hyprpolkitagent", "lxqt-policykit-agent", "lxpolkit",
+)
+BATTERY_TIMER = "battery-monitor.timer"
+BATTERY_SERVICE = "battery-monitor.service"
+BATTERY_PREFIX = "dragon-output-battery-"
+POWER_POLICY = Path("/etc/dragonarchy/thermal-control.json")
+SYSTEMCTL = ("systemctl", "--user")
+# Linux UAPI, including Python versions without the named constant.
+SO_PEERPIDFD = getattr(socket, "SO_PEERPIDFD", 77)
+
+
+def private_runtime(runtime):
+    root = Path(runtime)
+    info = root.lstat()
+    if not root.is_absolute() or not stat.S_ISDIR(info.st_mode) \
+            or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError("a private, unredirected user runtime directory is required")
+    return root
+
+
+def identity():
+    values = [os.environ[name] for name in IDENTITY]
+    runtime, signature, display, session = values
+    private_runtime(runtime)
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", signature) or not display or not session:
+        raise ValueError("missing or invalid compositor identity")
+    return values
+
+
+def peer(connection):
+    return struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+
+
+@contextmanager
+def connect_stream(path):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(1)
+        connection.connect(str(path))
+        yield connection
+
+
+def compositor_fd(values):
+    runtime, signature, display, _ = values
+    ipc = Path(runtime) / "hypr" / signature
+    with connect_stream(ipc / ".socket2.sock") as connection:
+        credentials = peer(connection)
+        pid, uid, _ = credentials
+        if pid <= 0 or uid != os.getuid():
+            raise ValueError("unexpected compositor event socket peer")
+        try:
+            fd, = struct.unpack("i", connection.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD, 4))
+        except OSError as error:
+            if error.errno == errno.ENOPROTOOPT:
+                raise RuntimeError("Linux SO_PEERPIDFD support is required") from error
+            raise
+    try:
+        os.set_inheritable(fd, False)
+        # Both providers use command IPC; the indicator also opens Wayland
+        # independently. A valid signature alone does not bind that display.
+        for path in (ipc / ".socket.sock", Path(runtime) / display):
+            with connect_stream(path) as connection:
+                if peer(connection) != credentials:
+                    raise ValueError(f"{path.name} belongs to another compositor")
+        live(fd)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def process_identity(pid):
+    # Field 22 (start time), following the parenthesized comm field.
+    fields = Path(f"/proc/{pid}/stat").read_text().rpartition(") ")[2].split()
+    return f"{pid}:{fields[19]}"
+
+
+def pinned_identity(fd):
+    live(fd)
+    for line in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines():
+        if line.startswith("Pid:"):
+            pid = int(line.split()[1])
+            if pid > 0:
+                result = process_identity(pid)
+                live(fd)
+                return result
+            break
+    raise RuntimeError("cannot identify the live compositor process")
+
+
+def identify(values, previous=None):
+    fd = compositor_fd(values)
+    try:
+        current = pinned_identity(fd)
+        if previous is not None and current != previous:
+            try:
+                incumbent = process_identity(previous.split(":")[0])
+            except FileNotFoundError:
+                pass
+            else:
+                if incumbent == previous:
+                    raise RuntimeError("recorded startup belongs to another compositor still present")
+        live(fd)
+        return current
+    finally:
+        os.close(fd)
+
+
+def logout(values, expected):
+    # The menu recorded a process identity before waiting for input. Signal
+    # the same pidfd we verify, never an instance name or the user-wide target.
+    fd = compositor_fd(values)
+    try:
+        if pinned_identity(fd) != expected:
+            raise RuntimeError("logout belongs to another compositor process; no change authorized")
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+    finally:
+        os.close(fd)
+
+
+def address():
+    # One cooperative owner per UID, not per display string or mutable file.
+    return f"\0dragon-session-outputs-v1-{os.getuid()}"
+
+
+def ctl(*args, timeout=12, **options):
+    return subprocess.run([*SYSTEMCTL, *args], timeout=timeout, **options)
+
+
+def unit_properties(name, *properties, include_empty=False):
+    result = ctl("show", name, *(("--all",) if include_empty else ()), "--property=" + ",".join(properties),
+                 capture_output=True, text=True)
+    states = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    return result, states
+
+
+def launcher_snapshot(name):
+    fields = ("Id", "ActiveState", "MainPID", "InvocationID")
+    result, states = unit_properties(name, *fields, include_empty=True)
+    if (result.returncode or states.get("Id") != name or states.get("ActiveState") != "active"
+            or not re.fullmatch(r"[1-9][0-9]*", states.get("MainPID", ""))
+            or not re.fullmatch(r"[0-9a-f]{32}", states.get("InvocationID", ""))):
+        raise RuntimeError(f"{name}: no active invocation with a main process")
+    return int(states["MainPID"]), states["InvocationID"]
+
+
+@contextmanager
+def launcher_process(name, values):
+    pid, invocation = launcher_snapshot(name)
+    fd = os.pidfd_open(pid)
+    try:
+        live(fd, name)
+        proc = Path(f"/proc/{pid}")
+        exe = proc / "exe"
+        expected_exe = LAUNCHER_UNITS[name]
+        if os.readlink(exe) != str(expected_exe):
+            raise RuntimeError(f"{name}: main process is not running {expected_exe}")
+        if name == "walker.service":
+            # The package role publishes a root-owned copy, not a symlink to
+            # the private release. Check the executing inode, not its bytes.
+            published = expected_exe.lstat()
+            if (not stat.S_ISREG(published.st_mode) or (published.st_uid, published.st_gid) != (0, 0)
+                    or stat.S_IMODE(published.st_mode) != 0o755
+                    or not os.path.samestat(published, exe.stat())):
+                raise RuntimeError(f"{name}: main process is not the current root-owned Walker publication")
+        environment = dict(entry.split(b"=", 1) for entry in (proc / "environ").read_bytes().split(b"\0")
+                           if b"=" in entry)
+        expected = {**dict(zip(IDENTITY, values)), "INVOCATION_ID": invocation}
+        if any(environment.get(os.fsencode(key)) != os.fsencode(value) for key, value in expected.items()):
+            raise RuntimeError(f"{name}: main process does not match this compositor and unit invocation")
+        live(fd, name)
+        yield pid, fd
+        if launcher_snapshot(name) != (pid, invocation):
+            raise RuntimeError(f"{name}: invocation changed during readiness check")
+        live(fd, name)
+    finally:
+        os.close(fd)
+
+
+def receive_launcher_frame(connection, size, deadline):
+    response = bytearray()
+    while len(response) < size:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Elephant readiness reply timed out")
+        connection.settimeout(remaining)
+        data = connection.recv(size - len(response))
+        if not data:
+            raise RuntimeError("Elephant closed the readiness connection without a complete reply")
+        response.extend(data)
+    return response
+
+
+def require_launcher_peer(connection, pid, fd, label):
+    if peer(connection)[:2] != (pid, os.getuid()):
+        raise RuntimeError(f"{label} socket is not served by the pinned unit invocation")
+    live(fd, label)
+
+
+def elephant_roundtrip(runtime, pid, fd):
+    path = Path(runtime) / "elephant/elephant.sock"
+    with connect_stream(path) as connection:
+        # The connect itself is passive on Elephant, unlike Walker's toggle
+        # endpoint. Do not send even a providerless request to the wrong peer.
+        require_launcher_peer(connection, pid, fd, "Elephant")
+        # Elephant 2.22.1 JSON Query with no providers: the handler returns
+        # NoResults then Done and never calls any plugin, menu, or Lua code.
+        connection.sendall(b"\x00\x01\x00\x00\x00\x02{}")
+        reply = receive_launcher_frame(connection, 10, time.monotonic() + 1)
+        if reply != b"\xfe\x00\x00\x00\x00\xff\x00\x00\x00\x00":
+            raise RuntimeError("Elephant did not acknowledge the providerless readiness query")
+        live(fd, "Elephant")
+
+
+def check_launcher(values):
+    compositor = compositor_fd(values)
+    try:
+        with launcher_process("elephant.service", values) as (backend, backend_fd):
+            elephant_roundtrip(values[0], backend, backend_fd)
+            with launcher_process("walker.service", values) as (pid, fd):
+                # Querying the bus does not activate Walker. Connecting to
+                # walker.sock to test it would toggle the popup.
+                result = subprocess.run(
+                    ["busctl", f"--address=unix:path={values[0]}/bus", "--timeout=2s", "call",
+                     "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                     "GetConnectionUnixProcessID", "s", "dev.benz.walker"],
+                    capture_output=True, text=True, timeout=3)
+                if result.returncode or result.stdout.split() != ["u", str(pid)]:
+                    raise RuntimeError("Walker D-Bus name is not registered by the verified unit invocation")
+                live(fd, "Walker")
+        live(compositor)
+    finally:
+        os.close(compositor)
+
+
+class _LauncherInvocation(NamedTuple):
+    unit: str
+    invocation: str
+    process: str  # PID:start ticks from pinned_identity
+    cgroup: tuple[str, int, int]  # exact cgroup v2 path, device, inode
+    cgroup_fd: int
+    manager: tuple[str, str]  # bus ID and the systemd manager's unique name
+    started: int  # systemd's ExecMainStartTimestampMonotonic
+
+
+class _LauncherPair(NamedTuple):
+    # In-memory records captured while live by the serialized compositor
+    # owner, with the descriptors kept open. Never reconstruct from a request.
+    compositor: str
+    compositor_fd: int
+    namespace: Path
+    namespace_fd: int
+    elephant: tuple[_LauncherInvocation, int]  # invocation and pidfd
+    walker: tuple[_LauncherInvocation, int]
+
+
+class _LauncherReservation(NamedTuple):
+    namespace: Path
+    namespace_fd: int
+
+
+_LAUNCHER_ACTIVATORS = ("WantedBy", "RequiredBy", "BoundBy", "UpheldBy",
+                        "TriggeredBy", "OnFailureOf", "OnSuccessOf", "PartOf")
+_LAUNCHER_PROPERTIES = {
+    "Id": "s", "Transient": "b", "LoadState": "s", "InvocationID": "ay",
+    "ControlGroup": "s", "ActiveState": "s", "SubState": "s",
+    "Job": "(uo)", "Restart": "s", "NRestarts": "u", "RestartForceExitStatus": "(aiai)",
+    "MainPID": "u", "ControlPID": "u", "ExecMainPID": "u",
+    "ExecMainStartTimestampMonotonic": "t", "ExecMainExitTimestampMonotonic": "t",
+    "NeedDaemonReload": "b", "UnitFileState": "s", "RefuseManualStart": "b",
+    **dict.fromkeys(_LAUNCHER_ACTIVATORS, "as"),
+}
+_LAUNCHER_MANAGER = "org.freedesktop.systemd1"
+_LAUNCHER_CGROUP_ROOT = "/sys/fs/cgroup"
+
+
+def _launcher_bus_read(runtime, signature, *call):
+    # Use the owner's runtime bus, never an inherited address or activation.
+    path = "".join(f"%{byte:02x}" for byte in os.fsencode(Path(runtime) / "bus"))
+    result = subprocess.run(
+        ["/usr/bin/busctl", f"--address=unix:path={path}", "--auto-start=no",
+         "--allow-interactive-authorization=no", "--json=short", "--timeout=1s",
+         "call", *call],
+        capture_output=True, text=True, timeout=2)
+    if result.returncode:
+        raise RuntimeError(f"launcher manager {call[3]} unavailable: {result.stderr.strip()}")
+
+    def unique(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("ambiguous launcher manager reply")
+        return fields
+
+    reply = json.loads(result.stdout, object_pairs_hook=unique)
+    if (not isinstance(reply, dict) or reply.get("type") != signature
+            or not isinstance(reply.get("data"), list) or len(reply["data"]) != 1):
+        raise RuntimeError(f"invalid launcher manager {call[3]} reply")
+    return reply["data"][0]
+
+
+def _launcher_manager_identity(runtime):
+    bus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
+    bus_id = _launcher_bus_read(runtime, "s", *bus, "GetId")
+    owner = _launcher_bus_read(runtime, "s", *bus, "GetNameOwner", "s", _LAUNCHER_MANAGER)
+    if (not isinstance(bus_id, str) or not re.fullmatch(r"[0-9a-f]{32}", bus_id)
+            or not isinstance(owner, str) or not re.fullmatch(r":[0-9]+\.[0-9]+", owner)):
+        raise RuntimeError("unknown launcher manager identity")
+    return bus_id, owner
+
+
+def _launcher_unit_snapshot(runtime, unit):
+    if (unit in LAUNCHER_UNITS or not re.fullmatch(r"[a-zA-Z0-9_-]+\.service", unit)):
+        raise RuntimeError("private launcher requires an exact transient service name")
+    manager = _launcher_manager_identity(runtime)
+    path = _launcher_bus_read(runtime, "o", manager[1], "/org/freedesktop/systemd1",
+                              _LAUNCHER_MANAGER + ".Manager", "GetUnit", "s", unit)
+    if not isinstance(path, str) or not re.fullmatch(r"/org/freedesktop/systemd1/unit/[a-zA-Z0-9_]+", path):
+        raise RuntimeError(f"{unit}: invalid loaded unit path")
+    # sd-bus GetAll("") samples Unit and Service properties in one dispatch.
+    raw = _launcher_bus_read(runtime, "a{sv}", manager[1], path,
+                             "org.freedesktop.DBus.Properties", "GetAll", "s", "")
+    if _launcher_manager_identity(runtime) != manager:
+        raise RuntimeError(f"{unit}: launcher manager changed during observation")
+    fields = {}
+    for name, signature in _LAUNCHER_PROPERTIES.items():
+        field = raw.get(name) if isinstance(raw, dict) else None
+        if not isinstance(field, dict) or field.get("type") != signature or "data" not in field:
+            raise RuntimeError(f"{unit}: unknown launcher property {name}")
+        fields[name] = field["data"]
+    invocation = fields["InvocationID"]
+    if (fields["Id"] != unit or fields["Transient"] is not True or fields["LoadState"] != "loaded"):
+        raise RuntimeError(f"{unit}: exact loaded transient unit not confirmed")
+    if (not isinstance(invocation, list) or len(invocation) != 16
+            or any(type(byte) is not int or not 0 <= byte <= 255 for byte in invocation)
+            or not any(invocation)):
+        raise RuntimeError(f"{unit}: exact InvocationID unavailable")
+    fields["InvocationID"] = bytes(invocation).hex()
+    for name, signature in _LAUNCHER_PROPERTIES.items():
+        value = fields[name]
+        if ((signature in ("u", "t") and (type(value) is not int or value < 0))
+                or (signature == "s" and not isinstance(value, str))
+                or (signature == "b" and type(value) is not bool)
+                or (signature == "as" and
+                    (not isinstance(value, list) or any(not isinstance(entry, str) for entry in value)))):
+            raise RuntimeError(f"{unit}: unknown launcher property {name}")
+    _launcher_cgroup_parts(fields["ControlGroup"], unit)
+    return manager, fields
+
+
+def _launcher_cgroup_parts(group, unit):
+    parts = group.split("/")[1:] if isinstance(group, str) and group.startswith("/") else []
+    if (not parts or parts[-1] != unit
+            or any(part in (".", "..") or not re.fullmatch(r"[a-zA-Z0-9_.@:\\-]+", part) for part in parts)):
+        raise RuntimeError(f"{unit}: missing or invalid exact ControlGroup path")
+    return parts
+
+
+def _launcher_mount_id(fd):
+    info = Path(f"/proc/self/fdinfo/{fd}").read_text()
+    ids = re.findall(r"^mnt_id:\s*([0-9]+)$", info, re.MULTILINE)
+    if len(ids) != 1:
+        raise RuntimeError("unknown launcher cgroup mount identity")
+    return ids[0]
+
+
+@contextmanager
+def _open_launcher_cgroup(unit, group):
+    parts = _launcher_cgroup_parts(group, unit)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    with ExitStack() as opened:
+        fd = os.open("/", flags)
+        opened.callback(os.close, fd)
+        for part in _LAUNCHER_CGROUP_ROOT.strip("/").split("/"):
+            fd = os.open(part, flags, dir_fd=fd)
+            opened.callback(os.close, fd)
+        mount = _launcher_mount_id(fd)
+        records = Path("/proc/self/mountinfo").read_text().splitlines()
+        matching = [line.split(" - ", 1) for line in records if line.split()[:1] == [mount]]
+        if (len(matching) != 1 or len(matching[0]) != 2
+                or matching[0][0].split()[3:5] != ["/", _LAUNCHER_CGROUP_ROOT]
+                or matching[0][1].split()[:1] != ["cgroup2"]):
+            raise RuntimeError(f"{unit}: canonical cgroup v2 mount not confirmed")
+        for part in parts:
+            fd = os.open(part, flags, dir_fd=fd)
+            opened.callback(os.close, fd)
+            if _launcher_mount_id(fd) != mount:
+                raise RuntimeError(f"{unit}: ControlGroup crosses the cgroup v2 mount")
+        yield fd, mount
+
+
+def _launcher_group_populated(member):
+    group, device, inode = member.cgroup
+    fd = member.cgroup_fd
+    # Read through the original fd, but reject a detached/replaced path even
+    # if the original fd can still be stat'ed or its events file can be read.
+    for read in (True, False):
+        with _open_launcher_cgroup(member.unit, group) as (resolved, mount):
+            info = os.fstat(fd)
+            if (not stat.S_ISDIR(info.st_mode) or (info.st_dev, info.st_ino) != (device, inode)
+                    or not os.path.samestat(info, os.fstat(resolved)) or _launcher_mount_id(fd) != mount):
+                raise RuntimeError(f"{member.unit}: pinned cgroup identity changed")
+            if read:
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+                events = os.open("cgroup.events", flags, dir_fd=fd)
+                with os.fdopen(events, "rb") as source:
+                    if not stat.S_ISREG(os.fstat(events).st_mode) or _launcher_mount_id(events) != mount:
+                        raise RuntimeError(f"{member.unit}: invalid cgroup.events file")
+                    contents = source.read(4097)
+    # cgroup v2 populated is recursive. A missing, malformed or repeated
+    # field is not equivalent to zero (nor is an empty cgroup.procs).
+    rows = [line.split() for line in contents.splitlines()]
+    populated = [row for row in rows if row[:1] == [b"populated"]]
+    if len(contents) > 4096 or not contents.endswith(b"\n") or populated not in (
+            [[b"populated", b"0"]], [[b"populated", b"1"]]):
+        raise RuntimeError(f"{member.unit}: unknown recursive cgroup population")
+    return populated[0][1] == b"1"
+
+
+def _launcher_pidfd_exited(fd, pid):
+    os.fstat(fd)
+    poll = select.poll()
+    poll.register(fd, select.POLLIN)
+    events = poll.poll(0)
+    ended = events in ([(fd, select.POLLIN)], [(fd, select.POLLIN | select.POLLHUP)])
+    identities = re.findall(r"^Pid:[ \t]+(-?[0-9]+)$", Path(f"/proc/self/fdinfo/{fd}").read_text(),
+                            re.MULTILINE)
+    if (events and not ended) or identities not in ([[str(pid)], ["-1"]] if ended else [[str(pid)]]):
+        raise RuntimeError("invalid launcher pidfd exit evidence")
+    return ended
+
+
+def _launcher_live_process(member, fd, pid):
+    if _launcher_pidfd_exited(fd, pid) or pinned_identity(fd) != member.process:
+        raise RuntimeError(f"{member.unit}: recorded launcher process changed")
+    groups = Path(f"/proc/{pid}/cgroup").read_text().splitlines()
+    if groups != ["0::" + member.cgroup[0]]:
+        raise RuntimeError(f"{member.unit}: recorded launcher process is not in the exact cgroup")
+    if pinned_identity(fd) != member.process:
+        raise RuntimeError(f"{member.unit}: recorded launcher process changed")
+
+
+def _launcher_member_state(member, fd, snapshot, state):
+    manager, fields = snapshot
+    group = member.cgroup[0]
+    pid = int(member.process.split(":")[0])
+    if (manager != member.manager or fields["InvocationID"] != member.invocation
+            or fields["ControlGroup"] != group or fields["ExecMainPID"] != pid
+            or fields["ExecMainStartTimestampMonotonic"] != member.started or member.started <= 0):
+        raise RuntimeError(f"{member.unit}: recorded launcher invocation or cgroup changed")
+    if fields["Job"] != [0, "/"] or type(fields["Job"][0]) is not int or fields["ControlPID"] != 0:
+        raise RuntimeError(f"{member.unit}: pending launcher job or control process")
+    phase = fields["ActiveState"], fields["SubState"]
+    if state == "live":
+        if (phase != ("active", "running") or fields["MainPID"] != pid
+                or fields["ExecMainExitTimestampMonotonic"] != 0):
+            raise RuntimeError(f"{member.unit}: launcher no longer running the recorded main process")
+        _launcher_live_process(member, fd, pid)
+    else:
+        if (phase not in (("inactive", "dead"), ("failed", "failed")) or fields["MainPID"] != 0
+                or fields["ExecMainExitTimestampMonotonic"] < member.started):
+            raise RuntimeError(f"{member.unit}: no final stop state for the recorded launcher process")
+        # RefuseManualStart also blocks systemd's D-Bus ActivationRequest.
+        # Reverse dependencies cover manager-driven starts; this is not a
+        # guarantee against noncooperating actors changing the unit/graph.
+        if (fields["Restart"] != "no" or fields["NRestarts"] != 0
+                or fields["RestartForceExitStatus"] != [[], []]
+                or fields["UnitFileState"] != "transient" or fields["NeedDaemonReload"] is not False
+                or fields["RefuseManualStart"] is not True
+                or any(fields[name] != [] for name in _LAUNCHER_ACTIVATORS)):
+            raise RuntimeError(f"{member.unit}: launcher relaunch fence not confirmed")
+        # Never consult /proc/<old PID> after exit; that number may be reused.
+        if not _launcher_pidfd_exited(fd, pid):
+            raise RuntimeError(f"{member.unit}: recorded launcher process is still live")
+
+
+def _observe_launcher_invocation(member, fd, runtime, state, before=None):
+    """Bracket the recursive population read with fresh exact manager state."""
+    try:
+        if before is None:
+            before = _launcher_unit_snapshot(runtime, member.unit)
+        _launcher_member_state(member, fd, before, state)
+        if _launcher_group_populated(member) != (state == "live"):
+            raise RuntimeError("unexpected recursive cgroup population")
+        after = _launcher_unit_snapshot(runtime, member.unit)
+        if before != after:
+            raise RuntimeError("launcher manager snapshot changed")
+        _launcher_member_state(member, fd, after, state)
+        if _launcher_group_populated(member) != (state == "live"):
+            raise RuntimeError("recursive cgroup population changed")
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f"{member.unit}: exact {state} launcher evidence unavailable: {error}") from error
+    return member, state
+
+
+@contextmanager
+def _pin_launcher_invocation(runtime, unit, admitted_pidfd):
+    # A future owner must supply the already-held live admission pidfd, not
+    # open a numeric PID taken from manager status. This routine never launches.
+    with ExitStack() as held:
+        fd = os.dup(admitted_pidfd)
+        held.callback(os.close, fd)
+        process = pinned_identity(fd)
+        before = _launcher_unit_snapshot(runtime, unit)
+        manager, fields = before
+        group = fields["ControlGroup"]
+        group_fd, _ = held.enter_context(_open_launcher_cgroup(unit, group))
+        info = os.fstat(group_fd)
+        member = _LauncherInvocation(unit, fields["InvocationID"], process, (group, info.st_dev, info.st_ino),
+                                     group_fd, manager, fields["ExecMainStartTimestampMonotonic"])
+        _observe_launcher_invocation(member, fd, runtime, "live", before)
+        yield member, fd
+
+
+def _require_launcher_pair(pair, runtime, state):
+    """Require both exact held invocations; unit status alone is never enough."""
+    if state not in ("live", "terminal"):
+        raise ValueError("invalid private launcher evidence state")
+    root = private_runtime(runtime)
+    namespace = pair.namespace
+    if (root.resolve(strict=True) != root or namespace.parent != root
+            or not re.fullmatch(r"dragon-launcher-[0-9a-f]{32}", namespace.name)):
+        raise RuntimeError("invalid recorded private launcher namespace")
+    info = namespace.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o700
+            or not os.path.samestat(info, os.fstat(pair.namespace_fd))):
+        raise RuntimeError("recorded private launcher namespace changed")
+    if pinned_identity(pair.compositor_fd) != pair.compositor:
+        raise RuntimeError("recorded launcher compositor changed")
+    backend, frontend = pair.elephant[0], pair.walker[0]
+    if (backend.unit == frontend.unit or backend.invocation == frontend.invocation
+            or backend.process.split(":")[0] == frontend.process.split(":")[0]
+            or backend.cgroup[0] == frontend.cgroup[0] or backend.cgroup[1:] == frontend.cgroup[1:]):
+        raise RuntimeError("invalid recorded launcher pair")
+    for member, fd in (pair.elephant, pair.walker):
+        group, device, inode = member.cgroup
+        if (not re.fullmatch(r"[0-9a-f]{32}", member.invocation)
+                or not re.fullmatch(r"[1-9][0-9]*:[0-9]+", member.process)
+                or not group.startswith("/") or group == "/" or ".." in Path(group).parts
+                or device < 0 or inode <= 0
+                or _observe_launcher_invocation(member, fd, runtime, state) != (member, state)):
+            raise RuntimeError(f"{member.unit}: exact {state} launcher invocation and cgroup not confirmed")
+        if state == "live":
+            if pinned_identity(fd) != member.process:
+                raise RuntimeError(f"{member.unit}: recorded launcher process changed")
+        else:
+            # The fd is the one bound to member.process while live. Do not
+            # reopen its numeric PID; it may already refer to another process.
+            os.fstat(fd)
+            if not exited(fd):
+                raise RuntimeError(f"{member.unit}: recorded launcher process is still live")
+    if state == "live":
+        for member, fd in (pair.elephant, pair.walker):
+            live(fd, member.unit)
+    else:
+        # Observing the second member can take long enough for systemd to
+        # remove the first member's group. Don't plan from that stale path.
+        for member, _ in (pair.elephant, pair.walker):
+            try:
+                if _launcher_group_populated(member):
+                    raise RuntimeError("group repopulated")
+            except (OSError, RuntimeError) as error:
+                raise RuntimeError(f"{member.unit}: terminal cgroup no longer confirmed: {error}") from error
+    live(pair.compositor_fd)
+
+
+_LAUNCHER_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _require_private_launcher_directory(info):
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o700):
+        raise RuntimeError("launcher directory is not private")
+
+
+@contextmanager
+def _open_launcher_runtime(root):
+    if root.anchor != "/" or ".." in root.parts or root == Path("/"):
+        raise RuntimeError("invalid private launcher runtime path")
+    with ExitStack() as opened:
+        fd = os.open("/", _LAUNCHER_DIRECTORY_FLAGS)
+        opened.callback(os.close, fd)
+        for part in root.parts[1:]:
+            fd = os.open(part, _LAUNCHER_DIRECTORY_FLAGS, dir_fd=fd)
+            opened.callback(os.close, fd)
+        _require_private_launcher_directory(os.fstat(fd))
+        yield fd
+
+
+@contextmanager
+def _launcher_replacement_namespace(pair, runtime):
+    """Reserve once; the yielded namespace fd is borrowed until context exit."""
+    # No caller until the private pair is approved. No activation or unlink:
+    # even a failed attempt after mkdir can leave an entry for manual review.
+    root = Path(runtime)
+    with _open_launcher_runtime(root) as root_fd, ExitStack() as held:
+        root_mount = _launcher_mount_id(root_fd)
+
+        def check_anchor():
+            with _open_launcher_runtime(root) as resolved:
+                if (not os.path.samestat(os.fstat(resolved), os.fstat(root_fd))
+                        or _launcher_mount_id(resolved) != root_mount):
+                    raise RuntimeError("private launcher runtime changed")
+
+        def check_entry(name, fd):
+            info = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+            _require_private_launcher_directory(info)
+            pinned = os.fstat(fd)
+            _require_private_launcher_directory(pinned)
+            if not os.path.samestat(info, pinned) or _launcher_mount_id(fd) != root_mount:
+                raise RuntimeError("private launcher namespace identity changed")
+            return info
+
+        _require_launcher_pair(pair, runtime, "terminal")
+        name = f"dragon-launcher-{secrets.token_hex(16)}"
+        if name == pair.namespace.name or not re.fullmatch(r"dragon-launcher-[0-9a-f]{32}", name):
+            raise RuntimeError("fresh private launcher namespace unavailable")
+        check_entry(pair.namespace.name, pair.namespace_fd)
+        check_anchor()
+        try:
+            os.mkdir(name, mode=0o700, dir_fd=root_fd)
+        except FileExistsError as error:
+            raise RuntimeError("fresh private launcher namespace unavailable") from error
+        # mkdir does not return an fd. Check the first observed entry against
+        # both the pin and the final lookup; this does not fence same-UID actors.
+        created = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+        _require_private_launcher_directory(created)
+        fd = os.open(name, _LAUNCHER_DIRECTORY_FLAGS, dir_fd=root_fd)
+        held.callback(os.close, fd)
+        if not os.path.samestat(created, check_entry(name, fd)):
+            raise RuntimeError("fresh private launcher namespace changed while pinning")
+        _require_launcher_pair(pair, runtime, "terminal")
+        check_entry(pair.namespace.name, pair.namespace_fd)
+        if os.listdir(fd):
+            raise RuntimeError("fresh private launcher namespace is not empty")
+        check_entry(name, fd)
+        check_anchor()
+        live(pair.compositor_fd)
+        yield _LauncherReservation(root / name, fd)
+
+
+def _launcher_private_popup(pair, runtime, connect):
+    # No caller until an approved immutable artifact supplies passive transport.
+    # Never pass the selected release's connect-to-toggle endpoint here.
+    _require_launcher_pair(pair, runtime, "live")
+    walker, fd = pair.walker
+    with connect(pair.namespace / "walker.sock") as connection:
+        require_launcher_peer(connection, int(walker.process.split(":")[0]), fd, "Walker")
+        _require_launcher_pair(pair, runtime, "live")
+        try:
+            deadline = time.monotonic() + 1
+            connection.settimeout(1)
+            connection.sendall(b"P")
+            connection.shutdown(socket.SHUT_WR)
+            for expected in (b"A", b""):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("popup dispatch timed out")
+                connection.settimeout(remaining)
+                if connection.recv(1) != expected:
+                    raise RuntimeError("invalid popup acknowledgment")
+            _require_launcher_pair(pair, runtime, "live")
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            raise RuntimeError("popup dispatch outcome uncertain; do not retry") from error
+
+
+def transient(name, kind, properties, args, *, wait, timer=(), environment=SESSION_ENV, path=SERVICE_PATH):
+    command = ["systemd-run", "--user", "--quiet", f"--unit={name}",
+               f"--service-type={kind}", "--expand-environment=no"]
+    command.extend(f"--property={prop}" for prop in properties)
+    command.extend(f"--timer-property={prop}" for prop in timer)
+    absent = [name for name in environment if name not in os.environ]
+    if absent:
+        command.append("--property=UnsetEnvironment=" + " ".join(absent))
+    command.extend(f"--setenv={name}={os.environ[name]}" for name in environment if name in os.environ)
+    if path is not None:
+        command.append(f"--setenv=PATH={path}")
+    if not wait:
+        command.append("--no-block")
+    elif not timer:
+        command.append("--collect")
+    subprocess.run([*command, "--", *map(str, args)], check=True, timeout=12)
+
+
+def exited(fd):
+    poll = select.poll()
+    poll.register(fd, select.POLLIN)
+    return bool(poll.poll(0))
+
+
+def live(fd, label="compositor"):
+    if exited(fd):
+        raise RuntimeError(f"{label} has already exited")
+
+
+def notify_ready():
+    target = os.environ["NOTIFY_SOCKET"]
+    if target.startswith("@"):
+        target = "\0" + target[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notification:
+        notification.sendto(b"READY=1", target)
+
+
+def refuse_known_incumbent(role):
+    name = IDLE_LEGACY if role == "idle" else LEGACY[role]
+    activators = ("WantedBy", "RequiredBy", "BoundBy", "UpheldBy", "TriggeredBy")
+    result, states = unit_properties(name, "LoadState", "ActiveState", "UnitFileState",
+                                     "Job", *activators)
+    missing = states.get("LoadState") == "not-found"
+    quiet = states.get("ActiveState") in ("inactive", "failed")
+    not_enabled = states.get("UnitFileState") in ("", "static", "disabled", "masked", "masked-runtime")
+    if (not quiet or states.get("Job") or any(states.get(prop) for prop in activators)
+            or (not missing and (result.returncode
+                                 or states.get("LoadState") not in ("loaded", "masked")
+                                 or not not_enabled))):
+        raise RuntimeError(f"{name} is not provably quiescent; approved cutover required")
+    if role == "workspace":
+        for process in Path("/proc").iterdir():
+            if not process.name.isdecimal():
+                continue
+            try:
+                if process.stat().st_uid != os.getuid():
+                    continue
+                exe = os.readlink(process / "exe").removesuffix(" (deleted)")
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            if Path(exe).name == "workspace-indicator":
+                raise RuntimeError("existing workspace indicator requires approved cutover")
+    if role == "idle":
+        for process in Path("/proc").iterdir():
+            if not process.name.isdecimal():
+                continue
+            try:
+                if process.stat().st_uid == os.getuid() and (process / "comm").read_text().strip() == "hypridle":
+                    raise RuntimeError("existing hypridle process requires approved cutover (not changed)")
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+
+
+def submit_worker(role, anchor, expected=None):
+    name = f"dragon-output-{role}-{secrets.token_hex(16)}.service"
+    properties = [f"BindsTo={anchor}", f"After={anchor}", "KillMode=control-group",
+                  "TimeoutStopSec=10s", "UMask=0077"]
+    command = [BIN / "dragon-session-outputs", "run", role]
+    if role == "idle":
+        transient(name, "notify", [*properties, "NotifyAccess=main", "TimeoutStartSec=8s", "Restart=no"],
+                  [*command, expected], wait=False)
+    else:
+        transient(name, "exec", [*properties, "Restart=on-failure", "RestartSec=2s"], command, wait=False)
+    return name
+
+
+def run_idle(values, expected):
+    fd = compositor_fd(values)
+    try:
+        if pinned_identity(fd) != expected:
+            raise RuntimeError("compositor process changed before idle worker startup")
+        # Use the legacy cooperative lock too, including across anchor teardown.
+        lock = os.open(Path(values[0]) / "dragon-hypridle.lock",
+                       os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            info = os.fstat(lock)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() \
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
+                raise ValueError("unexpected idle worker lock")
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            refuse_known_incumbent("idle")
+            config_home = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+            config = config_home / "dragon/hypridle-host.conf"
+            try:
+                config.lstat()
+            except FileNotFoundError:
+                config = config_home / "hypr/hypridle.conf"
+            if not config.is_file() or not os.access(config, os.R_OK) or not config.stat().st_size:
+                raise ValueError(f"missing or unreadable idle configuration: {config}")
+            live(fd)
+            child = subprocess.Popen(["hypridle", "-c", str(config)], pass_fds=(lock,))
+            # Popen confirms exec, not that the daemon has parsed the config
+            # or registered its Wayland idle listeners. systemd owns the cgroup.
+            child_fd = os.pidfd_open(child.pid)
+            try:
+                poll = select.poll()
+                poll.register(child_fd, select.POLLIN)
+                poll.register(fd, select.POLLIN)
+                live(fd)
+                if child.poll() is not None:
+                    raise RuntimeError("hypridle exited before start was confirmed")
+                notify_ready()
+                if fd not in dict(poll.poll()):
+                    raise RuntimeError(f"hypridle exited (status {child.wait()})")
+            finally:
+                os.close(child_fd)
+        finally:
+            os.close(lock)
+    finally:
+        os.close(fd)
+
+
+def idle_worker_state(name, anchor):
+    result, states = unit_properties(name, "LoadState", "ActiveState", "SubState", "Transient", "BindsTo", "Job")
+    load = states.get("LoadState")
+    active = states.get("ActiveState")
+    if load == "not-found" and active == "inactive" and not states.get("Job"):
+        return "gone"
+    if result.returncode or load != "loaded" or states.get("Transient") != "yes" \
+            or states.get("BindsTo") != anchor:
+        raise RuntimeError(f"cannot verify ownership of {name}; no replacement or stop authorized")
+    if states.get("Job") or active in ("activating", "deactivating", "reloading"):
+        return "pending"
+    if active == "active" and states.get("SubState") == "running":
+        return "on"
+    if active in ("failed", "inactive"):
+        return "failed"
+    raise RuntimeError(f"idle worker state is unconfirmed ({active}); no changes authorized")
+
+
+def idle_request(operation, anchor, owned, uncertain, fd):
+    if "idle" in uncertain:
+        raise RuntimeError("idle start submission unconfirmed; no stop or replacement authorized")
+    name = owned.get("idle")
+    status = idle_worker_state(name, anchor) if name else "off"
+    if status == "off":
+        refuse_known_incumbent("idle")
+    if operation == "idle-status":
+        return "failed" if status == "gone" else status
+    if status == "pending" or (status == "on" and operation == "idle-start"):
+        return status
+    if status in ("on", "failed"):
+        live(fd)
+        stop_worker(name)
+    if name:
+        del owned["idle"]
+    if status == "on":
+        refuse_known_incumbent("idle")
+        return "off"
+    if status in ("failed", "gone"):
+        refuse_known_incumbent("idle")
+    expected = pinned_identity(fd)
+    try:
+        owned["idle"] = submit_worker("idle", anchor, expected)
+    except subprocess.SubprocessError as error:
+        uncertain.add("idle")
+        raise RuntimeError("idle start submission unconfirmed; no stop or replacement authorized") from error
+    if operation == "idle-toggle":
+        # Give interactive feedback when the provider exec is confirmed promptly.
+        # Startup is always nonblocking, and slow starts aren't reported as on.
+        deadline = time.monotonic() + 2
+        poll = select.poll()
+        poll.register(fd, select.POLLIN)
+        while True:
+            status = idle_worker_state(owned["idle"], anchor)
+            live(fd)
+            if status != "pending":
+                return "failed" if status == "gone" else status
+            if time.monotonic() >= deadline:
+                break
+            if poll.poll(150):
+                raise RuntimeError("compositor exited before idle start was confirmed")
+    return "pending"
+
+
+def clipboard_helpers():
+    helpers = runpy.run_path(str(BIN / "dragon-clipboard-session"))
+    if helpers.get("CLIPBOARD_PREFIX") != CLIPBOARD_PREFIX:
+        raise RuntimeError("managed clipboard helper is not installed; no legacy fallback")
+    return helpers
+
+
+def refuse_clipboard_incumbents(helpers, own):
+    for command in (("list-unit-files", "--no-legend", "--no-pager"),
+                    ("list-units", "--all", "--plain", "--no-legend", "--no-pager")):
+        result = ctl(*command, check=True, capture_output=True, text=True)
+        for line in result.stdout.splitlines():
+            if line.strip() and helpers["conflicting_unit"](line.split()[0], own):
+                raise RuntimeError(f"conflicting clipboard unit {line.split()[0]}; approved cutover required")
+    activators = ("WantedBy", "RequiredBy", "BoundBy", "UpheldBy", "TriggeredBy")
+    properties = ("Id", "LoadState", "ActiveState", "UnitFileState", "Job", "Transient",
+                  "NeedDaemonReload", "MainPID", "ControlGroup", "DropInPaths", *activators)
+    for unit in helpers["UNITS"].values():
+        result, states = unit_properties(unit, *properties, include_empty=True)
+        file_states = {"not-found": ("",), "loaded": ("static", "disabled"),
+                       "masked": ("masked", "masked-runtime")}
+        if (not set(properties).issubset(states) or states["Id"] != unit
+                or (result.returncode and not (result.returncode == 4 and states["LoadState"] == "not-found"))
+                or states["UnitFileState"] not in file_states.get(states["LoadState"], ())
+                or states["ActiveState"] != "inactive" or states["Transient"] != "no"
+                or states["NeedDaemonReload"] != "no" or states["MainPID"] != "0"
+                or states["Job"] not in ("", "0")
+                or any(states[prop] for prop in ("ControlGroup", "DropInPaths", *activators))):
+            raise RuntimeError(f"{unit} is not provably quiescent; approved clipboard cutover required")
+
+
+def clipboard_gate(name):
+    return "\0" + name.removesuffix(".service")
+
+
+def run_clipboard(values, name, expected):
+    helpers = clipboard_helpers()
+    with ExitStack() as stack:
+        fd = compositor_fd(values)
+        stack.callback(os.close, fd)
+        if pinned_identity(fd) != expected:
+            raise RuntimeError("compositor process changed before clipboard startup")
+        with helpers["clipboard_lock"](values[0], "control"):
+            locks = {role: stack.enter_context(helpers["clipboard_lock"](values[0], role))
+                     for role in helpers["UNITS"]}
+            refuse_clipboard_incumbents(helpers, name)
+            commands = helpers["provider_commands"]()
+            helpers["check_processes"]()
+            # No provider can run unless the owner got a successful submission
+            # reply and released this exact worker. Lost replies close the gate.
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as gate:
+                gate.settimeout(8)
+                gate.connect(clipboard_gate(name))
+                if peer(gate)[1] != os.getuid() or gate.recv(16) != b"start":
+                    raise RuntimeError("clipboard submission was not confirmed by its compositor owner")
+        os.environ["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+        poll = select.poll()
+        poll.register(fd, select.POLLIN)
+        children = {}
+        for role, (binary, argv) in commands.items():
+            live(fd)
+            child = subprocess.Popen(argv, executable=binary, pass_fds=(locks[role],))
+            child_fd = os.pidfd_open(child.pid)
+            stack.callback(os.close, child_fd)
+            poll.register(child_fd, select.POLLIN)
+            children[child_fd] = (role, child)
+        live(fd)
+        if any(child.poll() is not None for _, child in children.values()):
+            raise RuntimeError("clipboard provider exited before start was confirmed")
+        # Exec confirmation only. Native Wayland/Clipse readiness is not proven.
+        notify_ready()
+        events = dict(poll.poll())
+        if fd in events:
+            return
+        role, child = children[next(iter(events))]
+        # MainPID exit tears down the entire service cgroup, including
+        # already started siblings and any in-flight wl-store children.
+        raise RuntimeError(f"clipboard {role} provider exited (status {child.wait()})")
+
+
+def bound_service_state(name, anchor):
+    properties = ("Id", "LoadState", "ActiveState", "SubState", "Transient", "BindsTo",
+                  "Job", "MainPID", "ControlGroup", "DropInPaths", "NeedDaemonReload")
+    result, states = unit_properties(name, *properties, include_empty=True)
+    if set(properties).issubset(states) and states["Id"] == name:
+        if (result.returncode in (0, 4) and states["LoadState"] == "not-found"
+                and states["ActiveState"] == "inactive" and states["Transient"] == "no"
+                and states["MainPID"] == "0" and states["Job"] in ("", "0") and not states["ControlGroup"]):
+            return "gone", 0
+        if (not result.returncode and states["LoadState"] == "loaded" and states["Transient"] == "yes"
+                and states["BindsTo"] == anchor and states["MainPID"].isdecimal()
+                and not states["DropInPaths"] and states["NeedDaemonReload"] == "no"):
+            pid = int(states["MainPID"])
+            if states["Job"] in ("", "0"):
+                if states["ActiveState"] == "active" and states["SubState"] == "running" and pid > 0:
+                    return "on", pid
+                if states["ActiveState"] in ("inactive", "failed") and not pid and not states["ControlGroup"]:
+                    return "stopped", 0
+            return "pending", pid
+    raise RuntimeError(f"cannot verify ownership of {name}; no change authorized")
+
+
+def stop_clipboard(name, anchor):
+    status, _ = bound_service_state(name, anchor)
+    if status in ("gone", "stopped"):
+        return
+    if status == "pending":
+        raise RuntimeError("clipboard group is still transitioning; no stop or replacement authorized")
+    ctl("stop", name, check=True, capture_output=True, text=True)
+    if bound_service_state(name, anchor)[0] not in ("gone", "stopped"):
+        raise RuntimeError("clipboard stop not confirmed")
+
+
+def orbit_scene():
+    config = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+    if not config.is_absolute() or ".." in config.parts:
+        raise ValueError("XDG_CONFIG_HOME must be absolute without parent traversal")
+
+    def require_file(path):
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or not info.st_size or not os.access(path, os.R_OK):
+            raise ValueError(f"missing or unreadable regular Quiet Orbit input: {path}")
+        return path
+
+    current = config / "current"
+    with os.fdopen(os.open(current / ".theme-bootstrap.lock",
+                           os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise ValueError("unsafe theme publication lock")
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        selection = current / "theme"
+        snapshots = current / ".theme-snapshots"
+        if not selection.is_symlink() or snapshots.resolve(strict=True) != snapshots \
+                or any(path.name.startswith(".recovery-") for path in snapshots.iterdir()):
+            raise ValueError("no committed Quiet Orbit theme generation; inspect theme-bootstrap state")
+        generation = selection.resolve(strict=True)
+        if generation.parent.parent != snapshots or not generation.is_dir() \
+                or not Path(require_file(generation.parent / "source").read_text()).is_absolute():
+            raise ValueError("Quiet Orbit requires a retained managed theme generation")
+        colors = require_file(config / "hypr/colors-theme.lua").read_bytes()
+        if require_file(current / ".published-palette").read_text() != hashlib.sha256(colors).hexdigest():
+            raise ValueError("theme publication does not match the committed palette")
+        scene = require_file(config / "quiet-orbit/orbit.plm")
+        require_file(scene.with_suffix(".luau"))
+        palette = require_file(scene.with_name("palette.plm"))
+        rendered = generation / "quiet-orbit-palette.plm"
+        # Older retained generations are rendered during selection without
+        # rewriting their snapshots; the published import is still required.
+        if (rendered.exists() or rendered.is_symlink()) and require_file(rendered).read_bytes() != palette.read_bytes():
+            raise ValueError("Quiet Orbit import does not match the selected generation")
+    if not Path(ORBIT_BINARY).is_file() or not os.access(ORBIT_BINARY, os.X_OK):
+        raise ValueError(f"missing selected Pleamar provider: {ORBIT_BINARY}")
+    version = subprocess.run(["hyprctl", "version", "-j"], check=True, capture_output=True, text=True, timeout=5)
+    data = json.loads(version.stdout)
+    raw = data.get("version") if isinstance(data, dict) else None
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", raw) if isinstance(raw, str) else None
+    if match is None or tuple(map(int, match.groups())) < (0, 57, 2):
+        raise ValueError("Hyprland >=0.57.2 with native Lua is required")
+    return scene
+
+
+def refuse_orbit_incumbents(runtime, own=None):
+    refuse_fixed_service(ORBIT_LEGACY)
+    pattern = f"{ORBIT_PREFIX}*.service"
+    for command in (("list-unit-files",), ("list-units", "--all", "--plain")):
+        result = ctl(*command, "--no-legend", "--no-pager", ORBIT_LEGACY, pattern,
+                     check=True, capture_output=True, text=True)
+        for line in result.stdout.splitlines():
+            if line.strip() and line.split()[0] != own:
+                raise RuntimeError(f"conflicting Quiet Orbit unit {line.split()[0]}; approved cutover required")
+    # Only use discovered endpoints to veto launch, never to grant ownership.
+    roots = {Path(runtime) / "pleamar"}
+    if sockets := os.environ.get("PLEAMAR_SOCKETS"):
+        roots.add(Path(sockets))
+    for root in roots:
+        try:
+            entries = list(root.iterdir())
+        except FileNotFoundError:
+            continue
+        for path in entries:
+            if path.name != "orbit.sock" and not re.fullmatch(r"orbit-[0-9]+\.sock", path.name):
+                continue
+            try:
+                if not stat.S_ISSOCK(path.lstat().st_mode):
+                    raise RuntimeError(f"unexpected Quiet Orbit endpoint {path}; preserve it for approved cutover")
+                with connect_stream(path):
+                    raise RuntimeError(f"existing Quiet Orbit endpoint {path}; approved cutover required")
+            except (FileNotFoundError, ConnectionRefusedError):
+                pass  # Leave stale sockets alone; the managed endpoint is private.
+
+
+def orbit_request(operation, values, anchor, owned, uncertain, fd):
+    if "orbit" in uncertain:
+        raise RuntimeError("previous Quiet Orbit operation unconfirmed; no replacement authorized")
+    name = owned.get("orbit")
+    if not name and operation == "orbit-start":
+        refuse_orbit_incumbents(values[0])
+        orbit_scene()
+        expected = pinned_identity(fd)
+        name = f"{ORBIT_PREFIX}{secrets.token_hex(16)}.service"
+        directory = name.removesuffix(".service")
+        if os.path.lexists(Path(values[0]) / directory):
+            raise RuntimeError("unexpected Quiet Orbit runtime directory; no start authorized")
+        live(fd)
+        try:
+            transient(name, "exec",
+                      [f"BindsTo={anchor}", f"After={anchor}", "KillMode=control-group", "TimeoutStopSec=5s",
+                       "Restart=on-failure", "RestartSec=2s", "StartLimitIntervalSec=60s", "StartLimitBurst=3",
+                       "UMask=0077", "RuntimeDirectoryMode=0700",
+                       f"RuntimeDirectory={directory}", "CollectMode=inactive-or-failed"],
+                      [BIN / "dragon-session-outputs", "orbit-run", name, expected],
+                      wait=False, environment=(*SESSION_ENV, "PLEAMAR_SOCKETS"))
+        except (OSError, subprocess.SubprocessError) as error:
+            uncertain.add("orbit")
+            raise RuntimeError("Quiet Orbit start submission unconfirmed; no replacement authorized") from error
+        owned["orbit"] = name
+        return "ok"
+    if not name:
+        if operation == "orbit-peek":
+            raise RuntimeError("no recorded Quiet Orbit scene")
+        return "orbit:unrecorded" if operation == "orbit-status" else "ok"
+    status, pid = bound_service_state(name, anchor)
+    if operation == "orbit-status":
+        return f"orbit:{name}:{status}"
+    if operation == "orbit-start" or (operation == "orbit-reload" and status in ("gone", "stopped")):
+        return "ok"
+    if status != "on":
+        raise RuntimeError("recorded Quiet Orbit scene is not running; no change authorized")
+    if operation == "orbit-peek":
+        endpoint = Path(values[0]) / name.removesuffix(".service") / "orbit.sock"
+        with connect_stream(endpoint) as connection:
+            if peer(connection)[:2] != (pid, os.getuid()):
+                raise RuntimeError("Quiet Orbit socket is not served by the recorded unit")
+            live(fd)
+            connection.sendall(b"emit peek\n")
+    else:
+        refuse_orbit_incumbents(values[0], name)
+        orbit_scene()  # Do not interrupt a running scene if its replacement inputs are missing.
+        live(fd)
+        try:
+            # Type=exec confirms the wrapper's exec before it requests
+            # admission here, so this does not wait on our own reply.
+            ctl("try-restart", name, check=True, capture_output=True, text=True)
+        except (OSError, subprocess.SubprocessError) as error:
+            uncertain.add("orbit")
+            raise RuntimeError("Quiet Orbit restart unconfirmed; no replacement authorized") from error
+    return "ok"
+
+
+def run_orbit(values, name, expected):
+    fd = compositor_fd(values)
+    try:
+        if pinned_identity(fd) != expected:
+            raise RuntimeError("compositor process changed before Quiet Orbit startup")
+        owner_request("orbit-admit", values, name, expected)
+        refuse_orbit_incumbents(values[0], name)
+        scene = orbit_scene()
+        sockets = Path(values[0]) / name.removesuffix(".service")
+        info = sockets.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("private Quiet Orbit runtime directory is unavailable")
+        os.environ.update(PLEAMAR_SOCKETS=str(sockets), PLEAMAR_NO_RELAUNCH="1")
+        os.environ.pop("WAYLAND_SOCKET", None)
+        live(fd)
+        os.execv(ORBIT_BINARY, ["pleamar", str(scene)])
+    finally:
+        os.close(fd)
+
+
+def hokum_command(operation, pid, child_fd, compositor):
+    return [HOKUM_BINARY, "notifications", operation, str(pid), str(child_fd), str(compositor)]
+
+
+def hokum_control(operation, pid, child_fd, compositor):
+    result = subprocess.run(hokum_command(operation, pid, child_fd, compositor),
+                            pass_fds=(child_fd, compositor), capture_output=True, text=True, timeout=6)
+    if result.returncode == 3:  # No owner, not an activation request.
+        return False
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or "owned Hokum operation not acknowledged")
+    return True
+
+
+def release_hokum(lease):
+    if lease:
+        os.close(lease.pop("fd"))
+        if child := lease.pop("child"):
+            os.close(child[1])
+        lease.clear()
+
+
+def register_hokum(connection, lease, invocation, child_pid=None):
+    if not isinstance(invocation, str) or not re.fullmatch(r"[0-9a-f]{32}", invocation):
+        raise ValueError("invalid Hokum invocation")
+    pid = peer(connection)[0]
+    result, states = unit_properties(HOKUM_UNIT, "Id", "Type", "MainPID", "InvocationID")
+    if result.returncode or states != dict(Id=HOKUM_UNIT, Type="notify", MainPID=str(pid), InvocationID=invocation):
+        raise RuntimeError("request did not come from the managed Hokum activation unit's main process")
+    if child_pid is None:
+        if lease and not exited(lease["fd"]):
+            raise RuntimeError("a live Hokum supervisor is already registered; no adoption")
+        release_hokum(lease)
+        fd, = struct.unpack("i", connection.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD, 4))
+        lease.update(pid=pid, fd=fd, invocation=invocation, child=None)
+        return
+    if (not lease or (lease["pid"], lease["invocation"]) != (pid, invocation)
+            or exited(lease["fd"]) or lease["child"] is not None):
+        raise RuntimeError("Hokum child registration does not match the admitted supervisor")
+    if type(child_pid) is not int or child_pid <= 1:
+        raise ValueError("invalid Hokum child PID")
+    fd = os.pidfd_open(child_pid)
+    try:
+        process = Path(f"/proc/{child_pid}")
+        fields = (process / "stat").read_text().rpartition(") ")[2].split()
+        if (fields[1] != str(pid) or os.readlink(process / "exe") != HOKUM_BINARY
+                or exited(fd) or exited(lease["fd"])):
+            raise RuntimeError("Hokum child is not the admitted supervisor's pinned provider")
+    except BaseException:
+        os.close(fd)
+        raise
+    lease["child"] = (child_pid, fd)
+
+
+def hokum_owner_operation(operation, lease, compositor):
+    if operation == "hokum-verify":
+        return  # The request has already been bound to this live controller.
+    if lease and not exited(lease["fd"]) and lease["child"] and not exited(lease["child"][1]):
+        verb = "reload-owned" if operation == "hokum-reload" else "check-owned"
+        if hokum_control(verb, *lease["child"], compositor):
+            return
+    else:
+        # This query cannot activate or address another notification server.
+        reply = subprocess.run(["busctl", "--user", "call", "org.freedesktop.DBus",
+                                "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+                                "s", "org.freedesktop.Notifications"], check=True, timeout=3,
+                               capture_output=True, text=True).stdout.strip()
+        if reply != "b false":
+            raise RuntimeError("notification owner is not registered to this compositor; no change authorized")
+    if operation != "hokum-reload":
+        raise RuntimeError("owned Hokum is not serving notifications")
+
+
+def run_hokum(values, invocation):
+    # The fixed service is only a D-Bus entrypoint. Neither a manager name nor
+    # an imported Wayland string grants the service a compositor lifetime.
+    with ExitStack() as stack:
+        compositor = compositor_fd(values)
+        stack.callback(os.close, compositor)
+        expected = pinned_identity(compositor)
+        controller = owner_request("hokum-admit", values, expected, invocation,
+                                   hokum_bus_address(values), pin_peer=True)
+        stack.callback(os.close, controller)
+        live(compositor)
+        if exited(controller):
+            raise RuntimeError("Hokum compositor controller has exited")
+        env = os.environ.copy()
+        env.pop("WAYLAND_SOCKET", None)
+        env.pop("NOTIFY_SOCKET", None)
+        child = subprocess.Popen([HOKUM_PREPARE, "--exec"], env=env)
+        child_fd = os.pidfd_open(child.pid)
+        stack.callback(os.close, child_fd)
+        # The watcher subscribes before checking ownership and keeps the same
+        # bus connection afterwards. Losing the name or bus ends this cgroup.
+        watch = subprocess.Popen(hokum_command("watch-owned", child.pid, child_fd, compositor),
+                                 pass_fds=(child_fd, compositor), stdout=subprocess.PIPE, env=env)
+        pipe = stack.enter_context(watch.stdout)
+        watch_fd = os.pidfd_open(watch.pid)
+        stack.callback(os.close, watch_fd)
+        poll = select.poll()
+        for fd in (compositor, controller, child_fd, watch_fd, pipe.fileno()):
+            poll.register(fd, select.POLLIN)
+        events = dict(poll.poll())
+        if set(events) == {pipe.fileno()} and os.read(pipe.fileno(), 6) == b"ready\n":
+            poll.unregister(pipe.fileno())
+            owner_request("hokum-register", values, expected, invocation, child.pid)
+            if not (events := dict(poll.poll(0))):
+                notify_ready()
+                events = dict(poll.poll())
+        if compositor not in events and controller not in events:
+            raise RuntimeError("Hokum provider or notification name watch ended; inspect the user journal")
+        # Returning exits the service's main process. systemd drains this
+        # invocation's cgroup without a StopUnit against the shared name.
+
+
+def hokum_bus_address(values):
+    return os.environ.get("DBUS_SESSION_BUS_ADDRESS") or f"unix:path={values[0]}/bus"
+
+
+def clipboard_request(operation, anchor, owned, uncertain, fd):
+    if "clipboard" in uncertain:
+        raise RuntimeError("previous clipboard operation unconfirmed; no replacement authorized")
+    name = owned.get("clipboard")
+    helpers = clipboard_helpers()
+    helpers["provider_commands"]()
+    if operation == "clipboard-check" or (operation == "clipboard-start" and name):
+        if not name or bound_service_state(name, anchor)[0] != "on":
+            raise RuntimeError("recorded clipboard group is not running; inspect its journal")
+        return
+    refuse_clipboard_incumbents(helpers, name)
+    if name:
+        if bound_service_state(name, anchor)[0] == "pending":
+            raise RuntimeError("clipboard group is still transitioning; no stop or replacement authorized")
+        live(fd)
+        uncertain.add("clipboard")
+        stop_clipboard(name, anchor)
+        del owned["clipboard"]
+        uncertain.remove("clipboard")
+    expected = pinned_identity(fd)
+    name = f"{CLIPBOARD_PREFIX}{secrets.token_hex(16)}.service"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+        listener.bind(clipboard_gate(name))
+        listener.listen(1)
+        listener.settimeout(8)
+        live(fd)
+        try:
+            transient(name, "notify",
+                      [f"BindsTo={anchor}", f"After={anchor}", "NotifyAccess=main",
+                       "KillMode=control-group", "SendSIGKILL=yes", "ExitType=main",
+                       "TimeoutStartSec=10s", "TimeoutStopSec=10s", "Restart=no",
+                       "CollectMode=inactive-or-failed", "UMask=0077"],
+                      [BIN / "dragon-session-outputs", "clipboard-run", name, expected], wait=False)
+        except (OSError, subprocess.SubprocessError) as error:
+            uncertain.add("clipboard")
+            raise RuntimeError("clipboard submission unconfirmed; start gate closed, no replacement authorized") from error
+        owned["clipboard"] = name
+        try:
+            connection, _ = listener.accept()
+        except TimeoutError as error:
+            raise RuntimeError("clipboard worker did not request admission; start gate closed (inspect its journal)") from error
+        with connection:
+            pid, uid, _ = peer(connection)
+            if uid != os.getuid() or pid <= 0 or bound_service_state(name, anchor) != ("pending", pid):
+                raise RuntimeError("cannot verify clipboard worker requesting startup; start gate closed")
+            live(fd)
+            connection.sendall(b"start")
+
+
+def applet_process_present(binary, proc=Path("/proc"), *, exclude=None):
+    for process in proc.iterdir():
+        if not process.name.isdecimal() or process.name == str(exclude):
+            continue
+        try:
+            if process.stat().st_uid != os.getuid():
+                continue
+            if (process / "comm").read_text(errors="replace").rstrip("\n") == binary:
+                return True
+            argv = [os.fsdecode(arg) for arg in (process / "cmdline").read_bytes().split(b"\0") if arg]
+            if argv and Path(argv[0]).name == binary:
+                return True
+            # The distro udiskie entry point is a Python script. An explicit
+            # interpreter invocation need not have udiskie in comm or argv[0].
+            if binary == "udiskie" and argv and re.fullmatch(r"python(?:[0-9.]+)?", Path(argv[0]).name):
+                script = next((arg for arg in argv[1:] if not arg.startswith("-")), "")
+                if Path(script).name == binary:
+                    return True
+            try:
+                exe = os.readlink(process / "exe").removesuffix(" (deleted)")
+            except PermissionError:
+                continue  # comm and argv are still visible for non-dumpable processes.
+            if Path(exe).name == binary:
+                return True
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    return False
+
+
+def refuse_fixed_service(fixed):
+    properties = ("Id", "LoadState", "ActiveState", "UnitFileState", "Job", "Transient",
+                  "NeedDaemonReload", "MainPID", "ControlGroup", "FragmentPath", "DropInPaths",
+                  "WantedBy", "RequiredBy", "BoundBy", "UpheldBy", "TriggeredBy")
+    result, states = unit_properties(fixed, *properties, include_empty=True)
+    absent = dict.fromkeys(properties, "")
+    absent.update(Id=fixed, LoadState="not-found", ActiveState="inactive", Transient="no",
+                  NeedDaemonReload="no", MainPID="0", Job=states.get("Job"))
+    if result.returncode not in (0, 4) or states.get("Job") not in ("", "0") or states != absent:
+        raise RuntimeError(f"{fixed} is not provably absent; approved cutover required")
+
+
+@contextmanager
+def wallpaper_plan(generation, mode, color):
+    config = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+    current = config / "current"
+    snapshots = current / ".theme-snapshots"
+    with os.fdopen(os.open(current / ".theme-bootstrap.lock",
+                           os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise ValueError("unsafe theme publication lock")
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+        def regular(path):
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or not info.st_size:
+                raise ValueError(f"missing or unsafe wallpaper publication: {path}")
+            return path.read_bytes()
+
+        selection = current / "theme"
+        if (not selection.is_symlink() or snapshots.resolve(strict=True) != snapshots
+                or any(path.name.startswith(".recovery-") for path in snapshots.iterdir())):
+            raise ValueError("wallpaper requires a committed managed theme, without pending recovery")
+        ready = selection.resolve(strict=True)
+        if (str(ready) != generation or ready.parent.parent != snapshots or not ready.is_dir()
+                or not Path(os.fsdecode(regular(ready.parent / "source"))).is_absolute()):
+            raise ValueError("wallpaper request does not match the current managed theme generation")
+        theme = runpy.run_path(str(BIN / "theme-bootstrap"))
+        colors = regular(config / "hypr/colors-theme.lua")
+        render, read_palette = theme.get("lua_palette"), theme.get("palette")
+        if not callable(render) or not callable(read_palette):
+            raise RuntimeError("installed theme engine cannot verify the wallpaper generation")
+        if (render(read_palette(ready / "hyprland-palette.conf")) != colors
+                or regular(current / ".published-palette") != hashlib.sha256(colors).hexdigest().encode()):
+            raise ValueError("wallpaper theme palette is stale or does not match its generation")
+        background = current / "background"
+        if os.path.lexists(background):
+            if not background.is_symlink():
+                raise ValueError("current/background is personal, not an owned selection link")
+            image = background.resolve(strict=True)
+            if not image.is_file() or not os.access(image, os.R_OK):
+                raise ValueError("current background is not a readable image")
+            if mode not in ("stretch", "fit", "fill", "center", "tile", "solid_color"):
+                raise ValueError(f"unsupported swaybg image mode: {mode}")
+            args = ["-i", str(image), "-m", mode]
+        else:
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                raise ValueError("swaybg fallback color must be #RRGGBB")
+            args = ["--color", color]
+        provider = WALLPAPER_BINARY.stat()
+        if not stat.S_ISREG(provider.st_mode) or not os.access(WALLPAPER_BINARY, os.X_OK):
+            raise ValueError(f"required swaybg provider is unavailable: {WALLPAPER_BINARY}")
+        # Hold the reader lock through renderer exec, not just selection lookup.
+        yield args, provider
+
+
+def require_quiet_wallpaper_unit(name):
+    empty = ("ControlGroup", "DropInPaths", "WantedBy", "RequiredBy", "BoundBy", "UpheldBy", "TriggeredBy")
+    fields = ("Id", "LoadState", "ActiveState", "UnitFileState", "Transient",
+              "NeedDaemonReload", "Job", "MainPID", *empty)
+    result, state = unit_properties(name, *fields, include_empty=True)
+    allowed = {"not-found": ("",), "loaded": ("static", "disabled"),
+               "masked": ("masked", "masked-runtime")}
+    if (not set(fields).issubset(state) or state["Id"] != name
+            or (result.returncode and not (result.returncode == 4 and state["LoadState"] == "not-found"))
+            or state["UnitFileState"] not in allowed.get(state["LoadState"], ())
+            or state["ActiveState"] != "inactive" or state["Transient"] != "no"
+            or state["NeedDaemonReload"] != "no" or state["Job"] not in ("", "0")
+            or state["MainPID"] != "0" or any(state[key] for key in empty)):
+        raise RuntimeError(f"{name} is not provably quiescent; approved cutover required")
+
+
+def refuse_wallpaper_incumbents(own=None, pid=None):
+    require_quiet_wallpaper_unit(WALLPAPER_FIXED)
+    discovered = set()
+    for command in (("list-unit-files",), ("list-units", "--all", "--plain")):
+        listing = ctl(*command, "--no-pager", "--no-legend",
+                      f"{WALLPAPER_PREFIX}*.service", "*swaybg*", "*swww*",
+                      check=True, capture_output=True, text=True)
+        for line in listing.stdout.splitlines():
+            if line.strip():
+                discovered.add(line.split()[0])
+    for name in sorted(discovered - {own}):
+        if name.startswith(WALLPAPER_PREFIX):
+            raise RuntimeError(f"conflicting wallpaper unit {name}; approved cutover required")
+        # An installed but quiescent optional service is not a running owner.
+        require_quiet_wallpaper_unit(name)
+    for process in ("swaybg", "swww-daemon"):
+        if applet_process_present(process, exclude=pid):
+            raise RuntimeError(f"existing {process} process; approved cutover required")
+
+
+def wallpaper_invocation(name, anchor, pid, *, launching=False):
+    fields = ("Id", "LoadState", "ActiveState", "SubState", "Transient", "BindsTo",
+              "Job", "MainPID", "ControlGroup", "DropInPaths", "NeedDaemonReload", "InvocationID")
+    result, state = unit_properties(name, *fields, include_empty=True)
+    active = state.get("ActiveState"), state.get("SubState")
+    if (result.returncode or not set(fields).issubset(state)
+            or state["Id"] != name or state["LoadState"] != "loaded" or state["Transient"] != "yes"
+            or state["BindsTo"] != anchor or state["MainPID"] != str(pid)
+            or not state["ControlGroup"].endswith("/" + name)
+            or state["DropInPaths"] or state["NeedDaemonReload"] != "no"
+            or (not launching and state["Job"] not in ("", "0"))
+            or (active != ("active", "running") and not (launching and active == ("activating", "start")))
+            or not re.fullmatch(r"(?!0{32})[0-9a-f]{32}", state["InvocationID"])):
+        raise RuntimeError(f"cannot verify the exact wallpaper invocation of {name}")
+    return state["InvocationID"]
+
+
+def wallpaper_gate(name):
+    return "\0" + name.removesuffix(".service")
+
+
+def run_wallpaper(values, name, expected, owner, args):
+    if Path(values[2]).name != values[2] or values[2] in (".", ".."):
+        raise ValueError("wallpaper requires a Wayland socket name under XDG_RUNTIME_DIR")
+    fd = compositor_fd(values)
+    try:
+        if pinned_identity(fd) != expected:
+            raise RuntimeError("compositor changed before wallpaper launch")
+        # Pass an already-connected Wayland stream to libwayland. Never let a
+        # stale imported WAYLAND_SOCKET or a replaced path redirect the renderer.
+        with connect_stream(Path(values[0]) / values[2]) as display:
+            if peer(display)[:2] != (int(expected.split(":")[0]), os.getuid()):
+                raise RuntimeError("wallpaper Wayland stream is not owned by this compositor")
+            display.setblocking(True)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as gate:
+                gate.settimeout(8)
+                gate.connect(wallpaper_gate(name))
+                if peer(gate)[1] != os.getuid():
+                    raise RuntimeError("unexpected wallpaper admission peer")
+                owner_fd, = struct.unpack("i", gate.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD, 4))
+                try:
+                    if pinned_identity(owner_fd) != owner or gate.recv(16) != b"start":
+                        raise RuntimeError("wallpaper launch was not admitted by the output owner")
+                    live(owner_fd, "output owner")
+                finally:
+                    os.close(owner_fd)
+            live(fd)
+            display.set_inheritable(True)
+            os.environ["WAYLAND_SOCKET"] = str(display.fileno())
+            os.execv(WALLPAPER_BINARY, [str(WALLPAPER_BINARY), *args])
+    finally:
+        os.close(fd)
+
+
+def start_wallpaper(anchor, fd, args, provider):
+    name = f"{WALLPAPER_PREFIX}{secrets.token_hex(16)}.service"
+    expected = pinned_identity(fd)
+    owner = process_identity(os.getpid())
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+        listener.bind(wallpaper_gate(name))
+        listener.listen(1)
+        listener.settimeout(5)
+        live(fd)
+        transient(name, "exec",
+                  [f"BindsTo={anchor}", f"After={anchor}", "KillMode=control-group",
+                   "TimeoutStopSec=5s", "Restart=no", "CollectMode=inactive-or-failed", "UMask=0077"],
+                  [BIN / "dragon-session-outputs", "wallpaper-run", name, expected, owner, *args],
+                  wait=False, environment=(*SESSION_ENV, "WAYLAND_SOCKET"))
+        connection, _ = listener.accept()
+        with connection, ExitStack() as lease:
+            pid, uid, _ = peer(connection)
+            if uid != os.getuid() or pid <= 1:
+                raise RuntimeError("unexpected wallpaper worker peer")
+            worker, = struct.unpack("i", connection.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD, 4))
+            lease.callback(os.close, worker)
+            os.set_inheritable(worker, False)
+            invocation = wallpaper_invocation(name, anchor, pid, launching=True)
+            proc = Path(f"/proc/{pid}")
+            if f"INVOCATION_ID={invocation}".encode() not in (proc / "environ").read_bytes().split(b"\0"):
+                raise RuntimeError("wallpaper worker does not match its systemd invocation")
+            live(worker, "wallpaper worker")
+            live(fd)
+            connection.sendall(b"start")
+            deadline = time.monotonic() + 2
+            while not os.path.samestat((proc / "exe").stat(), provider):
+                live(worker, "wallpaper worker")
+                live(fd)
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("swaybg exec was not confirmed")
+                time.sleep(0.02)
+            if wallpaper_invocation(name, anchor, pid) != invocation:
+                raise RuntimeError("wallpaper invocation changed during exec")
+            live(worker, "swaybg")
+            live(fd)
+            lease.pop_all()
+            # This confirms exec in the recorded unit, not a rendered frame.
+            return name, pid, invocation, worker
+
+
+def wallpaper_request(operation, anchor, owned, uncertain, fd, generation, settings):
+    if "wallpaper" in uncertain:
+        raise RuntimeError("previous wallpaper operation unconfirmed; no signal or replacement authorized")
+    old = owned.get("wallpaper")
+    if operation == "wallpaper-refresh" and old is None:
+        raise RuntimeError("no renderer recorded by this compositor; refresh will not start one")
+    with wallpaper_plan(generation, *settings) as (args, provider):
+        name, pid, invocation, worker = old or (None, None, None, None)
+        refuse_wallpaper_incumbents(name, pid)
+        if old:
+            if (wallpaper_invocation(name, anchor, pid) != invocation
+                    or not os.path.samestat(Path(f"/proc/{pid}/exe").stat(), provider)):
+                raise RuntimeError("recorded wallpaper invocation changed; no signal or replacement authorized")
+            live(worker, "recorded swaybg")
+            live(fd)
+            if operation == "wallpaper-start":
+                return  # Never restart an incumbent on desktop startup.
+        uncertain.add("wallpaper")
+        try:
+            if old:
+                # The pidfd names the exact renderer even if the manager or PID
+                # changes. No StopUnit/RestartUnit against a rediscovered name.
+                signal.pidfd_send_signal(worker, signal.SIGTERM)
+                poll = select.poll()
+                poll.register(worker, select.POLLIN)
+                poll.register(fd, select.POLLIN)
+                if worker not in dict(poll.poll(5000)):
+                    raise RuntimeError("recorded swaybg did not exit; no replacement started")
+                live(fd)
+                deadline = time.monotonic() + 2
+                while bound_service_state(name, anchor)[0] not in ("gone", "stopped"):
+                    live(fd)
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("old wallpaper unit did not settle; no replacement started")
+                    time.sleep(0.05)
+                del owned["wallpaper"]
+                os.close(worker)
+                refuse_wallpaper_incumbents(name)
+            owned["wallpaper"] = start_wallpaper(anchor, fd, args, provider)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            raise RuntimeError(f"wallpaper change unconfirmed: {error}; inspect the bound unit journal, "
+                               "no replay or fallback authorized") from error
+        uncertain.remove("wallpaper")
+
+
+def refuse_applet_incumbents(role, own=None):
+    argv, bus_names = APPLETS[role]
+    fixed = f"dragon-{role}.service"
+    pattern = f"{APPLET_PREFIX}{role}-*.service"
+    refuse_fixed_service(fixed)
+    for command in (("list-unit-files", "--no-legend", "--no-pager", fixed, pattern),
+                    ("list-units", "--all", "--plain", "--no-legend", "--no-pager", fixed, pattern)):
+        listing = ctl(*command, check=True, capture_output=True, text=True)
+        for line in listing.stdout.splitlines():
+            if line.strip() and line.split()[0] != own:
+                raise RuntimeError(f"conflicting applet unit {line.split()[0]}; approved cutover required")
+
+    for name in bus_names:
+        # Ask the bus itself; querying the applet would risk activating it.
+        reply = subprocess.run(["busctl", "--user", "call", "org.freedesktop.DBus",
+                                "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", name],
+                               check=True, capture_output=True, text=True, timeout=5)
+        if reply.stdout.strip() != "b false":
+            raise RuntimeError(f"{name} is not provably unowned; approved cutover required")
+    if applet_process_present(Path(argv[0]).name):
+        raise RuntimeError(f"existing {argv[0]} process; approved cutover required")
+    if not Path(argv[0]).is_file() or not os.access(argv[0], os.X_OK):
+        raise RuntimeError(f"missing native applet {argv[0]}; no fallback")
+
+
+def start_applets(anchor, owned, uncertain, fd):
+    failures = []
+    for role in APPLETS:
+        try:
+            if role in uncertain:
+                raise RuntimeError("previous applet start submission unconfirmed; no replacement authorized")
+            if role in owned:
+                continue
+            live(fd)
+            refuse_applet_incumbents(role)
+            expected = pinned_identity(fd)
+            name = f"{APPLET_PREFIX}{role}-{secrets.token_hex(16)}.service"
+            try:
+                # Do not wait for the worker: it asks this owner for admission
+                # once the manager has acknowledged the transient submission.
+                transient(name, "exec",
+                          [f"BindsTo={anchor}", f"After={anchor}", "KillMode=control-group",
+                           "TimeoutStopSec=10s", "Restart=on-failure", "RestartSec=2s",
+                           "StartLimitIntervalSec=30s", "StartLimitBurst=3", "UMask=0077",
+                           "CollectMode=inactive-or-failed"],
+                          [BIN / "dragon-session-outputs", "applet-run", role, name, expected],
+                          wait=False, environment=APPLET_ENV, path=None)
+            except (OSError, subprocess.SubprocessError) as error:
+                # The manager may have accepted the bound unit. Do not admit
+                # its worker, replay it or stop it by name; BindsTo covers exit.
+                uncertain.add(role)
+                raise RuntimeError("applet start submission unconfirmed; no replacement authorized") from error
+            owned[role] = name
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            failures.append(f"{role}: {error}")
+    if failures:
+        raise RuntimeError("; ".join(failures))
+
+
+def run_applet(values, role, name, expected):
+    fd = compositor_fd(values)
+    try:
+        if pinned_identity(fd) != expected:
+            raise RuntimeError("compositor process changed before applet startup")
+        owner_request("applet-admit", values, name, expected)
+        # Repeat the checks on queued starts and automatic restarts. Exec the
+        # native foreground provider so systemd tracks its actual exit status.
+        refuse_applet_incumbents(role, name)
+        live(fd)
+        argv, _ = APPLETS[role]
+        os.execv(argv[0], argv)
+    finally:
+        os.close(fd)
+
+
+def polkit_binary():
+    # This is a chezmoi-selected literal, not a command, environment file or
+    # a search list. The system role owns the corresponding native package.
+    with POLKIT_PROVIDER.open("rb") as declaration:
+        selected = declaration.read(max(map(len, POLKIT_BINARIES)) + 2)
+    for binary in POLKIT_BINARIES:
+        if selected == binary.encode() + b"\n":
+            if not Path(binary).is_file() or not os.access(binary, os.X_OK):
+                raise ValueError(f"declared polkit agent is not executable: {binary}")
+            return binary
+    raise ValueError("invalid managed polkit provider declaration; no fallback")
+
+
+def refuse_polkit_incumbents(own=None):
+    refuse_fixed_service(POLKIT_LEGACY)
+    pattern = f"{POLKIT_PREFIX}*.service"
+    listings = (
+        ("list-unit-files", POLKIT_LEGACY, pattern),
+        ("list-units", "--all", "--plain", POLKIT_LEGACY, pattern),
+        # UWSM can run package/personal XDG autostarts. Do not mask or
+        # preempt a visible incumbent, including those still starting.
+        ("list-units", "--plain", "--state=active,activating,deactivating,reloading",
+         "hyprpolkitagent.service", "plasma-polkit-agent.service",
+         "app-*polkit*@autostart.service", "app-*policykit*@autostart.service"),
+    )
+    for verb, *args in listings:
+        result = ctl(verb, "--no-legend", "--no-pager", *args, check=True,
+                     capture_output=True, text=True)
+        for line in result.stdout.splitlines():
+            if line.strip() and line.split()[0] != own:
+                raise RuntimeError(f"conflicting polkit unit {line.split()[0]}; approved cutover required")
+    if any(applet_process_present(name) for name in POLKIT_PROCESS_NAMES):
+        raise RuntimeError("existing polkit agent process; approved cutover required")
+
+
+def start_polkit(anchor, owned, uncertain, fd):
+    if "polkit" in uncertain:
+        raise RuntimeError("previous polkit submission unconfirmed; no replacement authorized")
+    if "polkit" in owned:
+        return
+    binary = polkit_binary()
+    refuse_polkit_incumbents()
+    expected = pinned_identity(fd)
+    name = f"{POLKIT_PREFIX}{secrets.token_hex(16)}.service"
+    try:
+        transient(name, "exec",
+                  [f"BindsTo={anchor}", f"After={anchor}", "KillMode=control-group",
+                   "TimeoutStopSec=10s", "Restart=no", "UMask=0077", "CollectMode=inactive-or-failed"],
+                  [BIN / "dragon-session-outputs", "polkit-run", name, expected, binary],
+                  wait=False, environment=APPLET_ENV, path=None)
+    except (OSError, subprocess.SubprocessError) as error:
+        uncertain.add("polkit")
+        raise RuntimeError("polkit submission unconfirmed; no replacement authorized") from error
+    owned["polkit"] = name
+
+
+def run_polkit(values, name, expected, binary):
+    fd = compositor_fd(values)
+    try:
+        if pinned_identity(fd) != expected:
+            raise RuntimeError("compositor process changed before polkit startup")
+        owner_request("polkit-admit", values, name, expected)
+        if binary != polkit_binary():
+            raise RuntimeError("polkit provider changed after submission")
+        # MATE registers for its own PID's login session, not for the value
+        # of XDG_SESSION_ID. Check logind's effective session from this same
+        # cgroup before allowing the agent to register.
+        session = subprocess.run(["/usr/bin/loginctl", "show-session", "auto", "--property=Id", "--value"],
+                                 check=True, capture_output=True, text=True, timeout=5)
+        if session.stdout.strip() != values[3]:
+            raise RuntimeError("polkit worker resolves to a different login session")
+        refuse_polkit_incumbents(name)
+        os.environ.pop("WAYLAND_SOCKET", None)
+        live(fd)
+        os.execv(binary, [binary])
+    finally:
+        os.close(fd)
+
+
+def start_wob(fd, values, expected):
+    live(fd)
+    # An anchor crash may leave a renderer in the old cgroup until systemd
+    # drains it. The child inherits this lease; it is not a client endpoint.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as lease:
+        lease.bind(f"\0dragon-output-wob-lease-v1-{os.getuid()}")
+        refuse_fixed_service(WOB_LEGACY)
+        listing = ctl("list-unit-files", "--no-legend", "--no-pager", WOB_LEGACY,
+                      check=True, capture_output=True, text=True)
+        if listing.stdout.strip() or applet_process_present("wob"):
+            raise RuntimeError("existing WOB owner requires approved cutover")
+        read_fd, write_fd = os.pipe()
+        try:
+            os.set_blocking(write_fd, False)
+            # Native config discovery preserves personal wob.ini. No named FIFO,
+            # intermediary writer or independent service is needed.
+            environment = os.environ.copy()
+            environment.pop("WAYLAND_SOCKET", None)  # Do not override the pinned WAYLAND_DISPLAY.
+            # The renderer opens the display by name. Recheck the socket peers
+            # against this anchor before spawning, not just at anchor startup.
+            current = compositor_fd(values)
+            try:
+                if pinned_identity(current) != expected:
+                    raise RuntimeError("WOB display no longer belongs to this compositor")
+            finally:
+                os.close(current)
+            live(fd)
+            child = subprocess.Popen([WOB_BINARY], stdin=read_fd, pass_fds=(lease.fileno(),), env=environment)
+            return child, write_fd
+        except BaseException:
+            os.close(write_fd)
+            raise
+        finally:
+            os.close(read_fd)
+
+
+def wob_value(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}", value):
+        raise ValueError("WOB accepts only an unsigned integer")
+    return f"{int(value)}\n".encode("ascii")
+
+
+def wob_show(value):
+    wob_value(value)
+    # The controller socket is only a rendezvous. Bind each event to the
+    # startup record's exact anchor token and compositor, not to a FIFO path
+    # or to a unit selected by display name or prefix.
+    try:
+        values = identity()
+        path = Path(values[0]) / "dragon-desktop-startup.json"
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return
+    with os.fdopen(fd, "rb") as record:
+        info = os.fstat(record.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            raise ValueError("unsafe WOB startup record")
+        startup = json.loads(record.read(4096))
+    token = startup.get("token") if isinstance(startup, dict) else None
+    expected = startup.get("process") if isinstance(startup, dict) else None
+    if (not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token)
+            or not isinstance(expected, str) or not re.fullmatch(r"[1-9][0-9]*:[0-9]+", expected)):
+        raise ValueError("invalid WOB startup binding")
+    request = json.dumps(["wob-show", values, token, expected, value]).encode()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET | socket.SOCK_NONBLOCK) as connection:
+        try:
+            connection.connect(address())
+            if peer(connection)[1] != os.getuid():
+                raise ValueError("unexpected output owner peer")
+            connection.send(request)
+        except (BlockingIOError, ConnectionError, FileNotFoundError):
+            pass  # Optional feedback: no wait, retry, start or fallback.
+
+
+def wob_write(stdin, value):
+    payload = wob_value(value)
+    if stdin is not None:
+        try:
+            os.write(stdin, payload)
+        except (BlockingIOError, BrokenPipeError):
+            pass  # One atomic line fits in PIPE_BUF; drop if full or gone.
+
+
+class WobOwner:
+    def __init__(self, fd, values, expected):
+        self.binding = fd, values, expected
+        self.renderer = None
+        self.deadline = None
+        self.requested = False
+        self.attempts = 0
+
+    def launch(self):
+        self.renderer = start_wob(*self.binding)
+        self.deadline = time.monotonic() + WOB_REAP_INTERVAL
+
+    def start(self):
+        if not self.requested:
+            self.requested = True
+            self.launch()
+        elif self.renderer is None:
+            raise RuntimeError("owned WOB renderer is unavailable; inspect the output owner journal")
+
+    def show(self, value):
+        wob_write(self.renderer[1] if self.renderer is not None else None, value)
+
+    def timeout_ms(self):
+        if self.deadline is None:
+            return -1
+        return max(0, int((self.deadline - time.monotonic()) * 1000) + 1)
+
+    def maintain(self):
+        now = time.monotonic()
+        if self.deadline is None or now < self.deadline:
+            return
+        self.deadline = None
+        if self.renderer is None:
+            self.attempts += 1
+            try:
+                self.launch()
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                # A failed or unconfirmed launch does not prove a new owner is dead.
+                print(f"WOB recovery refused: {error}; no further attempts", file=sys.stderr)
+            return
+
+        child, stdin = self.renderer
+        try:
+            # Popen.poll() can synthesize exit 0 on ECHILD. Only a collected
+            # terminal status for this exact child authorizes replacement.
+            pid, status = os.waitpid(child.pid, os.WNOHANG)
+            if pid == 0:
+                self.deadline = now + WOB_REAP_INTERVAL
+                return
+            if pid != child.pid or not (os.WIFEXITED(status) or os.WIFSIGNALED(status)):
+                raise RuntimeError("no terminal status for the owned child")
+            child.returncode = os.waitstatus_to_exitcode(status)
+        except (OSError, RuntimeError) as error:
+            print(f"WOB child status unconfirmed: {error}; no replacement", file=sys.stderr)
+        else:
+            if self.attempts < len(WOB_RESTART_DELAYS):
+                delay = WOB_RESTART_DELAYS[self.attempts]
+                self.deadline = now + delay
+                next_step = f"retry in {delay}s"
+            else:
+                next_step = "restart budget exhausted"
+            print(f"WOB child {child.pid} ended (return code {child.returncode}); {next_step}", file=sys.stderr)
+        self.renderer = None
+        os.close(stdin)
+
+    def stop(self):
+        if self.renderer is not None:
+            child, stdin = self.renderer
+            os.close(stdin)
+            # Still our child, not a PID discovered by name. The anchor's
+            # cgroup also covers abrupt owner exit.
+            child.terminate()
+
+
+def battery_enabled():
+    try:
+        enabled = json.loads(POWER_POLICY.read_bytes())["battery"]["enabled"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(f"battery policy unavailable: {error}") from error
+    if type(enabled) is not bool:
+        raise ValueError("battery.enabled must be boolean")
+    return enabled
+
+
+def refuse_fixed_battery():
+    activators = ("WantedBy", "RequiredBy", "BoundBy", "UpheldBy")
+    properties = ("Id", "LoadState", "ActiveState", "UnitFileState", "Job",
+                  "Transient", "NeedDaemonReload", "TriggeredBy", *activators)
+    for name in (BATTERY_TIMER, BATTERY_SERVICE):
+        service = name == BATTERY_SERVICE
+        requested = (*properties, "ControlGroup") if service else properties
+        result, states = unit_properties(name, *requested, include_empty=True)
+        # The inactive fixed timer may itself be a dependency of the fixed
+        # service. It was checked first; no other trigger is admissible.
+        allowed_triggers = ("", BATTERY_TIMER) if service else ("",)
+        file_states = {
+            "not-found": ("",),
+            "loaded": ("static", "disabled"),
+            "masked": ("masked", "masked-runtime"),
+        }
+        if (result.returncode or not set(requested).issubset(states)
+                or states["Id"] != name or states["ActiveState"] != "inactive"
+                or states["Transient"] != "no" or states["NeedDaemonReload"] != "no"
+                or states["UnitFileState"] not in file_states.get(states["LoadState"], ())
+                or states["Job"] or states.get("ControlGroup") or any(states[prop] for prop in activators)
+                or states["TriggeredBy"] not in allowed_triggers):
+            raise RuntimeError(f"{name} is not provably quiescent; approved battery cutover required")
+
+
+def start_battery(anchor, owned, uncertain, fd):
+    if not battery_enabled():
+        return
+    if "battery" in uncertain:
+        raise RuntimeError("battery schedule submission unconfirmed; no replacement authorized")
+    if "battery" in owned:
+        return
+    check = BIN / "battery-monitor"
+    if not check.is_file() or not os.access(check, os.X_OK):
+        raise ValueError("declared battery capability lacks its executable check")
+    refuse_fixed_battery()
+    # A previous anchor can crash before manager dependency stop jobs drain.
+    # Refuse even queued/failed pairs still known to the manager; do not adopt.
+    result = ctl("list-units", "--all", "--plain", "--no-legend", "--no-pager",
+                 f"{BATTERY_PREFIX}*.timer", f"{BATTERY_PREFIX}*.service",
+                 capture_output=True, text=True)
+    if result.returncode or result.stdout.strip():
+        raise RuntimeError("previous battery schedule not provably absent; no replacement authorized")
+    expected = pinned_identity(fd)
+    name = f"{BATTERY_PREFIX}{secrets.token_hex(16)}"
+    common = [f"BindsTo={anchor}", f"After={anchor}", "CollectMode=inactive-or-failed"]
+    try:
+        transient(
+            f"{name}.service", "oneshot",
+            [*common, "KillMode=control-group", "TimeoutStartSec=3min", "TimeoutStopSec=10s",
+             "SendSIGKILL=yes", "RemainAfterExit=no", "Restart=no", "UMask=0077"],
+            [BIN / "dragon-session-outputs", "battery-check", expected],
+            wait=True,
+            timer=[*common, "OnActiveSec=1min", "OnUnitInactiveSec=30sec", "AccuracySec=10sec"],
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        # The one StartTransientUnit transaction may have reached the manager.
+        # Both units are bound to the anchor even if its reply never arrives.
+        uncertain.add("battery")
+        raise RuntimeError("battery schedule submission unconfirmed; no replacement authorized") from error
+    owned["battery"] = name
+
+
+def battery_owner_reply(owned, uncertain):
+    if "battery" in uncertain:
+        raise RuntimeError("battery schedule submission unconfirmed")
+    name = owned.get("battery")
+    return f"battery:{name}" if name else "battery:unrecorded"
+
+
+def battery_check(values, expected):
+    fd = compositor_fd(values)
+    try:
+        if pinned_identity(fd) != expected:
+            raise RuntimeError("compositor process changed before battery check")
+        if not battery_enabled():
+            raise ValueError("battery capability is not declared on this host")
+        refuse_fixed_battery()
+        check = str(BIN / "battery-monitor")
+        live(fd)
+        child = subprocess.Popen([check])
+        child_fd = os.pidfd_open(child.pid)
+        try:
+            poll = select.poll()
+            poll.register(fd, select.POLLIN)
+            poll.register(child_fd, select.POLLIN)
+            if fd in dict(poll.poll()):
+                # Exit without waiting on the check. The oneshot's failure
+                # teardown kills its whole cgroup, even nested POSIX sessions.
+                raise RuntimeError("compositor exited during battery check; earlier effects may remain")
+            status = child.wait()
+            if status:
+                raise subprocess.CalledProcessError(status, [check])
+        finally:
+            os.close(child_fd)
+    finally:
+        os.close(fd)
+
+
+def run_worker(role, values):
+    # A queued start or automatic retry must not run a worker after the
+    # compositor disappears, even if manager stop propagation is still pending.
+    fd = compositor_fd(values)
+    try:
+        if role == "monitors":
+            policy = json.loads(Path("/etc/dragonarchy/thermal-control.json").read_bytes())
+            enabled = policy["battery"]["enabled"]
+            if type(enabled) is not bool:
+                raise ValueError("battery.enabled must be boolean")
+            os.environ["MONITOR_BATTERY_POLICY"] = str(int(enabled))
+            os.environ["MONITOR_LAYOUT_POLL_SECONDS"] = "5"
+            command = [str(BIN / "dynamic-monitors"), "--watch"]
+            live(fd)
+            os.execv(command[0], command)
+            return
+
+        if not Path(WORKSPACE_CONFIG).is_file():
+            raise ValueError("workspace indicator configuration is unavailable")
+        command = [WORKSPACE_BINARY, "--plugin-managed", "--config", WORKSPACE_CONFIG]
+        # Preserve singleton ownership even if an anchor died and its
+        # dependency stop jobs haven't drained before another compositor starts.
+        # The monitor provider already acquires its own lifetime lock.
+        lock = os.open(Path(values[0]) / "dragon-session-workspace.lock",
+                       os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            info = os.fstat(lock)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() \
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
+                raise ValueError("unexpected workspace worker lock")
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.set_inheritable(lock, True)
+            live(fd)
+            os.execv(command[0], command)
+        finally:
+            os.close(lock)
+    finally:
+        os.close(fd)
+
+
+def peek_worker(name):
+    result, states = unit_properties(name, "MainPID", "InvocationID")
+    pid = states.get("MainPID", "")
+    invocation = states.get("InvocationID", "")
+    if result.returncode or not pid.isdecimal() or int(pid) <= 1 \
+            or not re.fullmatch(r"[0-9a-f]{32}", invocation):
+        raise RuntimeError("owned workspace indicator is not ready for peek")
+    process = Path("/proc") / pid
+    try:
+        fd = os.pidfd_open(int(pid))
+        try:
+            # Check the service invocation after pinning the PID. In v0.7.1
+            # SIGUSR1 is blocked for signalfd; before then it terminates the
+            # process. Never signal the queued launch wrapper or a recycled PID.
+            if (f"INVOCATION_ID={invocation}".encode() not in
+                    (process / "environ").read_bytes().split(b"\0")
+                    or os.readlink(process / "exe") != WORKSPACE_BINARY):
+                raise RuntimeError("owned workspace indicator is not ready for peek")
+            for line in (process / "status").read_bytes().splitlines():
+                if line.startswith(b"SigBlk:") and int(line.split()[1], 16) & (1 << (signal.SIGUSR1 - 1)):
+                    signal.pidfd_send_signal(fd, signal.SIGUSR1)
+                    return
+        finally:
+            os.close(fd)
+    except (FileNotFoundError, ProcessLookupError):
+        pass
+    raise RuntimeError("owned workspace indicator is not ready for peek")
+
+
+def serve(values, token, expected):
+    anchor = f"dragon-output-owner-{token}.service"
+    fd = compositor_fd(values)
+    owned = {}
+    hokum = {}
+    uncertain = set()
+    wob = WobOwner(fd, values, expected)
+    try:
+        if pinned_identity(fd) != expected:
+            raise RuntimeError("compositor process changed before output owner startup")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+            listener.bind(address())
+            listener.listen(8)
+            poll = select.poll()
+            poll.register(fd, select.POLLIN)
+            poll.register(listener, select.POLLIN)
+            live(fd)
+            notify_ready()
+            try:
+                while True:
+                    events = dict(poll.poll(wob.timeout_ms()))
+                    if fd in events:
+                        break
+                    wob.maintain()
+                    if listener.fileno() not in events:
+                        continue
+                    connection, _ = listener.accept()
+                    with connection:
+                        connection.settimeout(0.5)
+                        try:
+                            if peer(connection)[1] != os.getuid():
+                                continue
+                            request = json.loads(connection.recv(4096))
+                            if not isinstance(request, list) or not 2 <= len(request) <= 5:
+                                raise ValueError("invalid output owner request")
+                            operation, claimant, *binding = request
+                            if claimant != values:
+                                raise ValueError("request belongs to another compositor")
+                            live(fd)
+                            if operation == "wob-show":
+                                if len(binding) != 3 or binding[:2] != [token, pinned_identity(fd)]:
+                                    raise ValueError("WOB feedback belongs to another output owner invocation")
+                                wob.show(binding[2])
+                                continue
+                            if operation in HOKUM_ADMISSION:
+                                if len(binding) != 3 or binding[0] != pinned_identity(fd):
+                                    raise RuntimeError("Hokum admission belongs to another compositor process")
+                                if operation == "hokum-admit":
+                                    if binding[2] != hokum_bus_address(values):
+                                        raise RuntimeError("Hokum activation uses a different session bus")
+                                    register_hokum(connection, hokum, binding[1])
+                                else:
+                                    if type(binding[2]) is not int:
+                                        raise ValueError("invalid Hokum child PID")
+                                    register_hokum(connection, hokum, *binding[1:])
+                            elif operation in ("applet-admit", "polkit-admit", "orbit-admit"):
+                                worker = operation.removesuffix("-admit")
+                                if len(binding) != 2 or binding[1] != pinned_identity(fd):
+                                    raise RuntimeError(f"{worker} admission belongs to another compositor process")
+                                name = binding[0]
+                                roles = APPLETS if worker == "applet" else (worker,)
+                                if not isinstance(name, str) or not any(
+                                        owned.get(role) == name and role not in uncertain for role in roles):
+                                    raise RuntimeError(f"{worker} submission was not confirmed by this compositor owner")
+                                status, pid = bound_service_state(name, anchor)
+                                if status not in ("on", "pending") or pid <= 0 or peer(connection)[0] != pid:
+                                    raise RuntimeError(f"cannot verify {worker} worker requesting admission")
+                                live(fd)
+                            elif operation in START_OPERATIONS or (operation == "idle-start" and len(binding) == 2):
+                                if len(binding) != 2 or binding[0] != token:
+                                    raise RuntimeError("output owner invocation does not match recorded startup")
+                                if binding[1] != pinned_identity(fd):
+                                    raise RuntimeError("request belongs to another compositor process")
+                            elif operation in WALLPAPER_OPERATIONS:
+                                if (len(binding) != 3 or binding[0] != pinned_identity(fd)
+                                        or not isinstance(binding[1], str) or not isinstance(binding[2], list)
+                                        or len(binding[2]) != 2 or not all(isinstance(x, str) for x in binding[2])):
+                                    raise ValueError("invalid wallpaper request or compositor binding")
+                            elif operation in (*IDLE_OPERATIONS, *ORBIT_OPERATIONS, *HOKUM_OPERATIONS,
+                                               "battery-status", "clipboard-check", "clipboard-restart"):
+                                if binding != [pinned_identity(fd)]:
+                                    raise RuntimeError("request belongs to another compositor process")
+                            elif binding:
+                                raise ValueError("unexpected output owner binding")
+                            if operation in IDLE_OPERATIONS:
+                                message = "idle:" + idle_request(operation, anchor, owned, uncertain, fd)
+                            elif operation in ("orbit-start", *ORBIT_OPERATIONS):
+                                message = orbit_request(operation, values, anchor, owned, uncertain, fd)
+                            elif operation in HOKUM_OPERATIONS:
+                                hokum_owner_operation(operation, hokum, fd)
+                                message = "ok"
+                            elif operation in WALLPAPER_OPERATIONS:
+                                wallpaper_request(operation, anchor, owned, uncertain, fd, *binding[1:])
+                                message = "ok"
+                            elif operation == "battery-status":
+                                message = battery_owner_reply(owned, uncertain)
+                                live(fd)
+                            else:
+                                message = "ok"
+                                if operation == "battery-start":
+                                    start_battery(anchor, owned, uncertain, fd)
+                                elif operation in CLIPBOARD_OPERATIONS:
+                                    clipboard_request(operation, anchor, owned, uncertain, fd)
+                                elif operation == "applets-start":
+                                    start_applets(anchor, owned, uncertain, fd)
+                                elif operation == "polkit-start":
+                                    start_polkit(anchor, owned, uncertain, fd)
+                                elif operation == "wob-start":
+                                    wob.start()
+                                elif operation not in ("verify", "applet-admit", "polkit-admit", "orbit-admit",
+                                                       *HOKUM_ADMISSION):
+                                    dispatch(operation, anchor, owned, uncertain)
+                        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                            message = str(error) or type(error).__name__
+                        try:
+                            connection.sendall(message.encode())
+                        except OSError:
+                            pass  # The client may have left; never reopen ownership for it.
+            finally:
+                # Exit the anchor instead of sending StopUnit against names.
+                # BindsTo= and After= also cover crashes and lost submissions.
+                # WOB is our direct child; Hokum watches its admitted pidfds.
+                wob.stop()
+    finally:
+        try:
+            release_hokum(hokum)
+        finally:
+            if "wallpaper" in owned:
+                # BindsTo stops this transient cgroup on normal exit or crash.
+                os.close(owned["wallpaper"][3])
+            os.close(fd)
+
+
+def stop_worker(name):
+    result = ctl("stop", name, capture_output=True, text=True)
+    if result.returncode:
+        # A normally exited transient unit can already have been collected.
+        # This never authorizes stopping anything else or adopting an incumbent.
+        absent = ctl("show", name, "--property=LoadState", "--value", capture_output=True, text=True)
+        if absent.stdout.strip() != "not-found":
+            raise RuntimeError(result.stderr.strip() or f"{name} stop failed")
+
+
+def dispatch(operation, anchor, owned, uncertain):
+    if operation == "hotplug":
+        if "monitors" in owned:
+            ctl("--no-block", "try-restart", owned["monitors"], check=True)
+        return
+    if operation == "peek":
+        if "workspace" not in owned:
+            raise RuntimeError("no owned workspace indicator")
+        peek_worker(owned["workspace"])
+        return
+    if operation not in ("start", "restart"):
+        raise ValueError("invalid output owner request")
+    failures = []
+    for role in LEGACY:
+        try:
+            if role in uncertain:
+                raise RuntimeError("previous creation outcome uncertain; no replacement submitted")
+            if role in owned:
+                if operation == "start":
+                    continue
+                stop_worker(owned[role])
+                del owned[role]
+            refuse_known_incumbent(role)
+            try:
+                owned[role] = submit_worker(role, anchor)
+            except subprocess.SubprocessError as error:
+                # systemd-run may fail after the manager received its request.
+                # The anchor still owns cleanup; do not create a second worker.
+                uncertain.add(role)
+                raise RuntimeError(f"transient creation outcome uncertain ({type(error).__name__})") from error
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            failures.append(f"{role}: {error}")
+    if failures:
+        raise RuntimeError("; ".join(failures))
+
+
+def owner_request(operation, values, *binding, pin_peer=False):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
+        connection.settimeout(85)
+        try:
+            connection.connect(address())
+        except OSError as error:
+            if operation == "hotplug" and isinstance(error, ConnectionRefusedError):
+                return  # Early topology events cannot create an owner.
+            raise RuntimeError(f"output owner unreachable ({error}); no replacement authorized") from error
+        if peer(connection)[1] != os.getuid():
+            raise ValueError("unexpected output owner peer")
+        try:
+            connection.sendall(json.dumps([operation, values, *binding]).encode())
+            result = connection.recv(4096).decode()
+        except OSError as error:
+            raise RuntimeError("output owner response uncertain; no replacement authorized") from error
+        if operation in IDLE_OPERATIONS:
+            if result in ("idle:on", "idle:off", "idle:pending", "idle:failed"):
+                return result.removeprefix("idle:")
+        elif operation == "battery-status":
+            if result == "battery:unrecorded":
+                return None
+            if re.fullmatch(rf"battery:{BATTERY_PREFIX}[0-9a-f]{{32}}", result):
+                return result.removeprefix("battery:")
+        elif operation == "orbit-status":
+            if result == "orbit:unrecorded" or re.fullmatch(
+                    rf"orbit:{ORBIT_PREFIX}[0-9a-f]{{32}}\.service:(on|gone|stopped|pending)", result):
+                return result
+        elif result == "ok":
+            if pin_peer:
+                fd, = struct.unpack("i", connection.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD, 4))
+                return fd
+            return
+        raise RuntimeError(result or "output owner stopped before responding; outcome uncertain")
+
+
+def idle_feedback(operation, status, detail=None):
+    notifications = {
+        "on": ("Idle Enabled", "Computer will now lock when idle."),
+        "off": ("Idle Inhibited", "Automatic idle locking and idle sleep are inhibited."),
+        "pending": ("Idle change pending", "Idle change queued or in progress; not yet confirmed."),
+        "failed": ("Idle worker failed", "Hypridle is not running. Inspect the user journal or toggle to retry."),
+        "error": ("Idle unavailable", detail),
+    }
+    title, message = notifications[status]
+    if operation == "idle-status":
+        tooltip = {"on": "Idle: Enabled", "off": "Idle: Inhibited"}.get(status, message)
+        print(json.dumps({"text": "󰒳" if status == "on" else "󰒲", "alt": status,
+                          "class": status, "tooltip": tooltip,
+                          "available": status in ("on", "off", "failed"),
+                          **({"percentage": 100 if status == "on" else 0} if status in ("on", "off") else {})}))
+    elif operation == "idle-toggle":
+        urgency = ["--urgency=critical"] if status == "error" else []
+        subprocess.run(["notify-send", "--app-name=Idle", *urgency, title, message], check=True, timeout=5)
+    else:
+        print(f"dragon-session-outputs: idle worker {status}" + (" (not confirmed)" if status == "pending" else ""))
+
+
+def main():
+    if os.getuid() == 0:
+        raise ValueError("run as the graphical-session user, not root")
+    args = sys.argv[1:]
+    if len(args) == 2 and args[0] == "wob-show":
+        wob_show(args[1])
+        return
+    values = identity()
+    if (len(args) in (1, 2) and args[0] == "identify"
+            and (len(args) == 1 or re.fullmatch(r"[1-9][0-9]*:[0-9]+", args[1]))):
+        print(identify(values, *args[1:]))
+    elif len(args) == 2 and args[0] == "logout" and re.fullmatch(r"[1-9][0-9]*:[0-9]+", args[1]):
+        logout(values, args[1])
+    elif (len(args) == 3 and args[0] in ("claim", "idle-start", *START_OPERATIONS)
+          and re.fullmatch(r"[0-9a-f]{32}", args[1])):
+        operation, token, expected = args
+        current = identify(values)
+        if current != expected:
+            raise RuntimeError("live compositor process does not match recorded startup")
+        if operation == "claim":
+            try:
+                transient(f"dragon-output-owner-{token}.service", "notify",
+                          ["NotifyAccess=main", "KillMode=control-group",
+                           "TimeoutStartSec=8s", "TimeoutStopSec=25s",
+                           "StartLimitIntervalSec=infinity", "StartLimitBurst=1"],
+                          [BIN / "dragon-session-outputs", "serve", token, expected], wait=True,
+                          environment=(*APPLET_ENV, "PLEAMAR_SOCKETS"))
+            except subprocess.SubprocessError as error:
+                # A lost manager reply does not authorize retrying the launch.
+                # Proceed only if the exact live invocation answers for itself.
+                try:
+                    owner_request("verify", values, token, current)
+                except (OSError, RuntimeError, ValueError) as reply:
+                    raise RuntimeError(f"output owner creation unconfirmed ({error}): {reply}") from reply
+                return
+        status = owner_request("verify" if operation == "claim" else operation, values, token, current)
+        if operation == "idle-start":
+            idle_feedback(operation, status)
+    elif len(args) == 3 and args[:2] == ["run", "idle"] and os.environ.get("INVOCATION_ID"):
+        run_idle(values, args[2])
+    elif (len(args) == 3 and args[0] == "clipboard-run" and os.environ.get("INVOCATION_ID")
+          and re.fullmatch(rf"{CLIPBOARD_PREFIX}[0-9a-f]{{32}}\.service", args[1])):
+        run_clipboard(values, args[1], args[2])
+    elif (len(args) == 4 and args[0] == "applet-run" and os.environ.get("INVOCATION_ID")
+           and args[1] in APPLETS and re.fullmatch(rf"{APPLET_PREFIX}{args[1]}-[0-9a-f]{{32}}\.service", args[2])):
+        run_applet(values, *args[1:])
+    elif (len(args) == 4 and args[0] == "polkit-run" and os.environ.get("INVOCATION_ID")
+           and re.fullmatch(rf"{POLKIT_PREFIX}[0-9a-f]{{32}}\.service", args[1])):
+        run_polkit(values, *args[1:])
+    elif (len(args) == 3 and args[0] == "orbit-run" and os.environ.get("INVOCATION_ID")
+           and re.fullmatch(rf"{ORBIT_PREFIX}[0-9a-f]{{32}}\.service", args[1])):
+        run_orbit(values, *args[1:])
+    elif (len(args) in (6, 8) and args[0] == "wallpaper-run" and os.environ.get("INVOCATION_ID")
+          and re.fullmatch(rf"{WALLPAPER_PREFIX}[0-9a-f]{{32}}\.service", args[1])
+          and all(re.fullmatch(r"[1-9][0-9]*:[0-9]+", binding) for binding in args[2:4])):
+        run_wallpaper(values, *args[1:4], args[4:])
+    elif args == ["hokum-run"] and re.fullmatch(r"[0-9a-f]{32}", os.environ.get("INVOCATION_ID", "")):
+        run_hokum(values, os.environ["INVOCATION_ID"])
+    elif len(args) == 2 and args[0] == "battery-check" and os.environ.get("INVOCATION_ID"):
+        battery_check(values, args[1])
+    elif len(args) == 2 and os.environ.get("INVOCATION_ID"):
+        if args[0] == "run" and args[1] in LEGACY:
+            run_worker(args[1], values)
+        else:
+            raise ValueError("invalid internal lifecycle command")
+    elif (len(args) == 3 and args[0] == "serve" and os.environ.get("INVOCATION_ID")
+          and re.fullmatch(r"[0-9a-f]{32}", args[1])):
+        serve(values, args[1], args[2])
+    elif len(args) == 1 and args[0] in ("restart", "hotplug", "peek"):
+        owner_request(args[0], values)
+    elif len(args) == 1 and args[0] in IDLE_OPERATIONS:
+        operation = args[0]
+        idle_feedback(operation, owner_request(operation, values, identify(values)))
+    elif len(args) == 1 and args[0] in ("clipboard-check", "clipboard-restart"):
+        owner_request(args[0], values, identify(values))
+    elif len(args) == 1 and args[0] in ORBIT_OPERATIONS:
+        result = owner_request(args[0], values, identify(values))
+        if args[0] == "orbit-status":
+            print(result)
+    elif len(args) == 1 and args[0] in HOKUM_OPERATIONS:
+        owner_request(args[0], values, identify(values))
+    elif len(args) == 4 and args[0] in WALLPAPER_OPERATIONS:
+        owner_request(args[0], values, identify(values), args[1], args[2:])
+    elif args == ["launcher-check"]:
+        try:
+            check_launcher(values)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            raise RuntimeError(f"launcher check unconfirmed: {error}; no restart or socket cleanup attempted. "
+                               "Inspect: journalctl --user -u elephant.service -u walker.service") from error
+        print("Elephant answered and Walker registered for this compositor; provider and UI readiness not certified")
+    elif args == ["battery-status"]:
+        name = owner_request("battery-status", values, identify(values))
+        if name is None:
+            print("The current compositor owner has no recorded battery schedule.")
+            return
+        timer, service = f"{name}.timer", f"{name}.service"
+        print(f"Recorded by the current compositor owner: {timer} {service}", flush=True)
+        # List only loaded units; unlike a name-based lookup this never asks the
+        # manager to load a missing unit. The listing is not a readiness check.
+        ctl("list-units", "--all", "--full", "--no-pager", timer, service, check=True)
+    else:
+        raise ValueError("usage: dragon-session-outputs restart|hotplug|peek|idle-start|idle-toggle|idle-status"
+                         "|battery-status|clipboard-restart|clipboard-check|orbit-reload|orbit-peek|orbit-status"
+                         "|hokum-verify|hokum-check|hokum-reload|launcher-check|wob-show VALUE|logout PID:START")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        message = f"dragon-session-outputs: {error}"
+        print(message, file=sys.stderr)
+        if sys.argv[1:] in (["idle-status"], ["idle-toggle"]):
+            try:
+                idle_feedback(sys.argv[1], "error", message)
+            except (OSError, subprocess.SubprocessError) as notification:
+                print(f"idle notification unavailable: {notification}", file=sys.stderr)
+        sys.exit(1)

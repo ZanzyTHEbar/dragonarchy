@@ -1,4 +1,12 @@
 ---
+- name: Restrict multilib enrollment to declared Arch desktops
+  ansible.builtin.assert:
+    that:
+      - >-
+        not (base_pacman_multilib_enabled | bool) or
+        (host_platform_family == 'arch' and host_desktop_stack | default('none') != 'none')
+    fail_msg: "base_pacman_multilib_enabled is supported only for a declared Arch desktop."
+
 - name: Assert base timezone is defined
   ansible.builtin.assert:
     that:

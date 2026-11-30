@@ -1,64 +1,205 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env python3
+"""Request distributor audio activation without taking ownership of its lifetime."""
+import fcntl
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
 
-# Called by the graphical entry point, never by provisioning or a login shell.
-# Distributor units remain the only daemon/socket owners. One graphical session
-# per user; stopping/replacing an incumbent owner requires approved cutover.
-fail() { printf 'dragon-audio-session: %s\n' "$*" >&2; exit 1; }
-(( EUID != 0 )) || fail 'run as the graphical-session user, not root'
-: "${XDG_RUNTIME_DIR:?A real graphical runtime directory is required}"
-: "${WAYLAND_DISPLAY:?A real Wayland session is required}"
-[[ -d $XDG_RUNTIME_DIR && -O $XDG_RUNTIME_DIR ]] || fail 'runtime directory is not owned by this user'
-[[ $WAYLAND_DISPLAY = /* ]] && display=$WAYLAND_DISPLAY || display=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY
-[[ -S $display && -O $display ]] || fail 'Wayland display is not this user’s socket'
+REQUEST = ("pipewire.socket", "pipewire-pulse.socket", "wireplumber.service")
+MANAGER_ALIAS = "pipewire-session-manager.service"
+SOCKET_SERVICES = {
+    "pipewire.socket": "pipewire.service",
+    "pipewire-pulse.socket": "pipewire-pulse.service",
+}
+LEGACY = {"pulseaudio.socket", "pulseaudio.service", "pipewire-media-session.service"}
+SHUTDOWN = {"shutdown.target", "systemd-exit.service", "exit.target"}
+SHARED = {"dbus.socket", "dbus.service", "dbus-broker.service", "app.slice", "session.slice", "-.slice"}
+ACTIVATE = ("Wants", "Requires", "BindsTo", "Upholds", "Requisite")
+STOP = ("RequiredBy", "BoundBy", "ConsistsOf", "PropagatesStopTo")
+ACTIVATORS = ("WantedBy", "UpheldBy", "TriggeredBy")
+PROPERTIES = (
+    "Id", "LoadState", "ActiveState", "UnitFileState", "Job", "Transient",
+    "FragmentPath", "SourcePath", "DropInPaths", "NeedDaemonReload", "Triggers",
+    "Conflicts", "ConflictedBy", "OnSuccess", "OnFailure", *ACTIVATE, *STOP, *ACTIVATORS,
+)
 
-runtime=$XDG_RUNTIME_DIR/dragon-audio-session
-[[ ! -L $runtime ]] || fail 'runtime directory must not be a symlink'
-mkdir -m 700 -p -- "$runtime"
-[[ -O $runtime && $(stat -c %a -- "$runtime") = 700 ]] || fail 'runtime directory must be private and owned by this user'
-umask 077
-exec 9>"$runtime/lock"
-flock 9
 
-# Check *before* systemd's Conflicts= could stop a different server. This is a
-# cooperative gate, not containment of an independently racing same-user daemon.
-for unit in pulseaudio.socket pulseaudio.service pipewire-media-session.service; do
-    if status=$(systemctl --user show "$unit" --property=LoadState --property=ActiveState --property=UnitFileState); then
-        :
-    elif [[ $status = *'LoadState=not-found'* ]]; then
-        continue
-    else
-        fail "cannot inspect $unit; no owners were started"
-    fi
-    state=$(sed -n 's/^ActiveState=//p' <<<"$status")
-    enabled=$(sed -n 's/^UnitFileState=//p' <<<"$status")
-    case "$state" in
-        inactive|failed|'') ;;
-        *) fail "$unit is not quiescent; approved cutover is required" ;;
-    esac
-    case "$enabled" in
-        enabled|enabled-runtime|linked|linked-runtime|alias)
-            fail "$unit has another activation owner; approved cutover is required" ;;
-    esac
-done
-if pgrep -u "$EUID" -f '(^|/)(pulseaudio|pipewire-media-session)([[:space:]]|$)' >/dev/null; then
-    fail 'an incumbent audio process is running; preserve state and obtain cutover approval'
-else
-    result=$?
-    (( result == 1 )) || fail 'could not inspect incumbent audio processes'
-fi
+def inspect(unit):
+    result = subprocess.run(
+        ["systemctl", "--user", "show", "--all",
+         *(f"--property={prop}" for prop in PROPERTIES), "--", unit],
+        capture_output=True, text=True, timeout=8,
+    )
+    fields = {}
+    for line in result.stdout.splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or key not in PROPERTIES or key in fields:
+            break
+        fields[key] = value
+    else:
+        if (fields.keys() == set(PROPERTIES)
+                and (result.returncode == 0
+                     or (result.returncode == 4 and fields["LoadState"] == "not-found"))):
+            if fields["Job"] not in ("", "0"):
+                raise ValueError(f"{unit} has a queued job")
+            if (fields["Transient"] != "no" or fields["NeedDaemonReload"] != "no"
+                    or fields["DropInPaths"] or fields["SourcePath"]):
+                raise ValueError(f"{unit} has an override or unconfirmed loaded definition")
+            return fields
+    raise ValueError(f"cannot inspect loaded state for {unit}")
 
-units=(pipewire.socket pipewire-pulse.socket wireplumber.service)
-for unit in "${units[@]}" pipewire.service pipewire-pulse.service; do
-    [[ $(systemctl --user show "$unit" --property=LoadState --value) = loaded ]] || fail "$unit is missing or masked; install the selected desktop packages and inspect user overrides"
-done
-if manager=$(systemctl --user show pipewire-session-manager.service --property=Id --property=LoadState); then
-    [[ $manager = *'Id=wireplumber.service'* || $manager = *'LoadState=not-found'* ]] || fail 'another PipeWire session-manager alias owns activation; approved cutover is required'
-elif [[ $manager != *'LoadState=not-found'* ]]; then
-    fail 'cannot inspect the PipeWire session-manager alias'
-fi
 
-# No enable/preset/linger/config changes, no daemon forks, no user-state reset.
-# The Pulse server remains socket activated; WirePlumber pulls in PipeWire.
-systemctl --user start "${units[@]}"
-printf '%s\n' "${units[@]}" >"$runtime/owners"
+def related(fields, properties):
+    return {name for prop in properties for name in fields[prop].split()}
+
+
+def check_vendor(unit, fields, *aliases):
+    identity = fields["Id"]
+    # The root slice is synthesized by the manager, with no fragment.
+    vendor = (not fields["FragmentPath"] if identity == "-.slice" else
+              fields["FragmentPath"] in {f"{base}/systemd/user/{identity}"
+                                         for base in ("/usr/lib", "/lib")})
+    file_state = fields["UnitFileState"]
+    if (identity not in (unit, *aliases) or fields["LoadState"] != "loaded" or not vendor
+            or (file_state not in ("static", "disabled", "enabled", "enabled-runtime", "indirect", "alias")
+                and not (identity == "-.slice" and not file_state))
+            or fields["ActiveState"] not in ("inactive", "failed", "active")):
+        raise ValueError(f"{unit} is not a stable distributor unit; inspect packages and overrides")
+
+
+def absent(unit, fields):
+    return (fields["Id"] == unit and fields["LoadState"] == "not-found"
+            and fields["ActiveState"] == "inactive"
+            and not fields["FragmentPath"] and not fields["UnitFileState"])
+
+
+def preflight():
+    # Pulse is activated later by its socket. Inspect that service now as well
+    # as the units reached by the immediate WirePlumber/PipeWire transaction.
+    audio = set(REQUEST) | set(SOCKET_SERVICES.values())
+    permitted = (audio | SHARED | {MANAGER_ALIAS}) - {"pipewire-pulse.service"}
+    pending = audio | {MANAGER_ALIAS}
+    seen = set()
+    start = set()
+    while pending:
+        unit = min(pending)
+        pending.remove(unit)
+        seen.add(unit)
+        fields = inspect(unit)
+        if unit == MANAGER_ALIAS and absent(unit, fields):
+            continue
+        canonical = {MANAGER_ALIAS: ("wireplumber.service",),
+                     "dbus.service": ("dbus-broker.service",)}.get(unit, ())
+        if unit == MANAGER_ALIAS and fields["Id"] != "wireplumber.service":
+            raise ValueError("another PipeWire session-manager alias owns activation")
+        check_vendor(unit, fields, *canonical)
+        dependencies = related(fields, ACTIVATE)
+        conflicts = related(fields, ("Conflicts", "ConflictedBy"))
+        triggers = ({SOCKET_SERVICES[unit]} if unit in SOCKET_SERVICES else
+                    {"dbus.service", "dbus-broker.service"} if unit == "dbus.socket" else set())
+        unexpected = ((dependencies - permitted) | (conflicts - LEGACY - {"shutdown.target"})
+                      | (related(fields, ("Triggers",)) - triggers)
+                      | related(fields, ("OnSuccess", "OnFailure")))
+        if unexpected:
+            raise ValueError(f"{unit} has unreviewed dependencies: {', '.join(sorted(unexpected))}")
+        pending.update(dependencies - seen)
+        if unit in REQUEST and fields["ActiveState"] != "active":
+            start.add(unit)
+
+    process = subprocess.run(
+        ["pgrep", "-u", str(os.geteuid()), "-f",
+         r"(^|/)(pulseaudio|pipewire-media-session)([[:space:]]|$)"],
+        stdout=subprocess.DEVNULL, timeout=8,
+    )
+    if process.returncode == 0:
+        raise ValueError("an incumbent audio process is running; approved cutover required")
+    if process.returncode != 1:
+        raise ValueError("could not inspect incumbent audio processes")
+
+    # Check the possible Conflicts= stops and any stop propagation, not only
+    # enabled status. Leave lookups of the potential incumbents until last.
+    remaining = LEGACY | {"shutdown.target"}
+    checked = set()
+    while remaining:
+        unit = min(remaining)
+        remaining.remove(unit)
+        checked.add(unit)
+        fields = inspect(unit)
+        propagation = related(fields, STOP)
+        legacy = unit in LEGACY
+        masked = (fields["Id"] == unit and fields["LoadState"] == "masked"
+                  and fields["FragmentPath"] in ("", "/dev/null")
+                  and fields["UnitFileState"] in ("masked", "masked-runtime"))
+        if not (legacy and (absent(unit, fields) or masked)):
+            check_vendor(unit, fields)
+            if fields["UnitFileState"] not in ("static", "disabled"):
+                raise ValueError(f"{unit} has another activation owner; approved cutover required")
+        if (fields["ActiveState"] != "inactive"
+                or propagation - (LEGACY if legacy else SHUTDOWN)
+                or (legacy and related(fields, ACTIVATORS) - LEGACY)):
+            raise ValueError(f"{unit} is not provably quiescent; approved cutover required")
+        remaining.update(propagation - checked)
+    return [unit for unit in REQUEST if unit in start]
+
+
+def main():
+    if len(sys.argv) != 1:
+        raise ValueError("usage: dragon-audio-session")
+    uid = os.geteuid()
+    if uid == 0:
+        raise ValueError("run as the graphical-session user, not root")
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    display = os.environ["WAYLAND_DISPLAY"]
+    if not runtime.is_absolute() or not display:
+        raise ValueError("a graphical runtime directory and Wayland socket are required")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open(runtime, flags)
+    try:
+        info = os.fstat(parent)
+        if info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("runtime directory must be private and owned by this user")
+        info = os.stat(display, dir_fd=parent, follow_symlinks=False)
+        if info.st_uid != uid or not stat.S_ISSOCK(info.st_mode):
+            raise ValueError("Wayland display is not this user's socket")
+        name = "dragon-audio-session"
+        try:
+            os.mkdir(name, 0o700, dir_fd=parent)
+        except FileExistsError:
+            pass
+        gate = os.open(name, flags, dir_fd=parent)
+    finally:
+        os.close(parent)
+    try:
+        info = os.fstat(gate)
+        if info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("audio gate directory must be private and owned by this user")
+        # Lock the directory inode; never open or overwrite a lock/receipt file.
+        try:
+            fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError("another audio activation check is in progress") from error
+        units = preflight()
+        if not units:
+            print("dragon-audio-session: requested distributor units already active; audio readiness not certified")
+            return
+        # Don't replace pending jobs. This is not an atomic check of active
+        # state against independent user-manager clients or newly loaded units.
+        try:
+            subprocess.run(["systemctl", "--user", "--job-mode=fail", "start", *units],
+                           check=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ValueError(f"distributor audio start failed or is unconfirmed: {error}; "
+                             "earlier requests may have been accepted") from error
+        print("dragon-audio-session: distributor unit starts requested; audio readiness not certified")
+    finally:
+        os.close(gate)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"dragon-audio-session: {error}; no fallback", file=sys.stderr)
+        sys.exit(1)

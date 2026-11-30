@@ -1,0 +1,5 @@
+---
+- name: Reload retained Samba usershare configuration
+  ansible.builtin.systemd_service:
+    name: "{{ samba_usershare_platform.unit }}"
+    state: reloaded

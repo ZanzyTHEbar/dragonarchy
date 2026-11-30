@@ -30,6 +30,11 @@ print(json.dumps(dict(
     platform_generic_family_fallback='forbidden',
     managed_users=[dict(name='testuser', home=home, chezmoi_source=source)])))
 EOF
+  cat >"$TEST_ROOT/bin/yq" <<'EOF'
+#!/usr/bin/env bash
+[[ "${1:-}" == --version ]] || exit 99
+printf 'yq (https://github.com/mikefarah/yq/) version v4.44.3\n'
+EOF
   cat >"$TEST_ROOT/bin/ansible-playbook" <<'EOF'
 #!/usr/bin/env bash
 printf 'playbook %s\n' "$*" >>"$COMMAND_LOG"
@@ -38,16 +43,66 @@ for arg in "$@"; do
 done
 exit "${PACKAGE_STATUS:-0}"
 EOF
-  for cmd in ansible chezmoi chezmoi-sync sudo apt-get pacman paru git; do
+  for cmd in ansible chezmoi sudo apt-get pacman paru git; do
     cat >"$TEST_ROOT/bin/$cmd" <<'EOF'
 #!/usr/bin/env bash
 printf '%s %s\n' "${0##*/}" "$*" >>"$COMMAND_LOG"
 case "${0##*/}" in sudo|apt-get|pacman|paru|git) exit 99;; esac
 EOF
   done
+  export SYNC_GENERATION='v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+  cat >"$DOTFILES_CHEZMOI_SYNC" <<'EOF'
+#!/usr/bin/env bash
+printf 'chezmoi-sync %s\n' "$*" >>"$COMMAND_LOG"
+[[ $# == 5 && $1 == --host && $3 == --source-dir &&
+   $4 == "$HOME/.local/share/chezmoi" && $5 == --print-apply-generation ]] || exit 96
+printf 'sync progress\n' >&2
+if [[ "${SYNC_OUTPUT:-}" != absent ]]; then
+  printf '%s\n' "$SYNC_GENERATION"
+fi
+exit "${SYNC_STATUS:-0}"
+EOF
   cat >"$TEST_ROOT/bin/systemd-detect-virt" <<'EOF'
 #!/usr/bin/env bash
 exit "${CONTAINER_STATUS:-0}"
+EOF
+  cat >"$TEST_ROOT/bin/python3" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == -B && "${2:-}" == */infra/chezmoi/lib/guarded_apply.py ]]; then
+  guard=$2
+  shift 2
+  home= source= user= stack= preflight=false generation= generation_seen=false
+  while (($#)); do
+    case "$1" in
+      --home) home=$2; shift 2 ;;
+      --source) source=$2; shift 2 ;;
+      --user) user=$2; shift 2 ;;
+      --desktop-stack) stack=$2; shift 2 ;;
+      --source-generation) generation_seen=true; generation=$2; shift 2 ;;
+      --preflight-only) preflight=true; shift ;;
+      --zoom-external) shift ;;
+      *) exit 97 ;;
+    esac
+  done
+  [[ "$user" == testuser && "$stack" == none &&
+     "$home" == "$HOME" && "$source" == "$HOME/.local/share/chezmoi" ]] || exit 98
+  if "$preflight"; then
+    ! "$generation_seen" || exit 97
+    printf 'guard-preflight\n' >>"$COMMAND_LOG"
+    exit "${GUARD_PREFLIGHT_STATUS:-0}"
+  fi
+  "$generation_seen" || exit 97
+  printf 'guard-apply <%s>\n' "$generation" >>"$COMMAND_LOG"
+  if [[ "${SYNC_OUTPUT:-}" == absent && -z "$generation" ]]; then
+    exec /usr/bin/python3 -B "$guard" --user "$user" --home "$home" --source "$source" \
+      --desktop-stack "$stack" --source-generation "$generation"
+  fi
+  [[ "$generation" == "$SYNC_GENERATION" ]] || exit 97
+  exec chezmoi --config /dev/null --config-format toml \
+    --persistent-state "$home/.config/chezmoi/chezmoistate.boltdb" \
+    --source "$source" --destination "$home" apply
+fi
+exec /usr/bin/python3 "$@"
 EOF
   chmod +x "$TEST_ROOT/bin/"*
 }
@@ -64,7 +119,7 @@ update() {
   for profile in local-profile remote-host container; do
     export PROFILE="$profile"
     HOST_NAME=fixture
-    [[ "$profile" != container ]] || HOST_NAME=opencode-runtime
+    [[ "$profile" != container ]] || HOST_NAME=container-fixture
     : >"$COMMAND_LOG"
     update
     [ "$status" -eq 0 ]
@@ -78,9 +133,10 @@ update() {
       [[ "$calls" == *"sync.json"* ]]
       [[ "$(<"$COMMAND_LOG.payload")" == *"chezmoi-sync"* ]]
     else
-      [[ "$calls" == *"chezmoi-sync --host $HOST_NAME --source-dir "* ]]
+      [[ "$calls" == *"chezmoi-sync --host $HOST_NAME --source-dir $HOME/.local/share/chezmoi --print-apply-generation"* ]]
       [[ "$calls" == *"--connection local"* ]]
-      [[ "$calls" == *"chezmoi --source $HOME/.local/share/chezmoi --destination $HOME apply"* ]]
+      [[ "$calls" == *"guard-preflight"*"chezmoi-sync "*"guard-apply <$SYNC_GENERATION>"* ]]
+      [[ "$calls" == *"chezmoi --config /dev/null --config-format toml --persistent-state $HOME/.config/chezmoi/chezmoistate.boltdb --source $HOME/.local/share/chezmoi --destination $HOME apply"* ]]
     fi
   done
 }
@@ -89,7 +145,7 @@ update() {
   for profile in local-profile remote-host container; do
     export PROFILE="$profile"
     HOST_NAME=fixture
-    [[ "$profile" != container ]] || HOST_NAME=opencode-runtime
+    [[ "$profile" != container ]] || HOST_NAME=container-fixture
     for scope in all system user; do
       args=(--dry-run)
       [[ "$scope" != system ]] || args+=(--system-only)
@@ -110,7 +166,7 @@ update() {
   for profile in local-profile remote-host container; do
     export PROFILE="$profile"
     HOST_NAME=fixture
-    [[ "$profile" != container ]] || HOST_NAME=opencode-runtime
+    [[ "$profile" != container ]] || HOST_NAME=container-fixture
     : >"$COMMAND_LOG"
     update
     [ "$status" -eq 42 ]
@@ -124,7 +180,7 @@ update() {
   run "$ROOT/install" --host fixture --user testuser
   [ "$status" -eq 0 ]
   calls="$(<"$COMMAND_LOG")"
-  [[ "$calls" == "playbook "*site.yml*"chezmoi-sync "*"chezmoi "* ]]
+  [[ "$calls" == "playbook "*site.yml*"guard-preflight"*"chezmoi-sync "*"guard-apply"*"chezmoi "* ]]
   [[ "$calls" != *foundation.yml* ]]
   [[ "$calls" != *update.yml* ]]
 }
@@ -136,8 +192,41 @@ update() {
   : >"$COMMAND_LOG"
   update --user-only
   [ "$status" -eq 0 ]
-  [[ "$(<"$COMMAND_LOG")" == "chezmoi-sync "* ]]
+  [[ "$(<"$COMMAND_LOG")" == "guard-preflight"*"chezmoi-sync "*"guard-apply"*"chezmoi "* ]]
   [[ "$(<"$COMMAND_LOG")" != *playbook* && "$(<"$COMMAND_LOG")" != *sudo* ]]
+}
+
+@test "guard preflight failure stops source convergence and apply" {
+  export GUARD_PREFLIGHT_STATUS=41
+  update --user-only
+  [ "$status" -eq 41 ]
+  [[ "$(<"$COMMAND_LOG")" == guard-preflight ]]
+}
+
+@test "a failed sync does not hand off even if it printed a generation" {
+  export SYNC_STATUS=43
+  update --user-only
+  [ "$status" -eq 43 ]
+  [ "$(<"$COMMAND_LOG")" = "$(printf 'guard-preflight\nchezmoi-sync --host fixture --source-dir %s --print-apply-generation' "$HOME/.local/share/chezmoi")" ]
+  [ ! -e "$HOME/.local/share/chezmoi" ]
+}
+
+@test "the real guard rejects empty sync stdout before apply" {
+  export SYNC_OUTPUT=absent
+  update --user-only
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'requires an exact --source-generation'* ]]
+  [ "$(<"$COMMAND_LOG")" = "$(printf 'guard-preflight\nchezmoi-sync --host fixture --source-dir %s --print-apply-generation\nguard-apply <>' "$HOME/.local/share/chezmoi")" ]
+  [ ! -e "$HOME/.local/share/chezmoi" ]
+}
+
+@test "real guard refuses a non-existent selected account without applying" {
+  run /usr/bin/python3 -B "$ROOT/infra/chezmoi/lib/guarded_apply.py" \
+    --user dragonarchy-nonexistent-fixture --home "$HOME" \
+    --source "$HOME/.local/share/chezmoi" --desktop-stack none --preflight-only
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'User apply failed or was blocked'* ]]
+  [ ! -s "$COMMAND_LOG" ]
 }
 
 @test "invalid scopes and nonliteral hosts fail before inventory or execution" {
@@ -167,7 +256,7 @@ update() {
 
 @test "container update outside a container fails closed including user-only and dry-run" {
   export PROFILE=container CONTAINER_STATUS=1
-  HOST_NAME=opencode-runtime
+  HOST_NAME=container-fixture
   for scope in --system-only --user-only --dry-run; do
     update "$scope"
     [ "$status" -ne 0 ]
@@ -214,28 +303,53 @@ tasks = yaml.safe_load((root / 'roles/packages/tasks/upgrade.yml').read_text())
 text = (root / 'roles/packages/tasks/upgrade.yml').read_text()
 assert 'host_platform_family' in text and 'ansible_os_family' in text
 assert 'ansible_virtualization_type' in text
-debian = next(t for t in tasks if t.get('when') == "host_platform_family == 'debian'")
+debian = next(t for t in tasks if t.get('when') == "host_platform_family == 'debian'" and 'block' in t)
 assert debian['become'] and debian['become_user'] == 'root'
-assert [t['ansible.builtin.command']['argv'] for t in debian['block']] == [
-    ['apt-get', 'update'], ['apt-get', 'upgrade', '-y']]
-arch = next(t for t in tasks if t.get('when') == "host_platform_family == 'arch'")
+debian_commands = [t.get('ansible.builtin.command', {}).get('argv') for t in debian['block']]
+assert ['apt-get', 'update'] in debian_commands
+assert ['apt-get', 'upgrade', '-y', '--no-remove'] in debian_commands
+assert any('git-libsecret-apt-upgrade.py' in str(t.get('ansible.builtin.script')) for t in debian['block'])
+arch_import = next(t for t in tasks if t.get('ansible.builtin.import_tasks') == 'arch-upgrade.yml')
+assert arch_import['when'] == "host_platform_family == 'arch'"
+native = yaml.safe_load((root / 'roles/packages/tasks/arch-native.yml').read_text())
+native_import = next(i for i, t in enumerate(native) if t.get('ansible.builtin.import_tasks') == 'arch-upgrade.yml')
+native_install = next(i for i, t in enumerate(native) if 'community.general.pacman' in t)
+assert native_import < native_install
+assert not any('ansible.builtin.command' in t or 'community.general.pacman' in t for t in native[:native_import])
+shared = yaml.safe_load((root / 'roles/packages/tasks/arch-upgrade.yml').read_text())
+assert shared[0]['ansible.builtin.import_tasks'] == 'arch-upgrade-admission.yml'
+arch = shared[1]
 assert arch['become'] and arch['become_user'] == '{{ dotfiles_target_user }}'
 assert arch['environment']['HOME'] == '{{ dotfiles_target_home }}'
+admission, = yaml.safe_load((root / 'roles/packages/tasks/arch-upgrade-admission.yml').read_text())
+assert admission['become'] and admission['become_user'] == '{{ dotfiles_target_user }}'
+assert admission['environment']['HOME'] == '{{ dotfiles_target_home }}'
+assert admission['when'] == "host_platform_family == 'arch'"
+admission_block = admission['block']
+admission_commands = [t.get('ansible.builtin.command', {}).get('argv') for t in admission_block]
+sudo = admission_commands.index(['sudo', '-n', 'true'])
+foreign = admission_commands.index(['pacman', '-Qmq'])
+assert admission_block[sudo]['when'] == 'upgrade_paru.rc == 0'
+assert admission_block[foreign]['when'] == 'upgrade_paru.rc == 1'
+assert admission_block[foreign]['check_mode'] is False and admission_block[foreign]['changed_when'] is False
+assert admission_block[foreign]['failed_when'] == 'upgrade_foreign.rc not in [0, 1] or upgrade_foreign.stderr | length > 0'
+guard = next(t for t in admission_block[foreign + 1:] if 'ansible.builtin.assert' in t)
+assert guard['when'] == 'upgrade_paru.rc == 1'
+assert guard['ansible.builtin.assert']['that'] == ['upgrade_foreign.stdout | length == 0']
+assert any('upgrade_uid.stdout' in str(t.get('ansible.builtin.assert')) for t in admission_block[:sudo])
+tranche = yaml.safe_load((root / 'playbooks/hot-path-tranche-1.yml').read_text())[1]
+assert tranche['roles'][0]['role'] == 'base'
+assert any(t.get('ansible.builtin.import_role') == {
+    'name': 'packages', 'tasks_from': 'arch-upgrade-admission'
+} and t.get('when') == "host_platform_family == 'arch'" for t in tranche['pre_tasks'])
 block = arch['block']
 commands = [t.get('ansible.builtin.command', {}).get('argv') for t in block]
-sudo = commands.index(['sudo', '-n', 'true'])
 paru = commands.index(['{{ upgrade_paru.stdout }}', '-Syu', '--noconfirm'])
-foreign = commands.index(['pacman', '-Qmq'])
 pacman = commands.index(['pacman', '-Syu', '--noconfirm'])
-assert sudo < paru and foreign < pacman
 assert block[paru]['when'] == 'upgrade_paru.rc == 0'
-assert block[sudo]['when'] == 'upgrade_paru.rc == 0'
-assert block[foreign]['when'] == 'upgrade_paru.rc == 1'
 assert block[pacman]['when'] == 'upgrade_paru.rc == 1'
 assert block[pacman]['become_user'] == 'root'
-assert any('upgrade_foreign.stdout' in str(t.get('ansible.builtin.assert')) for t in block[foreign:pacman])
-assert any('upgrade_uid.stdout' in str(t.get('ansible.builtin.assert')) for t in block[:sudo])
-for t in [debian['block'][0], debian['block'][1], block[paru], block[pacman]]:
+for t in [block[paru], block[pacman]]:
     assert not t.get('check_mode') is False
 assert not any(word in text for word in ['autoremove', 'reboot', 'dist-upgrade', 'with-new-pkgs'])
 PY

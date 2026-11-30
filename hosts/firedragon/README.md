@@ -36,7 +36,6 @@ flowchart TD
     
     E --> E1[NetworkManager]
     E --> E2[Bluetooth]
-    E --> E3[NetBird VPN]
     E --> E4[Custom DNS]
     
     style A fill:#ff6b6b,stroke:#333,stroke-width:2px
@@ -117,11 +116,8 @@ Comprehensive power profiles optimized for AMD hardware:
 
 - **WiFi**: NetworkManager with power saving
 - **Bluetooth**: Enabled with power management
-- **VPN**: NetBird for secure mesh networking
 - **DNS**: Home resolver first (`192.168.0.218`) with public fallback and a NetworkManager dispatcher that strips router DNS when the home resolver is present
 - **Commands**:
-  - `netbird-status` or `nb` - Check VPN connection
-  - `netbird-up` / `netbird-down` - Connect/disconnect VPN
   - `wifi` / `wifi-list` - WiFi management
 
 ### 💻 System Optimizations
@@ -147,16 +143,11 @@ cd ~/dotfiles
 > ansible-playbook -i infra/ansible/inventory/hosts.yml infra/ansible/playbooks/site.yml --limit firedragon --connection=local
 > ```
 
-The host-specific `setup.sh` remains a legacy/manual reference path for still-unported helpers. It no longer owns package installation; package truth is `scripts/install/deps.manifest.toml` via the Ansible `packages` role.
-
-```bash
-cd ~/dotfiles/hosts/firedragon
-bash setup.sh
-```
+There is no supported legacy system setup for FireDragon. See the [managed lifecycle contract](../../docs/architecture/managed-lifecycle.md) for the remaining qualification gates.
 
 ## Post-Installation
 
-After running setup, complete these steps:
+After managed bring-up, use these checks:
 
 1. **Reboot** to apply all kernel modules and power management changes
 
@@ -180,12 +171,17 @@ After running setup, complete these steps:
    - Create custom profiles for performance/quiet modes
    - Enable auto-start if desired
 
-5. **Test Battery Monitoring**:
+5. **Inspect Battery Monitoring** from a terminal in the managed Hyprland session:
 
    ```bash
-   battery-status
-   systemctl --user status battery-monitor.timer
+   ~/.local/bin/dragon-session-outputs battery-status
    ```
+
+   This read-only command asks the current compositor owner for its recorded
+   timer and service, then lists only those exact units in the user manager.
+   If the owner is unavailable, the submission is unconfirmed, or no schedule
+   is recorded, it does not look for a fallback. A recorded name alone does
+   not mean the unit is loaded or that a battery check succeeded.
 
 6. **Verify Hardware Acceleration**:
 7. **Update Firmware & ASUS EC Tools**:
@@ -204,7 +200,7 @@ After running setup, complete these steps:
    cat /sys/power/mem_sleep
    ```
 
-   - If `deep` is available (e.g. `s2idle [deep]`), treat that as a follow-on platform decision and manage the boot parameter through the canonical ASUS laptop Ansible role rather than the retired `fix-acpi-boot.sh` helper.
+   - If `deep` is available (e.g. `s2idle [deep]`), treat that as a follow-on platform decision and manage the boot parameter through the canonical ASUS laptop Ansible role.
    - If only `s2idle` is exposed (current default), keep it and rely on the runtime-PM override script (`/etc/systemd/system-sleep/99-runtime-pm.sh`) that forces NVMe/Wi-Fi/USB controllers to `power/control=on` before the system enters Modern Standby.
 
 9. **Verify Hardware Acceleration**:
@@ -301,7 +297,7 @@ VDPAU_DRIVER=radeonsi          # VDPAU driver
 ### User Configuration
 
 - `~/.config/zsh/functions/firedragon.zsh` - Shell aliases and environment
-- `~/.local/bin/battery-status` - Battery status script
+- `~/.local/bin/dragon-session-outputs battery-status` - Inspect the current session's battery schedule
 
 ## Troubleshooting
 
@@ -347,7 +343,7 @@ Repeated `HTTP error (500)` entries there usually point to a Vivaldi service-sid
   --limit firedragon
 ```
 
-The legacy `fix-lid-close-freeze.sh` mutator is retired because this surface is now owned by the Ansible roles.
+The Ansible roles `amd_gpu`, `asus_laptop`, `tlp`, and `hibernation` own this configuration. The legacy lid-close mutator was removed.
 
 **After convergence, verify:**
 ```bash

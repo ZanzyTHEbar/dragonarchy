@@ -1,6 +1,18 @@
 ---
-- name: Install TLP packages (legacy override; default is manifest via packages role)
+- name: Install TLP packages on non-Debian platforms (legacy override)
   ansible.builtin.package:
     name: "{{ tlp_packages_by_platform[host_platform_family] }}"
     state: present
-  when: tlp_packages_by_platform[host_platform_family] | default([]) | length > 0
+  when:
+    - host_platform_family != 'debian'
+    - tlp_packages_by_platform[host_platform_family] | default([]) | length > 0
+
+- name: Install the optional Debian TLP package override
+  ansible.builtin.import_role:
+    name: packages
+    tasks_from: git-libsecret-optional-apt
+  vars:
+    packages_optional_apt_names: "{{ tlp_packages_by_platform[host_platform_family] }}"
+  when:
+    - host_platform_family == 'debian'
+    - tlp_packages_by_platform[host_platform_family] | default([]) | length > 0

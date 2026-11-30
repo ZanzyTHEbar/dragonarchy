@@ -5,37 +5,10 @@
 # This file contains a collection of functions for launching applications.
 #
 
-# Get dotfiles root and source logging utilities
-# ${(%):-%x} resolves to the current sourced file in zsh. Fall back to $0 for
-# linting or non-sourced execution contexts.
-SOURCE_PATH="${(%):-%x}"
-if [[ -z "$SOURCE_PATH" ]]; then
-    SOURCE_PATH="$0"
-fi
-if [[ -n "$SOURCE_PATH" && "$SOURCE_PATH" != -* ]]; then
-    DOTFILES_ROOT="${SOURCE_PATH:A:h:h:h:h:h:h}"  # Go up 6 levels from packages/zsh/.config/zsh/functions/ to repo root
-fi
-if [[ -z "${DOTFILES_ROOT:-}" || ! -f "${DOTFILES_ROOT}/scripts/lib/logging.sh" ]]; then
-    for candidate in "$HOME/.dotfiles-profile/current" "$HOME/dotfiles"; do
-        if [[ -f "$candidate/scripts/lib/logging.sh" ]]; then
-            DOTFILES_ROOT="$candidate"
-            break
-        fi
-    done
-fi
-if [[ -n "${DOTFILES_ROOT:-}" && -f "$DOTFILES_ROOT/scripts/lib/logging.sh" ]]; then
-    # shellcheck disable=SC1091  # Runtime-resolved path to logging library
-    source "$DOTFILES_ROOT/scripts/lib/logging.sh"
-else
-    log_error() { print -u2 -- "[ERROR] $*"; }
-    log_info() { print -- "[INFO] $*"; }
-    log_success() { print -- "[SUCCESS] $*"; }
-fi
-
 # Run application in background and detach
 runfree() {
     if [[ $# -eq 0 ]]; then
-        log_error "Usage: runfree <command> [args...]"
+        print -u2 -- "[ERROR] Usage: runfree <command> [args...]"
         return 1
     fi
     
@@ -59,7 +32,7 @@ fm() {
                 elif command -v thunar >/dev/null 2>&1; then
                 runfree thunar "$path"
             else
-                log_error "No supported file manager found"
+                print -u2 -- "[ERROR] No supported file manager found"
                 return 1
             fi
         ;;
@@ -75,14 +48,8 @@ term() {
         Linux*)
             if command -v kitty >/dev/null 2>&1; then
                 runfree kitty
-                elif command -v alacritty >/dev/null 2>&1; then
-                runfree alacritty
-                elif command -v gnome-terminal >/dev/null 2>&1; then
-                runfree gnome-terminal
-                elif command -v konsole >/dev/null 2>&1; then
-                runfree konsole
             else
-                log_error "No supported terminal found"
+                print -u2 -- "[ERROR] Kitty not found"
                 return 1
             fi
         ;;
@@ -111,7 +78,7 @@ web() {
                 elif command -v chromium >/dev/null 2>&1; then
                 runfree chromium "$url"
             else
-                log_error "No supported browser found"
+                print -u2 -- "[ERROR] No supported browser found"
                 return 1
             fi
         ;;
@@ -131,7 +98,7 @@ edit() {
         elif command -v vim >/dev/null 2>&1; then
         vim "$file"
     else
-        log_error "No supported editor found"
+        print -u2 -- "[ERROR] No supported editor found"
         return 1
     fi
 }
@@ -139,14 +106,14 @@ edit() {
 # Launch image viewer
 img() {
     if [[ $# -eq 0 ]]; then
-        log_error "Usage: img <image_file>"
+        print -u2 -- "[ERROR] Usage: img <image_file>"
         return 1
     fi
     
     local image="$1"
     
     if [[ ! -f "$image" ]]; then
-        log_error "Error: File '$image' not found"
+        print -u2 -- "[ERROR] Error: File '$image' not found"
         return 1
     fi
     
@@ -162,7 +129,7 @@ img() {
                 elif command -v feh >/dev/null 2>&1; then
                 runfree feh "$image"
             else
-                log_error "No supported image viewer found"
+                print -u2 -- "[ERROR] No supported image viewer found"
                 return 1
             fi
         ;;
@@ -172,14 +139,14 @@ img() {
 # Launch video player
 video() {
     if [[ $# -eq 0 ]]; then
-        log_error "Usage: video <video_file>"
+        print -u2 -- "[ERROR] Usage: video <video_file>"
         return 1
     fi
     
     local video_file="$1"
     
     if [[ ! -f "$video_file" ]]; then
-        log_error "Error: File '$video_file' not found"
+        print -u2 -- "[ERROR] Error: File '$video_file' not found"
         return 1
     fi
     
@@ -195,7 +162,7 @@ video() {
                 elif command -v totem >/dev/null 2>&1; then
                 runfree totem "$video_file"
             else
-                log_error "No supported video player found"
+                print -u2 -- "[ERROR] No supported video player found"
                 return 1
             fi
         ;;
@@ -205,14 +172,14 @@ video() {
 # Launch PDF viewer
 pdfviewer() {
     if [[ $# -eq 0 ]]; then
-        log_error "Usage: pdf <pdf_file>"
+        print -u2 -- "[ERROR] Usage: pdf <pdf_file>"
         return 1
     fi
     
     local pdf_file="$1"
     
     if [[ ! -f "$pdf_file" ]]; then
-        log_error "Error: File '$pdf_file' not found"
+        print -u2 -- "[ERROR] Error: File '$pdf_file' not found"
         return 1
     fi
     
@@ -228,7 +195,7 @@ pdfviewer() {
                 elif command -v zathura >/dev/null 2>&1; then
                 runfree zathura "$pdf_file"
             else
-                log_error "No supported PDF viewer found"
+                print -u2 -- "[ERROR] No supported PDF viewer found"
                 return 1
             fi
         ;;
@@ -249,7 +216,7 @@ calc() {
                 elif command -v galculator >/dev/null 2>&1; then
                 runfree galculator
             else
-                log_error "No supported calculator found"
+                print -u2 -- "[ERROR] No supported calculator found"
                 return 1
             fi
         ;;
@@ -263,20 +230,20 @@ screenshot() {
     case "$(uname)" in
         Darwin*)
             screencapture "$filename"
-            log_success "Screenshot saved as $filename"
+            print -- "[SUCCESS] Screenshot saved as $filename"
         ;;
         Linux*)
             if command -v gnome-screenshot >/dev/null 2>&1; then
                 gnome-screenshot -f "$filename"
-                log_success "Screenshot saved as $filename"
+                print -- "[SUCCESS] Screenshot saved as $filename"
                 elif command -v spectacle >/dev/null 2>&1; then
                 spectacle -f -o "$filename"
-                log_success "Screenshot saved as $filename"
+                print -- "[SUCCESS] Screenshot saved as $filename"
                 elif command -v scrot >/dev/null 2>&1; then
                 scrot "$filename"
-                log_success "Screenshot saved as $filename"
+                print -- "[SUCCESS] Screenshot saved as $filename"
             else
-                log_error "No supported screenshot tool found"
+                print -u2 -- "[ERROR] No supported screenshot tool found"
                 return 1
             fi
         ;;
@@ -306,7 +273,7 @@ sysmon() {
 # Kill application by name
 killapp() {
     if [[ $# -eq 0 ]]; then
-        log_error "Usage: killapp <application_name>"
+        print -u2 -- "[ERROR] Usage: killapp <application_name>"
         return 1
     fi
     
@@ -321,5 +288,5 @@ killapp() {
         ;;
     esac
     
-    log_success "Killed processes matching '$app_name'"
+    print -- "[SUCCESS] Killed processes matching '$app_name'"
 }

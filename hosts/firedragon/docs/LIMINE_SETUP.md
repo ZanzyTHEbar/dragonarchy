@@ -1,15 +1,12 @@
-# FireDragon - Quick Setup Reference
+# FireDragon - Limine Reference
 
 ## Bootloader: Limine
 
-FireDragon uses **Limine** as the bootloader. The setup script automatically detects this and configures ACPI kernel parameters accordingly.
+FireDragon uses **Limine**. The managed Ansible `asus_laptop` role declares the ASUS ACPI kernel parameters.
 
 ## First Time Setup
 
-```bash
-cd ~/dotfiles/hosts/firedragon
-bash setup.sh
-```
+Follow the [managed FireDragon installation instructions](../README.md#installation). The legacy paths and fallback examples below are reference material, not a managed boot repair procedure.
 
 ## Post-Setup Steps
 
@@ -27,7 +24,7 @@ cat /proc/cmdline | grep acpi_osi
 
 You should see:
 ```
-acpi_osi=! acpi_osi='Windows 2020' acpi_backlight=native
+acpi_osi=! acpi_osi="Windows 2020" acpi_backlight=native
 ```
 
 ### 3. Verify Limine Configuration (Optional)
@@ -72,15 +69,63 @@ Try these multi-touch gestures:
 
 ## Limine Configuration Location
 
-The setup script automatically handles Limine configuration at either:
+Legacy Limine configuration could be found at either:
 - `/boot/limine.conf` (most common)
 - `/boot/limine/limine.conf` (alternative location)
 
-**No manual Limine reconfiguration needed** - parameters are applied directly and take effect on next boot.
+Check the running kernel command line after a managed change and reboot; do not infer that a file edit reached the running kernel.
+
+### What the shared append helper can edit
+
+The managed hardware roles use `scripts/lib/bootloader.sh`. Its Limine append
+path uses Python 3 and requires exactly one local `limine.conf` or `limine.cfg`
+under `/boot` or `/boot/limine`. It does not select an EFI partition, identify
+which file the firmware actually uses, or detect a checksum enrolled in the
+bootloader. This boundary does not cover the old dedupe path.
+
+- [Modern `.conf` syntax](https://github.com/limine-bootloader/limine/blob/v10.x/CONFIG.md):
+  `/Entry` and `//Child` with `protocol: linux` and one `cmdline:` (or
+  `kernel_cmdline:`) in each Linux entry. Option names are case-insensitive.
+- [Legacy `.cfg` syntax](https://github.com/limine-bootloader/limine/blob/v5.x-branch/CONFIG.md):
+  `:Entry` and `::Child` with `PROTOCOL=linux` and one unwrapped `CMDLINE=`
+  (or `KERNEL_CMDLINE=`) in each Linux entry.
+
+The helper preserves existing command-line bytes and appends only missing
+parameters. It accepts flags and `key=value` tokens, with double quotes around
+individual values containing spaces. The inventory's ASUS input uses single
+quotes; only newly added values are rendered with Linux double quotes. The
+ordered `acpi_osi=!` then `acpi_osi="Windows 2020"` pair must already be a
+matching prefix or be absent. Conflicting selected values, duplicate command
+lines in an entry, macros, inline comments on a Linux command line,
+backslashes in its tokens, whole-command quotes and `--` require review rather
+than an automatic edit. Known non-Linux entries are not edited.
+
+A fresh no-op creates no backup or staging file. Before replacing a config,
+the helper flushes a unique adjacent backup and records the selected path,
+file identities and before/after content hashes in
+`/boot/.dragonarchy-limine-rebuild-pending`. Do not run it alongside a config
+generator or another writer.
+
+A failed or unavailable initramfs rebuild leaves the receipt and config in
+place and fails the managed step. Rerunning the append and rebuild steps
+retries the rebuild only if the same local config still matches the recorded
+published file exactly and the request does not need another edit. A verified
+unchanged original means publication did not occur and the append can proceed
+normally. A successful rebuild clears the receipt; the same request then
+does nothing. A missing or different config, changed file identity, or invalid
+receipt requires review. Preserve the config, backups and receipt; the helper
+will not restore or adopt a file. Do not treat an unresolved rebuild as ready
+to reboot. File identity may not survive a remount or reboot on some
+filesystems; automatic retry is not promised across either.
+
+This helper does not qualify native boot, generated or checksum-enrolled
+configurations, or Plymouth activation.
 
 ## Difference from GRUB
 
-Unlike GRUB (which requires running `grub-mkconfig` after changes), Limine reads its configuration file directly at boot time. Changes to `limine.conf` take effect immediately on the next boot - no rebuild step required.
+Limine reads its configuration directly at boot; editing this file does not
+require regenerating bootloader configuration as GRUB does. That is separate
+from rebuilding the initramfs when the managed role requires it.
 
 ## Troubleshooting
 
@@ -153,7 +198,7 @@ ip link show                   # Check interfaces
 
 ### Limine Configuration
 - `/boot/limine.conf` or `/boot/limine/limine.conf`
-- Backup created at: `/boot/limine.conf.backup.YYYYMMDD_HHMMSS`
+- Append backup created next to the edited file, for example `/boot/limine.conf.backup.<unique-suffix>`
 
 ### Asus Configuration
 - `/etc/modprobe.d/asus-vivobook.conf`
@@ -167,7 +212,7 @@ ip link show                   # Check interfaces
 
 ## For Other Bootloaders
 
-The setup script also supports:
+Historical bootloader paths from the legacy setup:
 
 ### systemd-boot
 - Config: `/boot/loader/entries/*.conf`
@@ -181,12 +226,7 @@ The setup script also supports:
 
 ## Additional Documentation
 
-- [Full Setup Guide](./README.md)
+- [Full Setup Guide](../README.md)
 - [Asus VivoBook Features](./ASUS_VIVOBOOK_FEATURES.md)
 - [Gesture Guide](./GESTURES_QUICKSTART.md)
 - [Suspend/Resume Fix](./SUSPEND_RESUME_COMPLETE_FIX.md)
-
----
-
-**Quick Start**: `bash setup.sh` → `reboot` → verify with `cat /proc/cmdline`
-

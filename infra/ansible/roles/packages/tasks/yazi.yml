@@ -1,0 +1,122 @@
+---
+# yazi-preflight.yml has already admitted the target and existing owners.
+- name: Create the dedicated root-owned Yazi parent
+  ansible.builtin.file:
+    path: /usr/local/lib/dragon-yazi
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Record the dedicated Yazi parent owner
+  ansible.builtin.copy:
+    content: "dragonarchy-yazi-release-root-v1\n"
+    dest: /usr/local/lib/dragon-yazi/.dragonarchy-owner
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Create the root-owned versioned Yazi release directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - "{{ packages_yazi_root }}"
+    - "{{ packages_yazi_root }}/staging"
+    - "{{ packages_yazi_root }}/bin"
+
+- name: Record the exact managed Yazi release owner
+  ansible.builtin.copy:
+    content: "{{ packages_yazi_owner }}\n"
+    dest: "{{ packages_yazi_root }}/.dragonarchy-owner"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Retrieve the checksum-pinned official Yazi release archive
+  ansible.builtin.get_url:
+    url: "https://github.com/sxyazi/yazi/releases/download/v{{ packages_yazi_version }}/{{ packages_yazi_archive }}.zip"
+    checksum: "sha256:{{ packages_yazi_sha256 }}"
+    dest: "{{ packages_yazi_root }}/release.zip"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Extract only the official executables and license
+  ansible.builtin.unarchive:
+    src: "{{ packages_yazi_root }}/release.zip"
+    dest: "{{ packages_yazi_root }}/staging"
+    remote_src: true
+    owner: root
+    group: root
+    include:
+      - "{{ packages_yazi_archive }}/yazi"
+      - "{{ packages_yazi_archive }}/ya"
+      - "{{ packages_yazi_archive }}/LICENSE"
+
+- name: Inspect extracted Yazi files without following links
+  ansible.builtin.stat:
+    path: "{{ packages_yazi_root }}/staging/{{ packages_yazi_archive }}/{{ item }}"
+    follow: false
+  loop: [yazi, ya, LICENSE]
+  register: packages_yazi_files
+
+- name: Require regular root-owned Yazi release files
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+      - not (item.stat.islnk | default(false))
+      - item.stat.uid == 0
+      - item.stat.size | default(0) > 0
+    fail_msg: "The Yazi archive is missing a regular release file; no command will be published."
+  loop: "{{ packages_yazi_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Inspect executable ELF headers and dynamic dependencies without running them
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/readelf
+      - -h
+      - -l
+      - -d
+      - "{{ packages_yazi_root }}/staging/{{ packages_yazi_archive }}/{{ item }}"
+  loop: [yazi, ya]
+  environment:
+    LC_ALL: C
+  register: packages_yazi_elf
+  changed_when: false
+
+- name: Refuse a wrong-architecture or dynamically linked Yazi release
+  ansible.builtin.assert:
+    that:
+      - >-
+        item.stdout is search('Machine:[ \t]*' ~ ({'x86_64': 'Advanced Micro Devices X86-64', 'aarch64': 'AArch64'}[ansible_architecture]))
+      - item.stdout is not search('INTERP|NEEDED')
+    fail_msg: "The pinned Yazi executable is not the expected self-contained target; no command will be published."
+  loop: "{{ packages_yazi_elf.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Atomically install the inspected native Yazi executables
+  ansible.builtin.copy:
+    src: "{{ packages_yazi_root }}/staging/{{ packages_yazi_archive }}/{{ item }}"
+    dest: "{{ packages_yazi_root }}/bin/{{ item }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0755'
+  loop: [yazi, ya]
+
+- name: Publish the two exact managed Yazi commands
+  ansible.builtin.file:
+    src: "{{ packages_yazi_root }}/bin/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    state: link
+    owner: root
+    group: root
+    force: false
+  loop: [yazi, ya]

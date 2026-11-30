@@ -8,7 +8,6 @@ THEME_MANAGER_DIR="$DOTFILES_ROOT/scripts/theme-manager"
 UTILITIES_DIR="$DOTFILES_ROOT/scripts/utilities"
 SDDM_PKG_THEMES_DIR="$DOTFILES_ROOT/packages/sddm/usr/share/sddm/themes"
 SDDM_SYS_THEMES_DIR="/usr/share/sddm/themes"
-RESTART_WALKER_SCRIPT="$DOTFILES_ROOT/scripts/walker/restart-walker.sh"
 # shellcheck disable=SC1091
 source "$DOTFILES_ROOT/scripts/lib/notifications.sh"
 # shellcheck disable=SC1091
@@ -418,7 +417,7 @@ main_menu() {
   while true; do
     local selection; selection="$(walker_select "Dragon Control" \
       "Theme" \
-      "Restart Walker Service" \
+      "Check Walker and Elephant" \
       "Utilities (coming soon)" \
       "Secrets (coming soon)" \
       "Exit")"
@@ -427,8 +426,8 @@ main_menu() {
       "Theme")
         theme_menu
         ;;
-      "Restart Walker Service")
-        "$RESTART_WALKER_SCRIPT" || true
+      "Check Walker and Elephant")
+        "$HOME/.local/bin/dragon-cli" launcher-check || true
         ;;
       "Utilities (coming soon)")
         printf 'Utilities menu is not yet implemented. Use dragon-cli utilities for now.\n' >&2

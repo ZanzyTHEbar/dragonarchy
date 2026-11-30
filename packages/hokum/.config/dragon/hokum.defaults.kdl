@@ -1,0 +1,14 @@
+// Initial native preferences only; Hokum subsequently owns config.kdl.
+// History is OFF at every process start. The focused, unlocked native center
+// explicitly offers "Start keeping notifications" for this process only.
+// Retention is bounded to 100 entries / 280 characters per field, in memory.
+// The prepare helper fills in the managed palette's absolute path once.
+theme "__DRAGONARCHY_THEME__"
+behaviour {
+    position "top-right"
+    stay 6
+    show-at-most 5
+    pause-on-hover #true
+    do-not-disturb #false
+    check-for-updates #false
+}

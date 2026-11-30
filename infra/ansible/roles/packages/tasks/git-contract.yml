@@ -1,0 +1,23 @@
+---
+# Availability only: do not run gh auth, Git credential protocols, LFS install,
+# or inspect user state. An unlocked user Secret Service remains a runtime input.
+- name: Inspect executables required by the managed core Git configuration
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: true
+  loop:
+    - /usr/bin/git
+    - /usr/bin/gh
+    - /usr/bin/git-lfs
+    - /usr/lib/git-core/git-credential-libsecret
+  register: packages_git_contract
+
+- name: Require real executable providers without claiming authentication readiness
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+      - item.stat.executable | default(false)
+    fail_msg: >-
+      Managed Git requires {{ item.item }}. Package convergence is incomplete;
+      no credential fallback or authentication actor substitution is permitted.
+  loop: "{{ packages_git_contract.results }}"

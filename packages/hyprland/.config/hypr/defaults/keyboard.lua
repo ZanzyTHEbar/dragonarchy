@@ -1,2 +1,2 @@
--- Personal keyboard/device overrides, evaluated after shared defaults.
+-- Personal keyboard/device overrides, evaluated after shared and system inputs.
 -- hl.config({ input = { kb_layout = "us,pt", kb_variant = "altgr-intl," } })

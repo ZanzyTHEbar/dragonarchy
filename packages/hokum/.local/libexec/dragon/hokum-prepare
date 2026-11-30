@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Seed missing native Hokum preferences without taking ownership of edits."""
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+
+
+# The delivered defaults are small; refuse unexpectedly large personal inputs.
+MAX_DEFAULTS_BYTES = 1024 * 1024
+
+
+def template_metadata(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+            info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def check_defaults(path, parent, before):
+    parent_after = path.parent.lstat()
+    if (not stat.S_ISDIR(parent_after.st_mode) or parent_after.st_uid != os.getuid()
+            or not os.path.samestat(parent, parent_after)):
+        raise ValueError(f"Hokum defaults directory changed: {path.parent}")
+    if template_metadata(path.lstat()) != template_metadata(before):
+        raise ValueError(f"Hokum defaults template changed: {path}")
+
+
+def read_defaults(path):
+    parent = path.parent.lstat()
+    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid():
+        raise ValueError(f"unknown Hokum defaults directory: {path.parent}")
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid() or before.st_nlink != 1:
+        raise ValueError(f"unknown Hokum defaults template: {path}")
+    if before.st_size > MAX_DEFAULTS_BYTES:
+        raise ValueError(f"Hokum defaults template is too large: {path}")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if template_metadata(opened) != template_metadata(before):
+            raise ValueError(f"Hokum defaults template changed while opening: {path}")
+        payload = stream.read(MAX_DEFAULTS_BYTES + 1)
+        after = os.fstat(stream.fileno())
+    if len(payload) > MAX_DEFAULTS_BYTES:
+        raise ValueError(f"Hokum defaults template is too large: {path}")
+    if len(payload) != before.st_size or template_metadata(after) != template_metadata(before):
+        raise ValueError(f"Hokum defaults template changed while reading: {path}")
+    check_defaults(path, parent, before)
+    return payload, parent, before
+
+
+def read_managed(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise ValueError(f"unknown managed Hokum theme input: {path}")
+        return stream.read()
+
+
+def seed_config(base, native, target):
+    current = base / "current"
+    snapshots = current / ".theme-snapshots"
+    for directory in (current, snapshots):
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise ValueError(f"unknown theme runtime directory: {directory}")
+    source = base / "dragon" / "hokum.defaults.kdl"
+    payload, source_parent, source_info = read_defaults(source)
+    lock_fd = os.open(current / ".theme-bootstrap.lock",
+                      os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(lock_fd, "rb") as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise ValueError("unknown theme publication lock")
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        with os.scandir(snapshots) as entries:
+            if any(entry.name.startswith(".recovery-") for entry in entries):
+                raise ValueError("unresolved theme recovery; inspect it before starting Hokum")
+        try:
+            (native / "settings.json").lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError("legacy Hokum settings exist; preserve and review them before seeding config.kdl")
+        check_defaults(source, source_parent, source_info)
+        theme = current / ".dragon-hokum-theme.kdl"
+        marker = current / ".dragon-hokum-theme.owner"
+        theme_data = read_managed(theme)
+        if read_managed(marker) != (b"dragonarchy-hokum-theme-v1\n" +
+                                    hashlib.sha256(theme_data).hexdigest().encode() + b"\n"):
+            raise ValueError("managed Hokum theme ownership is missing or changed")
+        theme_path = str(theme)
+        if any(ord(c) < 32 or ord(c) == 127 for c in theme_path):
+            raise ValueError("Hokum theme path contains unsupported control characters")
+        placeholder = b'"__DRAGONARCHY_THEME__"'
+        if payload.count(placeholder) != 1:
+            raise ValueError("invalid Hokum defaults template")
+        payload = payload.replace(placeholder, json.dumps(theme_path, ensure_ascii=False).encode())
+        fd, temporary = tempfile.mkstemp(prefix=".config.", dir=native)
+        try:
+            with os.fdopen(fd, "wb") as output:
+                output.write(payload)
+                output.flush()
+                os.fsync(output.fileno())
+            try:
+                os.link(temporary, target, follow_symlinks=False)
+            except FileExistsError:
+                info = target.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                    raise ValueError("concurrent native configuration has an unknown owner")
+        finally:
+            os.unlink(temporary)
+
+
+def main():
+    # Query the bus daemon itself: never activate or contact a competing server.
+    # Hokum's subsequent native DoNotQueue claim closes the preflight race.
+    owner = subprocess.run([
+        "gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
+        "--object-path", "/org/freedesktop/DBus",
+        "--method", "org.freedesktop.DBus.NameHasOwner",
+        "org.freedesktop.Notifications",
+    ], check=True, capture_output=True, text=True, timeout=5).stdout.strip()
+    if owner != "(false,)":
+        raise ValueError("notification bus already has an owner or an unknown reply; "
+                         "approved incumbent cutover required, no replacement attempted")
+    base = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+    if not base.is_absolute():
+        raise ValueError("XDG_CONFIG_HOME must be absolute")
+    current = Path(base.anchor)
+    for part in base.parts[1:]:
+        if part in (".", ".."):
+            raise ValueError("noncanonical configuration path")
+        current /= part
+        info = current.lstat()
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError(f"redirected configuration directory: {current}")
+    native = base / "hokum"
+    try:
+        native.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    info = native.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise ValueError("Hokum's native configuration directory has an unknown owner")
+    target = native / "config.kdl"
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        seed_config(base, native, target)
+    else:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            raise ValueError("native config.kdl must be a regular file owned by this user")
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:] not in ([], ["--exec"]):
+            raise ValueError("usage: hokum-prepare [--exec]")
+        main()
+        if sys.argv[1:] == ["--exec"]:
+            os.execv("/usr/local/lib/dragon-hokum/hokum",
+                     ["/usr/local/lib/dragon-hokum/hokum", "service"])
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"hokum-prepare: {error}", file=sys.stderr)
+        sys.exit(78 if sys.argv[1:] == ["--exec"] else 1)

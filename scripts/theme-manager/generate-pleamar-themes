@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Pure selected-staging renderer; theme-bootstrap alone publishes the import.
+: "${THEMES_DIR:?Supply a selected-theme staging directory}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/theme-utils.sh
+source "$SCRIPT_DIR/lib/theme-utils.sh"
+export LC_ALL=C
+
+for theme in "$THEMES_DIR"/*/; do
+    palette="${theme}hyprland-palette.conf"
+    [[ -f "$palette" ]] || { echo "Missing palette: $palette" >&2; exit 1; }
+    tm_validate_palette "$palette"
+    background="$(tm_palette_hex "$palette" background)"
+    foreground="$(tm_palette_hex "$palette" foreground)"
+    accent="$(tm_palette_hex "$palette" accent)"
+    cat > "${theme}quiet-orbit-palette.plm" <<EOF
+language 0.4
+library QuietOrbitPalette {
+    let ground = $background
+    let ink = $foreground
+    let accent = $accent
+    let raised = mix(ground, ink, 4%)
+    let border = mix(ground, ink, 18%)
+    let muted = mix(ground, ink, 72%)
+}
+EOF
+done

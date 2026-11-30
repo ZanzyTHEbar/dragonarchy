@@ -6,7 +6,7 @@ usage() {
     cat <<'EOF'
 Usage: create-disposable-validation-vm.sh [OPTIONS]
 
-Clone a validation template into a disposable VM for branch-shift and chezmoi cutover testing.
+Clone a validation template into a disposable VM for managed installation and recovery testing.
 
 Options:
   --template NAME              Source validation template name

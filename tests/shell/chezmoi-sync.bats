@@ -11,8 +11,10 @@ setup() {
     "$FIXTURE/packages/fixture" "$SOURCE/dot_config" "$BATS_TEST_TMPDIR/home"
   cp "$root/infra/chezmoi/bin/chezmoi-sync" "$FIXTURE/infra/chezmoi/bin/chezmoi-sync"
   cp -R "$root/infra/chezmoi/lib" "$FIXTURE/infra/chezmoi/lib"
-  printf '{"inventory_hostname":"fixture","host_desktop_stack":"none"}\n' >"$FIXTURE/infra/chezmoi/host-selection.json"
-  touch "$FIXTURE/infra/chezmoi/manifests/git-ssh.manifest" "$FIXTURE/infra/chezmoi/manifests/session-zsh.manifest"
+  printf '{"inventory_hostname":"fixture","host_desktop_stack":"none","host_capabilities":[],"host_zoom_external":false,"host_config_opt_ins":[],"package_config_selection":[]}\n' \
+    >"$FIXTURE/infra/chezmoi/host-selection.json"
+  touch "$FIXTURE/infra/chezmoi/manifests/git-ssh.manifest" "$FIXTURE/infra/chezmoi/manifests/session-zsh.manifest" \
+    "$FIXTURE/infra/chezmoi/manifests/app-opencode-disabled.manifest"
   printf 'owned\n' >"$FIXTURE/packages/fixture/base.conf"
   printf 'required|packages/fixture/base.conf|dot_config/base.conf\n' >"$MANIFEST"
 }
@@ -63,6 +65,28 @@ sync_source() {
   run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
     bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
   [ "$status" -eq 0 ]
+}
+
+recover_transaction_fixture() {
+  # These cases exercise journal/lock behavior at arbitrary fixture paths;
+  # the standalone inventory/account admission has its own mocked CLI check.
+  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+    python3 -B - "$FIXTURE" "$1" <<'PY'
+import sys
+from unittest.mock import patch
+
+repo, source = sys.argv[1:]
+sys.path.insert(0, repo + '/infra/chezmoi/lib')
+import sync_engine
+
+sys.argv = ['chezmoi-sync', '--host', 'fixture', '--user', 'fixtureuser',
+            '--home', '/fixture', '--source-dir', source, '--recover-only']
+with patch.object(sync_engine, 'admit_recovery'):
+    try:
+        sync_engine.main()
+    except (ValueError, OSError) as error:
+        sys.exit(str(error))
+PY
 }
 
 @test "first sync preserves unowned aliases while declared output updates" {
@@ -253,6 +277,7 @@ sync_source() {
 @test "unambiguous finalization journal failure remains retryable" {
   run python3 - "$BATS_TEST_DIRNAME/../../infra/chezmoi/lib" "$BATS_TEST_TMPDIR" <<'PY'
 import errno
+import hashlib
 from pathlib import Path
 import sys
 sys.dont_write_bytecode = True
@@ -261,10 +286,11 @@ from sync_engine import Transaction
 for topology in ('finalizing', 'staging'):
     root = Path(sys.argv[2]) / topology
     tx = Transaction(root)
-    tx.status, tx.old = topology, ['owned']
-    tx.write(topology, tx.old)
     root.mkdir()
-    (root / 'owned').write_text('original')
+    original = b'original'
+    (root / 'owned').write_bytes(original)
+    tx.write(topology, {'owned': ('f', '644', hashlib.sha256(original).hexdigest())})
+    tx.read()
     def no_space(*args):
         raise OSError(errno.ENOSPC, 'injected journal failure')
     tx.write = no_space
@@ -297,8 +323,7 @@ PY
   rm "$FIXTURE/packages/fixture/base.conf"
   for mode in recover retry; do
     if [ "$mode" = recover ]; then
-      run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
-        bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE" --recover-only
+      recover_transaction_fixture "$SOURCE"
     else
       run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
         bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
@@ -350,7 +375,7 @@ PY
   [ "$(cat "$SOURCE/dot_config/tool/symlink_link")" = .nested/file.tmpl ]
 }
 
-@test "v1 NUL journal refuses stale paths and retains equal newline entries" {
+@test "v1 journal is refused without changes and v2 retains equal NUL-delimited newline entries" {
   printf 'stale\n' >"$SOURCE/dot_config/old.conf"
   printf '%s\0' chezmoi-sync-state-v1 complete dot_config/old.conf >"$SOURCE.chezmoi-sync-state"
   mkdir "$FIXTURE/packages/fixture/tree"
@@ -361,7 +386,7 @@ PY
   run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
     bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$SOURCE"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"Unverified v1 source path is stale"* ]]
+  [[ "$output" == *"Only v2 is accepted"* ]]
   [ "$(cat "$SOURCE/dot_config/old.conf")" = stale ]
   cmp "$BATS_TEST_TMPDIR/stale-state" "$SOURCE.chezmoi-sync-state"
   [ ! -e "$SOURCE.chezmoi-sync-stage" ]
@@ -370,9 +395,29 @@ PY
   mkdir -p "$target/dot_config/tool"
   cp "$FIXTURE/packages/fixture/tree/$name" "$target/dot_config/tool/$name"
   printf '%s\0' chezmoi-sync-state-v1 complete dot_config/tool "dot_config/tool/$name" >"$target.chezmoi-sync-state"
+  cp "$target.chezmoi-sync-state" "$BATS_TEST_TMPDIR/equal-v1-state"
+  for mode in recovery sync; do
+    if [ "$mode" = recovery ]; then
+      recover_transaction_fixture "$target"
+    else
+      run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
+        bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$target"
+    fi
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Only v2 is accepted"* ]]
+    cmp "$FIXTURE/packages/fixture/tree/$name" "$target/dot_config/tool/$name"
+    cmp "$BATS_TEST_TMPDIR/equal-v1-state" "$target.chezmoi-sync-state"
+    [ ! -e "$target.chezmoi-sync-stage" ]
+    [ ! -e "$target.chezmoi-sync-backup" ]
+  done
+
+  # Supply an independently constructed v2 fixture, not a v1 migration.
+  digest="$(sha256sum <"$FIXTURE/packages/fixture/tree/$name" | cut -d' ' -f1)"
+  printf '%s\0' chezmoi-sync-state-v2 complete dot_config/tool d 755 - \
+    "dot_config/tool/$name" f 644 "$digest" >"$target.chezmoi-sync-state"
   cp "$target.chezmoi-sync-state" "$BATS_TEST_TMPDIR/expected-state"
-  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
-    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$target" --recover-only
+  (umask 077; touch "$target.chezmoi-sync-lock")
+  recover_transaction_fixture "$target"
   [ "$status" -eq 0 ]
   cmp "$BATS_TEST_TMPDIR/expected-state" "$target.chezmoi-sync-state"
   run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
@@ -437,8 +482,7 @@ PY
   [ "$status" -ne 0 ]
   printf 'backup edit\n' >"$target.chezmoi-sync-backup/personal"
   cp "$target.chezmoi-sync-state" "$BATS_TEST_TMPDIR/finalizing-state"
-  run env -i HOME="$BATS_TEST_TMPDIR/home" PATH=/usr/bin:/bin \
-    bash "$FIXTURE/infra/chezmoi/bin/chezmoi-sync" --host fixture --source-dir "$target" --recover-only
+  recover_transaction_fixture "$target"
   [ "$status" -ne 0 ]
   [[ "$output" == *"needs inspection"* ]]
   [ "$(cat "$target.chezmoi-sync-backup/personal")" = 'backup edit' ]

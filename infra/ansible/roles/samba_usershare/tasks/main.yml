@@ -1,0 +1,80 @@
+---
+- name: Recheck selected Samba provider and ownership after package convergence
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Require the declared native SMB unit after package convergence
+  ansible.builtin.assert:
+    that:
+      - "'LoadState=loaded' in samba_usershare_unit.stdout_lines"
+    fail_msg: The selected Samba provider did not supply its native SMB unit.
+
+- name: Ensure the retained usershare group exists
+  ansible.builtin.group:
+    name: sambashare
+    system: true
+    state: present
+
+- name: Allow only the explicitly selected managed account to manage usershares
+  ansible.builtin.user:
+    name: "{{ dotfiles_target_user }}"
+    groups: sambashare
+    append: true
+    state: present
+
+# Only directory metadata is owned here. Never recurse over users' definitions,
+# create shares, change shared data permissions or provision SMB credentials.
+- name: Ensure the retained usershare definition directory permissions
+  ansible.builtin.file:
+    path: /var/lib/samba/usershares
+    state: directory
+    owner: root
+    group: sambashare
+    mode: '1770'
+    recurse: false
+
+- name: Ensure the native Samba configuration directory exists
+  ansible.builtin.file:
+    path: /etc/samba
+    state: directory
+    owner: root
+    group: "{{ samba_usershare_paths.results[0].stat.gr_name | default('root') }}"
+    mode: "{{ samba_usershare_paths.results[0].stat.mode | default('0755') }}"
+
+# The final global include also works with repeated or differently cased global
+# sections. Preserve the incumbent file, its unrelated includes and every share.
+- name: Write the owned global usershare policy fragment
+  ansible.builtin.copy:
+    dest: /etc/samba/dragonarchy-usershare.conf
+    content: |
+      # Ansible managed: usershare prerequisites, never share definitions.
+      [global]
+      usershare path = /var/lib/samba/usershares
+      usershare max shares = 100
+      usershare owner only = true
+      usershare allow guests = {{ 'yes' if samba_usershare_allow_guests else 'no' }}
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Reload retained Samba usershare configuration
+
+# Arch does not ship smb.conf. Create only the owned include block when absent;
+# never replace an existing configuration with a canned server profile.
+- name: Include the owned policy after existing Samba configuration
+  ansible.builtin.blockinfile:
+    path: /etc/samba/smb.conf
+    create: true
+    marker: "# {mark} ANSIBLE MANAGED DRAGONARCHY USERSHARE POLICY"
+    insertafter: EOF
+    block: |
+      [global]
+      include = /etc/samba/dragonarchy-usershare.conf
+    owner: root
+    mode: "{{ samba_usershare_paths.results[1].stat.mode | default('0644') }}"
+  diff: false
+  notify: Reload retained Samba usershare configuration
+
+- name: Enable and start the declared native SMB service
+  ansible.builtin.systemd_service:
+    name: "{{ samba_usershare_platform.unit }}"
+    enabled: true
+    state: started

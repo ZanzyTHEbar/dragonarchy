@@ -1,0 +1,23 @@
+---
+# Both install and update run tiers-preflight before native package actions.
+- name: Converge the admitted developer VM pinned tools
+  become: true
+  become_user: root
+  when:
+    - inventory_hostname == 'dev-vm'
+    - host_platform_family == 'debian'
+    - "'dev_vm_toolchain' in packages_manifest_resolved_groups"
+    - packages_dev_vm_script_tools | difference(packages_pending_script) | length == 0
+    - not ansible_check_mode
+  block:
+    - name: Install or verify the pinned developer VM releases
+      ansible.builtin.import_role:
+        name: dev_vm_agent_tools
+
+    - name: Install or verify the pinned isolated Rustup driver
+      ansible.builtin.import_role:
+        name: dev_vm_rust
+
+    - name: Install or verify the guarded native cache commands
+      ansible.builtin.import_role:
+        name: dev_vm_caches

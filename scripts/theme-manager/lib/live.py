@@ -13,6 +13,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import tomllib
 import uuid
 from urllib.parse import urlsplit
 
@@ -21,12 +22,12 @@ SLUG = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*')
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'}
 
 
-def state(api):
+def state(api, *, create=True):
     root = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state')))
     if not root.is_absolute() or '..' in root.parts:
         raise ValueError('XDG_STATE_HOME must be absolute without parent traversal')
     root /= 'dragon/theme-manager'
-    api.directory(root)
+    api.directory(root, create=create)
     return root
 
 
@@ -104,6 +105,51 @@ def generation(api, config, required=True):
     return retained(api, config, current.resolve(strict=True))
 
 
+def undo_admission(api, config, current, target, observed):
+    """Check the retained palette and its live counterpart before undo stages writes."""
+    observed = dict(observed)
+
+    def file(path, *, independent=False):
+        info = api.entry_stat(path)
+        if (info is None or not stat.S_ISREG(info.st_mode) or
+                independent and info.st_nlink != 1):
+            raise ValueError(f'Missing or conflicting Undo evidence: {path}')
+        observed[path] = info
+        return api.read_entry(path, info)
+
+    selection = config / 'current/theme'
+    selected = observed[selection]
+    if (selected is None or not stat.S_ISLNK(selected.st_mode) or
+            selection.parent / api.read_entry(selection, selected) != current):
+        raise ValueError(f'Undo requires a direct retained selection: {selection}')
+    for path in (current, target):
+        if '..' in path.parts:
+            raise ValueError(f'Undo requires an exact retained generation path: {path}')
+        api.directory(path, create=False)
+        for directory in (path.parent, path):
+            observed[directory] = directory.lstat()
+        file(path.parent / 'source')
+    saved = file(target / 'hyprland-palette.conf')
+    original = target.parent / 'input'
+    observed[original] = api.entry_stat(original)
+    if observed[original] is None or not stat.S_ISDIR(observed[original].st_mode):
+        raise ValueError(f'Undo requires a captured input directory: {original}')
+    captured = original / 'hyprland-palette.conf'
+    if saved != api.validate_palette(file(captured, independent=True), captured):
+        raise ValueError(f'Retained Undo palette differs from its captured input: {target}')
+    colors = config / 'hypr/colors-theme.lua'
+    api.directory(colors.parent, create=False)
+    active = file(colors)
+    published = file(config / 'current/.published-palette')
+    selected_palette = current / 'hyprland-palette.conf'
+    if (published != hashlib.sha256(active).hexdigest().encode() or
+            active != api.lua_palette(api.validate_palette(file(selected_palette), selected_palette))):
+        raise ValueError(f'Live palette no longer matches the selected generation: {colors}')
+    for path, info in observed.items():
+        api.expect_entry(path, info)
+    return observed
+
+
 def source_of(path):
     return Path((path.parent / 'source').read_text()).resolve(strict=False)
 
@@ -141,7 +187,11 @@ def set_background(api, config, root, value, *, remember=True):
     old = background(api, config)
     path = config / 'current/background'
     if old == value:
-        return
+        return False
+    # Refuse conflicting history or a non-managed generation before changing
+    # the selection or replacing its Undo record.
+    record = backgrounds_record(root)
+    current = generation(api, config, required=False)
     # Preserve the real prior image before replacing the pointer. A failed later
     # session effect never deletes image data or claims to undo a visible change.
     if remember and old is not None:
@@ -155,35 +205,60 @@ def set_background(api, config, root, value, *, remember=True):
             new = Path(temporary) / 'new'
             new.symlink_to(value)
             os.replace(new, path)
-    record = backgrounds_record(root)
-    current = generation(api, config, required=False)
     if current is not None:
         record['items'][str(current)] = value
         write_file(root / 'theme-backgrounds.json', encode(record))
+    return True
 
 
 def run(args):
     return subprocess.run([str(x) for x in args], check=True, timeout=30)
 
 
-def refresh(config, current, *, restart_walker):
+def wayle_imports_palette(config):
+    # Match wayle-theme-apply's explicit import contract, not file presence.
+    path = config / 'wayle/config.toml'
+    try:
+        if not path.is_file():
+            return False
+        imports = tomllib.loads(path.read_text()).get('imports')
+    except (OSError, ValueError):
+        return False  # An unreadable or malformed config does not opt in.
+    return isinstance(imports, list) and 'palette.toml' in imports
+
+
+def refresh(config, current):
     # No guessed installation roots or process-name restart fallbacks. Color
     # files are already regular-file publications by the one engine transaction.
-    if (config / 'wayle/config.toml').is_file():
-        run([HELPERS / 'wayle-theme-apply', current / 'hyprland-palette.conf'])
-    run([HELPERS / 'wallpaper-apply'])
     failures = []
-    commands = [['hyprctl', 'reload'], ['swaync-client', '-rs'], ['swaync-client', '-R'],
+    if wayle_imports_palette(config):
+        try:
+            run([HELPERS / 'wayle-theme-apply', current / 'hyprland-palette.conf'])
+        except (OSError, subprocess.SubprocessError):
+            failures.append('wayle-theme-apply')
+    try:
+        run([HELPERS / 'wallpaper-apply', '--generation', current])
+    except (OSError, subprocess.SubprocessError):
+        failures.append('wallpaper-apply')
+    commands = [['hyprctl', 'reload'], [Path.home() / '.local/bin/dragon-notifications', 'reload'],
                 ['pkill', '-USR1', '-u', str(os.getuid()), '-x', 'kitty'],
                 ['pkill', '-USR2', '-u', str(os.getuid()), '-x', 'btop']]
-    if restart_walker and os.environ.get('DRAGON_SKIP_WALKER_RESTART') != '1':
-        commands.append(['systemctl', '--user', 'try-restart', 'walker.service'])
+    # Walker 2.17.2 reads the published CSS from disk on its next opening.
+    # Don't interrupt the launcher or its backend from a theme transaction.
+    # The import is already published. Ask the current compositor owner to
+    # refresh only its running scene; never start an inactive one.
+    commands.append([Path.home() / '.local/bin/dragon-orbit', 'reload'])
     for cmd in commands:
         if shutil.which(cmd[0]) is None:
+            failures.append(str(cmd[0]))
             continue
-        result = subprocess.run(cmd, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            result = subprocess.run(cmd, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        except (OSError, subprocess.SubprocessError):
+            failures.append(str(cmd[0]))
+            continue
         if result.returncode and cmd[0] != 'pkill':
-            failures.append(cmd[0])
+            failures.append(str(cmd[0]))
     # GTK base preferences remain user-owned; only derived settings and native
     # refresh keys change. Never quit/restart Nemo or alter SDDM/Plymouth.
     if shutil.which('gsettings'):
@@ -194,15 +269,36 @@ def refresh(config, current, *, restart_walker):
         for key, value in [('color-scheme', scheme), ('gtk-theme', parser.get('Settings', 'gtk-theme-name', fallback='Adwaita'))]:
             # Toggle to request a reread, then publish the actual selected value.
             for setting in (('default' if key == 'color-scheme' else 'Adwaita'), value):
-                result = subprocess.run(['gsettings', 'set', 'org.gnome.desktop.interface', key, setting],
-                                        timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                try:
+                    result = subprocess.run(['gsettings', 'set', 'org.gnome.desktop.interface', key, setting],
+                                            timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                except (OSError, subprocess.SubprocessError):
+                    failures.append('gsettings:' + key)
+                    continue
                 if result.returncode:
                     failures.append('gsettings:' + key)
     if failures:
-        raise RuntimeError('Generation committed; live refresh failed for ' + ', '.join(sorted(set(failures))) + '; retry theme-set for this selection')
+        raise RuntimeError('Generation committed; live refresh failed or was not acknowledged for '
+                           + ', '.join(sorted(set(failures)))
+                           + '; inspect session state before retrying affected effects')
 
 
-def select(api, config, root, action, identifier, no_gui):
+def refresh_background(api, config, changed):
+    try:
+        run([HELPERS / 'wallpaper-apply', '--generation', generation(api, config)])
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        state = 'committed' if changed else 'unchanged'
+        raise RuntimeError(f'Background selection {state}; live wallpaper refresh failed or was not '
+                           f'acknowledged: {error}; inspect session state before retrying') from error
+
+
+def selection_plan(api, config, root, action, identifier):
+    undo_entries = None
+    if action == 'undo':
+        observed = {path: api.entry_stat(path) for path in (
+            config / 'current/theme', config / 'current/background',
+            root / 'preview-session.json', root / 'previous-generation',
+            root / 'theme-backgrounds.json')}
     preview = preview_record(root)
     old = generation(api, config)
     old_bg = validate_background(config, background(api, config))
@@ -225,11 +321,12 @@ def select(api, config, root, action, identifier, no_gui):
         metadata[root / 'preview-session.json'] = encode({'version': 1, 'active': False})
         mode = 'restore'
     elif action == 'undo':
-        mode, target = 'undo', None
+        mode = 'undo'
         previous = read_file(root / 'previous-generation')
         if previous is None:
             raise ValueError('No managed previous generation; existing legacy history is not migrated')
         previous = retained(api, config, previous.decode())
+        target = str(previous)
         if str(previous) in records['items']:
             validate_background(config, records['items'][str(previous)])
     elif preview is not None:
@@ -251,8 +348,24 @@ def select(api, config, root, action, identifier, no_gui):
             # its pre-existing Undo history. A later normal set can apply updates.
             mode, target, history_from = 'restore', preview['generation'], None
             metadata.pop(root / 'prev-background', None)
+    if action == 'undo':
+        undo_entries = undo_admission(api, config, old, Path(target), observed)
+    return undo_entries, (mode, target, metadata, history_from, preview, old, old_bg, records)
+
+
+def undo_preflight(api, config, args):
+    if any(arg != '--no-gui' for arg in args):
+        raise ValueError('Theme command requires exactly one installed ID (undo/revert take none)')
+    observed, _ = selection_plan(api, config, state(api, create=False), 'undo', None)
+    return observed
+
+
+def select(api, config, root, action, identifier, no_gui):
+    undo_entries, plan = selection_plan(api, config, root, action, identifier)
+    mode, target, metadata, history_from, preview, old, old_bg, records = plan
     ready = api.prepare(config, mode, target, metadata=metadata,
-                        history_generation=history_from, live_settings=True)
+                        history_generation=history_from, live_settings=True,
+                        undo_entries=undo_entries)
     if mode == 'restore':
         chosen = preview['background']
     elif mode == 'undo':
@@ -266,7 +379,7 @@ def select(api, config, root, action, identifier, no_gui):
         chosen = old_bg
     set_background(api, config, root, chosen, remember=mode not in ('preview', 'restore'))
     if not no_gui:
-        refresh(config, ready, restart_walker=action == 'set')
+        return lambda: refresh(config, ready)
 
 
 def catalog(api, config):
@@ -374,7 +487,7 @@ def install(api, config, root, url, name, no_gui):
               'commit:', git(source, 'rev-parse', 'HEAD', capture=True).strip())
         publish_directory(source, destination)
     # Failure to apply leaves the successfully installed source intact, not rm -rf.
-    select(api, config, root, 'apply', 'personal:' + slug, no_gui)
+    return select(api, config, root, 'apply', 'personal:' + slug, no_gui)
 
 
 def update(api, config, identifier):
@@ -433,11 +546,18 @@ def remove(api, config, root, identifier):
 
 def command(api, config, args):
     if not args:
-        raise ValueError('Usage: theme-bootstrap live {list,set,apply,undo,preview,revert,background,background-next,background-undo,background-apply,favorite,gallery-preview,install,update,remove}')
+        raise ValueError('Usage: theme-bootstrap live {list,set,apply,undo,preview,revert,background,background-next,background-undo,background-apply,background-start,favorite,gallery-preview,install,update,remove}')
     action, *args = args
+    if action == 'background-start':
+        if args:
+            raise ValueError('Background startup takes no arguments')
+        # Startup consumes the existing selection, not preview/Undo state.
+        validate_background(config, background(api, config))
+        current = generation(api, config)
+        return lambda: run([HELPERS / 'wallpaper-apply', '--startup', '--generation', current])
     no_gui = '--no-gui' in args
     args = [x for x in args if x != '--no-gui']
-    root = state(api)
+    root = state(api, create=action != 'undo')
     if action == 'list':
         if args == ['--backgrounds']:
             current = generation(api, config)
@@ -452,7 +572,7 @@ def command(api, config, args):
     elif action in ('set', 'apply', 'preview', 'undo', 'revert'):
         if len(args) != (0 if action in ('undo', 'revert') else 1):
             raise ValueError('Theme command requires exactly one installed ID (undo/revert take none)')
-        select(api, config, root, action, args[0] if args else None, no_gui)
+        return select(api, config, root, action, args[0] if args else None, no_gui)
     elif action == 'commit-preview':
         if args:
             raise ValueError('theme-preview-clear takes no arguments')
@@ -493,9 +613,9 @@ def command(api, config, args):
             if previous is None:
                 raise ValueError('No previous background recorded')
             value = previous.decode().strip()
-        set_background(api, config, root, value, remember=preview is None)
+        changed = set_background(api, config, root, value, remember=preview is None)
         if not no_gui:
-            run([HELPERS / 'wallpaper-apply'])
+            return lambda: refresh_background(api, config, changed)
     elif action == 'favorite':
         if len(args) != 1 or args[0] not in api.theme_sources(config):
             raise ValueError('Choose an installed theme ID')
@@ -520,7 +640,7 @@ def command(api, config, args):
             name, args = args[2], args[:1]
         if len(args) != 1:
             raise ValueError('Usage: theme-install URL [--name SLUG]')
-        install(api, config, root, args[0], name, no_gui)
+        return install(api, config, root, args[0], name, no_gui)
     elif action == 'update':
         if len(args) > 1 or any(x.startswith('-') for x in args):
             raise ValueError('Usage: theme-update [personal:SLUG]; control-plane updates use install --update')

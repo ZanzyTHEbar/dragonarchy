@@ -1,10 +1,15 @@
 ---
+- name: Admit optional hardware before any AIO role action
+  ansible.builtin.import_role:
+    name: packages
+    tasks_from: optional-hardware-preflight
+
 - name: Assert aio-cooler tranche-5 metadata exists
   ansible.builtin.assert:
     that:
       - aio_cooler_enabled | bool
       - host_platform_family is defined
-      - host_platform_family in aio_cooler_packages_by_platform
+      - host_platform_family == 'arch'
       - host_capabilities is defined
       - "'aio-cooler' in host_capabilities"
       - inventory_hostname in aio_cooler_host_src_dir_by_host

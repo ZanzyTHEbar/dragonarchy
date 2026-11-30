@@ -19,6 +19,8 @@ platform_secure_boot: UNKNOWN
 platform_connection_mode: remote-ssh
 target_profile: remote-host
 target_connection: ssh
+target_home: /home/daofficialwizard
+target_source: /home/daofficialwizard/.local/share/chezmoi
 platform_local_connection_policy: forbidden
 platform_container_policy: forbidden
 platform_container_identity: not-applicable
@@ -26,17 +28,27 @@ platform_remote_connection_policy: required
 platform_controller_home_policy: forbidden
 platform_unsupported_combination_policy: reject
 platform_generic_family_fallback: forbidden
+platform_decision_state: PENDING
+platform_decision_owner: leaf-1.1.2
+platform_maintainer_gate: G2_PENDING
+platform_evidence: repository-inventory-only
 host_capabilities:
   - aio-cooler
-  - netbird
   - v4l2loopback
   - power_sleep
+
+# Overrides desktop group; AMD workstation packages live in deps.manifest.toml (host_dragon_workstation)
 host_profile_packages:
   - core_cli
   - dev
   - host_dragon_workstation
   - hyprland_session
-# Archived hardware policy only. A future inventory must explicitly declare its
-# private target_home, target_source and managed_users before selecting a user.
-managed_users: []
+
+managed_users:
+  - name: daofficialwizard
+    home: /home/daofficialwizard
+    chezmoi_source: /home/daofficialwizard/.local/share/chezmoi
+    groups:
+      - wheel
+
 legacy_host_directory: hosts/legacy/dragon

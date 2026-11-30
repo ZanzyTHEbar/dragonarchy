@@ -1,0 +1,65 @@
+---
+- name: Require the pre-provisioned pinned toolchain before installing packages
+  ansible.builtin.command:
+    argv: ["{{ bootvine_rustup }}", run, "{{ bootvine_toolchain }}", cargo, --version]
+  environment:
+    RUSTUP_HOME: "{{ bootvine_rustup_home }}"
+    RUSTUP_AUTO_INSTALL: '0'
+  changed_when: false
+  check_mode: false
+
+- name: Install native Bootvine build and runtime requirements
+  ansible.builtin.package:
+    name: "{{ bootvine_packages[ansible_os_family] }}"
+    state: present
+
+- name: Create isolated unprivileged build account
+  ansible.builtin.user:
+    name: dragon-bootvine-build
+    system: true
+    home: "{{ bootvine_build_home }}"
+    create_home: true
+    shell: /usr/sbin/nologin
+
+- name: Create root-owned source parent
+  ansible.builtin.file:
+    path: /usr/local/src/dragonarchy
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Fetch exact Bootvine release source, never the moving main branch
+  ansible.builtin.git:
+    repo: "{{ bootvine_repository }}"
+    dest: "{{ bootvine_source }}"
+    version: "{{ bootvine_revision }}"
+    force: false
+    recursive: false
+    umask: '0022'
+
+- name: Build only Bootvine with upstream lockfile and at most two jobs
+  become: true
+  become_user: dragon-bootvine-build
+  ansible.builtin.command:
+    argv:
+      - "{{ bootvine_rustup }}"
+      - run
+      - "{{ bootvine_toolchain }}"
+      - cargo
+      - build
+      - --locked
+      - --release
+      - --package
+      - bootvine
+      - --jobs
+      - '2'
+    chdir: "{{ bootvine_source }}"
+  environment:
+    RUSTUP_HOME: "{{ bootvine_rustup_home }}"
+    RUSTUP_AUTO_INSTALL: '0'
+    CARGO_HOME: "{{ bootvine_build_home }}/cargo"
+    CARGO_TARGET_DIR: "{{ bootvine_build_home }}/target-{{ bootvine_revision }}"
+  register: bootvine_build
+  changed_when: "'Compiling bootvine ' in bootvine_build.stderr"
+  when: not ansible_check_mode

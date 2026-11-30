@@ -1,0 +1,91 @@
+#!/bin/bash
+# Operator-run; this is never invoked by Ansible.
+set -euo pipefail
+
+fail() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+[[ $# == 0 ]] || fail 'Usage: dragonarchy-android-sdk (as the developer, in an interactive terminal)'
+(( EUID != 0 )) || fail 'Run this as the developer, without sudo.'
+[[ -t 0 && -t 1 ]] || fail 'Use an interactive terminal so you can review and accept or decline the Android SDK license.'
+[[ ${HOME:-} == /* ]] || fail 'An absolute HOME is required.'
+
+sdk="$HOME/.local/share/dragonarchy/android-sdk"
+cli="$sdk/cmdline-tools/23.0"
+owner=dragonarchy-android-sdk-v1
+archive_url=https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip
+# Google repository2-3.xml identifies this archive as cmdline-tools;23.0 and
+# publishes SHA-1 e025545c62a8e64c7559119566a569fb1dec5f60. SHA-256 of those bytes:
+archive_sha256=0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8
+# Android CLI uses slash paths for the corresponding repository package IDs.
+packages=(platform-tools platforms/android-36 build-tools/35.0.0 build-tools/36.0.0 ndk/27.1.12297006)
+
+sdk_complete() {
+    [[ -x "$sdk/platform-tools/adb" &&
+        -f "$sdk/platforms/android-36/android.jar" &&
+        -x "$sdk/build-tools/35.0.0/aapt2" &&
+        -x "$sdk/build-tools/36.0.0/aapt2" &&
+        -x "$sdk/ndk/27.1.12297006/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]]
+}
+
+if [[ -e "$sdk" || -L "$sdk" ]]; then
+    [[ -d "$sdk" && -O "$sdk" && ! -L "$sdk" &&
+        -f "$sdk/.dragonarchy-owner" && ! -L "$sdk/.dragonarchy-owner" &&
+        $(<"$sdk/.dragonarchy-owner") == "$owner" ]] ||
+        fail "Preserving an existing SDK without a recognized owner at $sdk."
+fi
+
+# A fresh or resumed install always requires the operator's agreement before writes or downloads.
+if [[ ! -x "$cli/bin/android" ]] || ! sdk_complete; then
+    cat <<'EOF'
+Review the Android SDK License Agreement under Command line tools only:
+https://developer.android.com/studio#command-line-tools-only
+
+This installer downloads the command-line tools and selected SDK/NDK
+packages from Google. Type accept only if you agree to the SDK license
+for these tools and authorize the downloads.
+EOF
+    read -r -p 'Accept SDK terms and download [type accept, or Enter to decline]: ' answer &&
+        [[ $answer == accept ]] || fail 'Declined; no download was made.'
+fi
+
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+[[ -x "$JAVA_HOME/bin/java" ]] || fail 'Install the dev-vm toolchain profile (OpenJDK 17 headless) first.'
+export ANDROID_HOME="$sdk"
+unset ANDROID_SDK_ROOT
+umask 077
+
+if [[ ! -d "$sdk" ]]; then
+    mkdir -p -- "${sdk%/*}"
+    mkdir -- "$sdk"
+    printf '%s\n' "$owner" > "$sdk/.dragonarchy-owner"
+fi
+exec {sdk_lock}< "$sdk"
+flock -n "$sdk_lock" || fail 'Another Dragonarchy Android SDK install is running.'
+
+[[ ! -L "$sdk/cmdline-tools" && ! -L "$cli" ]] || fail 'Refusing redirected command-line tools.'
+if [[ ! -e "$cli" ]]; then
+    mkdir -p -- "$sdk/cmdline-tools"
+    stage=$(mktemp -d "$sdk/.cmdline-install.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --output "$stage/tools.zip" "$archive_url"
+    printf '%s  %s\n' "$archive_sha256" "$stage/tools.zip" | sha256sum --check --status ||
+        fail 'Android command-line tools archive did not match its pinned SHA-256.'
+    unzip -q "$stage/tools.zip" -d "$stage"
+    grep -Fxq 'Pkg.Path=cmdline-tools;23.0' "$stage/cmdline-tools/source.properties"
+    mv -T -- "$stage/cmdline-tools" "$cli"
+fi
+[[ -x "$cli/bin/android" ]] &&
+    grep -Fxq 'Pkg.Path=cmdline-tools;23.0' "$cli/source.properties" ||
+    fail "Command-line tools 23.0 are incomplete at $cli; inspect before retrying."
+
+if ! sdk_complete; then
+    printf '%s\n' 'Android CLI will install the selected packages. Review any prompts yourself.'
+    # No preseeded licenses, piped approvals, preview channel or broad SDK update.
+    "$cli/bin/android" --sdk="$sdk" sdk install --no-downgrade "${packages[@]}"
+    sdk_complete || fail 'SDK packages are incomplete. Review Android CLI output before retrying.'
+fi
+printf 'Android SDK is ready at %s\n' "$sdk"

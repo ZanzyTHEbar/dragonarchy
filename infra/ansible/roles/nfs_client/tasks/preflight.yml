@@ -1,0 +1,12 @@
+---
+- name: Require explicit aligned NFS selection even on headless hosts
+  ansible.builtin.assert:
+    that:
+      - "('nfs_client' in (host_capabilities | default([]))) == ('nfs_client' in packages_manifest_resolved_groups)"
+      - nfs_client_mounts | type_debug == 'list'
+      - "'nfs_client' in (host_capabilities | default([])) or (nfs_client_mounts | length == 0 and nfs_client_provider == '')"
+    fail_msg: NFS requires explicit capability, native provider and mounts; no implicit selection.
+
+- name: Validate selected NFS native owner and declarations before package mutation
+  ansible.builtin.include_tasks: selected-preflight.yml
+  when: "'nfs_client' in (host_capabilities | default([]))"

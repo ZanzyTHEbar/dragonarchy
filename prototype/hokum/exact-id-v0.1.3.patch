@@ -1,0 +1,37 @@
+--- a/src/cards.rs
++++ b/src/cards.rs
+@@ -179,8 +179,14 @@
+         self.upsert_inner(n, generation.map(|generation| (generation, retain)));
+     }
+ 
++    fn replacement_index(&self, n: &Note) -> Option<usize> {
++        self.notes.iter().position(|o| o.id == n.id).or_else(|| {
++            self.notes.iter().position(|o| n.tag.is_some() && o.tag == n.tag && o.app == n.app)
++        })
++    }
++
+     fn forget_replaced_history(&self, n: &Note, generation: u64) {
+-        let old = self.notes.iter().find(|o| o.id == n.id || (n.tag.is_some() && o.tag == n.tag && o.app == n.app)).map(|o| o.id);
++        let old = self.replacement_index(n).map(|i| self.notes[i].id);
+         if let Ok(mut history) = self.history.lock() && history.enabled && history.generation == Some(generation) {
+             history.entries.retain(|entry| entry.id != n.id && Some(entry.id) != old);
+         }
+@@ -218,7 +224,7 @@
+         }
+         if let Some((generation, true)) = retention {
+             // A script may rewrite the app used for tagged matching.
+-            let old = self.notes.iter().find(|o| o.id == n.id || (n.tag.is_some() && o.tag == n.tag && o.app == n.app)).map(|o| o.id);
++            let old = self.replacement_index(&n).map(|i| self.notes[i].id);
+             if let Ok(mut history) = self.history.lock() && history.enabled && history.generation == Some(generation) {
+                 history.entries.retain(|entry| entry.id != n.id && Some(entry.id) != old);
+                 if let Some((revision, next)) = history.next_revision.and_then(|revision| revision.checked_add(1).map(|next| (revision, next))) {
+@@ -266,8 +272,7 @@
+             (true, Some(t)) => n.left = Some(t),
+             (false, Some(t)) => n.deadline = Some(Instant::now() + t),
+         }
+-        let same = |o: &Note| o.id == n.id || (n.tag.is_some() && o.tag == n.tag && o.app == n.app);
+-        if let Some(i) = self.notes.iter().position(same) {
++        if let Some(i) = self.replacement_index(&n) {
+             let old = self.notes[i].id;
+             n.slot = self.notes[i].slot;
+             if old != n.id {

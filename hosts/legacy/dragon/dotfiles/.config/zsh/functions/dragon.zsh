@@ -35,13 +35,6 @@ alias dpms-status='hyprctl monitors | grep -E "(Monitor|dpmsStatus)"'
 alias dpms-on='hyprctl dispatch dpms on'
 alias dpms-off='hyprctl dispatch dpms off'
 
-# NetBird VPN aliases
-alias netbird-status='netbird status'
-alias netbird-up='netbird up'
-alias netbird-down='netbird down'
-alias netbird-list='netbird list'
-alias nb='netbird status'  # Quick status check
-
 # Development aliases
 alias docker-clean='docker system prune -af'
 alias vm-list='virsh list --all'

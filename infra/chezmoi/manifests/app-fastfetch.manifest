@@ -1,0 +1,3 @@
+# mode|source|dest
+# Hidden source-only input. The guarded publisher, not bulk chezmoi, consumes it.
+required|packages/fastfetch/.config/fastfetch/config.jsonc|.dragonarchy-fastfetch.jsonc

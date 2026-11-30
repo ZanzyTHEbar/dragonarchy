@@ -44,14 +44,15 @@ fi
 # Check 3: Are themes installed in system?
 echo -n "3. Checking system SDDM themes... "
 SYSTEM_THEMES_DIR="/usr/share/sddm/themes"
+MISSING_THEMES=()
+CONFIGURED_THEME=""
 if [[ -d "$SYSTEM_THEMES_DIR" ]]; then
-    INSTALLED_COUNT=$(find "$SYSTEM_THEMES_DIR" -mindepth 1 -maxdepth 1 -type d | wc -l)
-    echo -e "${GREEN}✓ Found $INSTALLED_COUNT theme(s) in system${NC}"
+    INSTALLED_COUNT=$(find "$SYSTEM_THEMES_DIR" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) | wc -l)
+    echo -e "${GREEN}✓ Found $INSTALLED_COUNT directory/link entries in system${NC}"
     echo "   Location: $SYSTEM_THEMES_DIR"
     
     # Check if our themes are present
     echo -n "   Checking for dotfiles themes... "
-    MISSING_THEMES=()
     while IFS= read -r theme; do
         if [[ ! -d "$SYSTEM_THEMES_DIR/$(basename "$theme")" ]]; then
             MISSING_THEMES+=("$(basename "$theme")")
@@ -65,7 +66,7 @@ if [[ -d "$SYSTEM_THEMES_DIR" ]]; then
     fi
 else
     echo -e "${RED}✗ System themes directory not found${NC}"
-    echo -e "${YELLOW}   Run: $SCRIPT_DIR/theme-manager/refresh-sddm${NC}"
+    MISSING_THEMES+=("system theme directory")
 fi
 
 # Check 4: Is SDDM configured with a theme?
@@ -99,7 +100,7 @@ if [[ -f "$SDDM_CONF" ]]; then
 else
     echo -e "${YELLOW}✗ Configuration file not found${NC}"
     echo -e "${YELLOW}   Default SDDM theme will be used${NC}"
-    echo -e "${YELLOW}   To configure: $DOTFILES_DIR/scripts/theme-manager/sddm-set <theme-name>${NC}"
+    echo -e "${YELLOW}   See docs/SDDM_THEME.md for the managed controller route${NC}"
 fi
 
 # Check 5: SDDM service status
@@ -119,24 +120,13 @@ fi
 echo -e "\n${BLUE}=== Summary ===${NC}"
 
 if [[ ${#MISSING_THEMES[@]} -eq 0 ]] && [[ -f "$SDDM_CONF" ]] && [[ -n "$CONFIGURED_THEME" ]]; then
-    echo -e "${GREEN}✓ SDDM theme setup appears to be complete!${NC}"
-    echo ""
-    echo "To change themes:"
-    echo "  • Interactive: $DOTFILES_DIR/scripts/theme-manager/sddm-menu"
-    echo "  • Direct: $DOTFILES_DIR/scripts/theme-manager/sddm-set <theme-name>"
-    echo ""
-    echo "To apply changes immediately (will end current session):"
-    echo "  sudo systemctl restart sddm"
+    echo -e "${GREEN}✓ Theme paths and configuration appear present${NC}"
+    echo "This check does not verify managed ownership, effective configuration, or greeter behavior."
+    echo "For controller selection and convergence, see $DOTFILES_DIR/docs/SDDM_THEME.md"
 else
     echo -e "${YELLOW}⚠ SDDM theme setup is incomplete${NC}"
     echo ""
-    echo "To complete setup:"
-    echo "  1. Install themes: $DOTFILES_DIR/scripts/theme-manager/refresh-sddm"
-    echo "  2. Configure theme: $DOTFILES_DIR/scripts/theme-manager/sddm-set <theme-name>"
-    echo ""
-    echo "Or run the full install script:"
-    echo "  $DOTFILES_DIR/install.sh"
+    echo "For controller selection and convergence, see $DOTFILES_DIR/docs/SDDM_THEME.md"
 fi
 
 exit 0
-

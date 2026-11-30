@@ -5,33 +5,6 @@
 # This file contains a collection of functions for miscellaneous utilities.
 #
 
-# Get dotfiles root and source logging utilities
-# ${(%):-%x} resolves to the current sourced file in zsh. Fall back to $0 for
-# linting or non-sourced execution contexts.
-SOURCE_PATH="${(%):-%x}"
-if [[ -z "$SOURCE_PATH" ]]; then
-    SOURCE_PATH="$0"
-fi
-if [[ -n "$SOURCE_PATH" && "$SOURCE_PATH" != -* ]]; then
-    DOTFILES_ROOT="${SOURCE_PATH:A:h:h:h:h:h:h}"  # Go up 6 levels from packages/zsh/.config/zsh/functions/ to repo root
-fi
-if [[ -z "${DOTFILES_ROOT:-}" || ! -f "${DOTFILES_ROOT}/scripts/lib/logging.sh" ]]; then
-    for candidate in "$HOME/.dotfiles-profile/current" "$HOME/dotfiles"; do
-        if [[ -f "$candidate/scripts/lib/logging.sh" ]]; then
-            DOTFILES_ROOT="$candidate"
-            break
-        fi
-    done
-fi
-if [[ -n "${DOTFILES_ROOT:-}" && -f "$DOTFILES_ROOT/scripts/lib/logging.sh" ]]; then
-    # shellcheck disable=SC1091  # Runtime-resolved path to logging library
-    source "$DOTFILES_ROOT/scripts/lib/logging.sh"
-else
-    log_error() { print -u2 -- "[ERROR] $*"; }
-    log_info() { print -- "[INFO] $*"; }
-    log_success() { print -- "[SUCCESS] $*"; }
-fi
-
 # y shell wrapper that provides the ability to change the current working directory when exiting Yazi.
 y() {
     local tmp cwd
@@ -84,7 +57,10 @@ showcalendarcw() {
     done
 }
 
+if (( $+functions[dragon_opencode_enabled] )) && dragon_opencode_enabled; then
 ops() {
+  dragon_opencode_enabled || return 1
+  setopt localoptions pipefail
   if ! command -v opencode &> /dev/null; then
     print -u2 $'\e[31m✗ Error: opencode command not found\e[0m'
     return 1
@@ -125,14 +101,33 @@ Rules:
 
 Request: $request"
 
-  local script
+  local script generation_failed=0
+  # Preserve trailing newlines without letting the sentinel mask pipeline errors.
   script=$(opencode run "$prompt" \
     --log-level ERROR \
     --format json \
     --model openrouter/cohere/north-mini-code:free \
     --agent ask \
     "${opencode_args[@]}" \
-    | jq -r 'if .type == "text" then .part.text elif .type == "error" then "opencode error: \(.error.data.message // .error.message // .error.name // "unknown error")" | halt_error(1) else empty end')
+    | jq -j 'if .type == "text" then if (.part.text | type) == "string" then .part.text else "invalid opencode text event" | halt_error(1) end elif .type == "error" then "opencode reported an error" | halt_error(1) else empty end'
+    pipeline_status=$?
+    printf '.' || exit 1
+    exit "$pipeline_status"
+  ) || generation_failed=1
+  script="${script%.}"
+  if (( generation_failed )); then
+    print -u2 -- "ops: generation or JSON parsing failed; partial output is untrusted."
+    if [[ -n "$script" ]]; then
+      if whence -p od >/dev/null 2>&1; then
+        print -u2 -- "ops: partial output as hexadecimal bytes (stderr):"
+        printf '%s' "$script" | LC_ALL=C command od -A n -v -t x1 >&2 \
+          || print -u2 -- "ops: failed to display partial output."
+      else
+        print -u2 -- "ops: od unavailable; partial output cannot be displayed safely."
+      fi
+    fi
+    return 1
+  fi
 
   if [[ -z "$script" || "$script" =~ ^[[:space:]]*$ ]]; then
     print -u2 $'\e[31m✗ Error: No script content captured from opencode\e[0m'
@@ -140,12 +135,23 @@ Request: $request"
   fi
 
   if [[ -t 1 ]]; then
-    print -n "$script" | wl-copy
-    print -P "\n%F{green}✓ Script copied to clipboard%f"
+    if [[ -n "${WAYLAND_DISPLAY:-}" ]] && whence -p wl-copy >/dev/null 2>&1 \
+        && printf '%s' "$script" | command wl-copy; then
+      print -u2 -- "ops: wl-copy accepted the script."
+    else
+      if ! whence -p od >/dev/null 2>&1; then
+        print -u2 -- "ops: clipboard unavailable or copy failed; od unavailable for safe display."
+        return 1
+      fi
+      print -u2 -- "ops: clipboard unavailable or copy failed; script follows as hexadecimal bytes on stdout."
+      printf '%s' "$script" | LC_ALL=C command od -A n -v -t x1 \
+        || { print -u2 -- "ops: failed to display script."; return 1; }
+    fi
   else
-    print -n "$script"
+    printf '%s' "$script"
   fi
 }
+fi
 
 dotview() {
   emulate -L zsh

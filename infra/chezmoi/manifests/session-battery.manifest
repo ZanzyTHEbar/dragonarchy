@@ -1,0 +1,3 @@
+# Selected only for a declared desktop battery capability. The compositor
+# controller creates the timer and service; fixed units are cutover evidence only.
+required|scripts/hardware/battery-monitor|dot_local/bin/battery-monitor

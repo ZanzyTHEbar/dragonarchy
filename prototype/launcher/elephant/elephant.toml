@@ -1,0 +1,3 @@
+# Unselected Elephant 2.22.1 candidate; not an installed provider.
+launch_prefix = "uwsm app -- "
+ignored_providers = ["copilot"]

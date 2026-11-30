@@ -1,3 +1,14 @@
 ---
-- name: Reload udev rules
-  ansible.builtin.shell: udevadm control --reload && udevadm trigger
+- name: Reload fingerprint udev rule
+  ansible.builtin.command:
+    argv: [udevadm, control, --reload]
+  notify: Trigger fingerprint device
+
+- name: Trigger fingerprint device
+  ansible.builtin.command:
+    argv:
+      - udevadm
+      - trigger
+      - --subsystem-match=usb
+      - "--attr-match=idVendor={{ fingerprint_usb_id.split(':')[0] | lower }}"
+      - "--attr-match=idProduct={{ fingerprint_usb_id.split(':')[1] | lower }}"

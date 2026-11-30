@@ -1,0 +1,12 @@
+---
+thermal_control_backend: none
+# Only explicit liquidctl selections provide these; no inherited H100i/curve policy.
+thermal_control_aio: {}
+# Kernel power_supply is the sole battery/source interface. Empty peripheral
+# selectors mean explicitly absent; "unique" requires exactly one real device.
+thermal_control_battery:
+  enabled: false
+  device: ""
+  profile: ""
+  brightness_device: ""
+  bluetooth_adapter: ""

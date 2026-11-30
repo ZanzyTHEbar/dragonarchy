@@ -1,60 +1,151 @@
 ---
-- name: Check if mkinitcpio.conf exists
-  ansible.builtin.stat:
-    path: /etc/mkinitcpio.conf
-  register: plymouth_mkinitcpio_stat
+- name: Stage Plymouth payload without activating it
+  vars:
+    plymouth_stage: /usr/local/share/dragonarchy-plymouth-stage
+    plymouth_source: "{{ playbook_dir }}/../../../scripts/theme-manager/plymouth/dragon"
+    plymouth_stage_owner: "dragonarchy-ansible-plymouth-stage-v1\n"
+    plymouth_assets:
+      - bullet.png
+      - dragon.plymouth
+      - dragon.script
+      - entry.png
+      - lock.png
+      - logo-2.png
+      - logo.png
+      - progress_bar.png
+      - progress_box.png
+  block:
+    - name: Require the selected native Plymouth plan
+      ansible.builtin.assert:
+        that:
+          - host_platform_family == 'arch' and host_desktop_stack == 'hyprland'
+          - "'plymouth' in (resolved_package_list_pacman | default([]))"
 
-- name: Add plymouth hook after base systemd in mkinitcpio.conf
-  ansible.builtin.lineinfile:
-    path: /etc/mkinitcpio.conf
-    regexp: '^(HOOKS=\(.*base systemd)(.*\))'
-    line: '\1 plymouth\2'
-    backrefs: yes
-  when: plymouth_mkinitcpio_stat.stat.exists
-  register: plymouth_systemd_hook
+    - name: Inspect the exact checked-in theme assets
+      ansible.builtin.stat:
+        path: "{{ plymouth_source }}/{{ item }}"
+        follow: false
+        get_mime: false
+        get_attributes: false
+        checksum_algorithm: sha256
+      loop: "{{ plymouth_assets }}"
+      delegate_to: localhost
+      become: false
+      register: plymouth_source_assets
 
-- name: Add plymouth hook after base udev in mkinitcpio.conf
-  ansible.builtin.lineinfile:
-    path: /etc/mkinitcpio.conf
-    regexp: '^(HOOKS=\(.*base udev)(.*\))'
-    line: '\1 plymouth\2'
-    backrefs: yes
-  when:
-    - plymouth_mkinitcpio_stat.stat.exists
-    - plymouth_systemd_hook is not changed
-  register: plymouth_udev_hook
+    - name: Require a complete regular theme payload
+      ansible.builtin.assert:
+        that: item.stat.isreg | default(false) and (item.stat.size | default(0)) > 0
+        fail_msg: "Missing or unsupported Plymouth theme source: {{ item.item }}"
+      loop: "{{ plymouth_source_assets.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
-- name: Regenerate initramfs after plymouth hook change
-  ansible.builtin.command: mkinitcpio -P
-  when: plymouth_systemd_hook is changed or plymouth_udev_hook is changed
+    - name: Inspect protected staging parents without following symlinks
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      loop: [/usr, /usr/local, /usr/local/share, "{{ plymouth_stage }}"]
+      register: plymouth_stage_paths
 
-- name: Ensure shared helper directory exists for base role
-  ansible.builtin.file:
-    path: "{{ base_bootloader_helper_path | dirname }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
+    - name: Refuse unprotected or ambiguous staging paths
+      ansible.builtin.assert:
+        that: >-
+          (item.item == plymouth_stage and not item.stat.exists) or
+          (item.stat.isdir | default(false) and item.stat.uid == 0 and
+           item.stat.mode is match('^0[0-7][0145][0145]$') and
+           (item.item != plymouth_stage or item.stat.mode == '0700'))
+        fail_msg: "Refusing to stage Plymouth through an unprotected or ambiguous path: {{ item.item }}"
+      loop: "{{ plymouth_stage_paths.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
-- name: Install shared bootloader helper for base role
-  ansible.builtin.copy:
-    src: "{{ base_bootloader_helper_src }}"
-    dest: "{{ base_bootloader_helper_path }}"
-    owner: root
-    group: root
-    mode: "0755"
+    - name: Inspect the staging owner marker
+      ansible.builtin.stat:
+        path: "{{ plymouth_stage }}/.ansible-owner"
+        follow: false
+        get_mime: false
+        get_attributes: false
+        checksum_algorithm: sha256
+      register: plymouth_stage_marker
 
-- name: Add quiet splash kernel parameters
-  ansible.builtin.shell: |
-    set -euo pipefail
-    source "{{ base_bootloader_helper_path }}"
-    boot_append_kernel_params "quiet splash"
-    boot_rebuild_if_changed
-  args:
-    executable: /bin/bash
-  changed_when: false
+    - name: Refuse to adopt existing Plymouth staging
+      ansible.builtin.assert:
+        that:
+          - plymouth_stage_marker.stat.isreg | default(false)
+          - plymouth_stage_marker.stat.uid == 0 and plymouth_stage_marker.stat.mode == '0600'
+          - plymouth_stage_marker.stat.nlink == 1
+          - plymouth_stage_marker.stat.checksum == (plymouth_stage_owner | hash('sha256'))
+        fail_msg: "Existing Plymouth staging has no valid Ansible ownership marker; preserve it for review."
+      when: plymouth_stage_paths.results[-1].stat.exists
 
-- name: Set default Plymouth theme to dragon
-  ansible.builtin.command: plymouth-set-default-theme -R dragon
-  register: plymouth_theme_set
-  changed_when: plymouth_theme_set.rc == 0
+    - name: Inspect existing staged assets without following symlinks
+      ansible.builtin.stat:
+        path: "{{ plymouth_stage }}/{{ item }}"
+        follow: false
+        get_mime: false
+        get_attributes: false
+        checksum_algorithm: sha256
+      loop: "{{ plymouth_assets }}"
+      register: plymouth_stage_assets
+
+    - name: Refuse to overwrite drifted or unsupported staged assets
+      ansible.builtin.assert:
+        that: >-
+          not item.stat.exists or
+          (item.stat.isreg | default(false) and item.stat.uid == 0 and item.stat.gid == 0 and
+           item.stat.mode == '0644' and item.stat.nlink == 1 and
+           item.stat.checksum == plymouth_source_assets.results[plymouth_asset_index].stat.checksum)
+        fail_msg: "Existing Plymouth asset {{ item.item }} differs from the owned staging input; preserve it for review."
+      loop: "{{ plymouth_stage_assets.results }}"
+      loop_control:
+        index_var: plymouth_asset_index
+        label: "{{ item.item }}"
+
+    - name: Create the private inert staging directory
+      ansible.builtin.file:
+        path: "{{ plymouth_stage }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      when: not plymouth_stage_paths.results[-1].stat.exists
+
+    - name: Record Ansible staging ownership on new staging
+      ansible.builtin.copy:
+        dest: "{{ plymouth_stage }}/.ansible-owner"
+        content: "{{ plymouth_stage_owner }}"
+        owner: root
+        group: root
+        mode: '0600'
+        force: false
+      when:
+        - not ansible_check_mode
+        - not plymouth_stage_paths.results[-1].stat.exists
+
+    - name: Stage only absent Dragon theme files outside Plymouth's search path
+      ansible.builtin.copy:
+        src: "{{ plymouth_source }}/{{ item.item }}"
+        dest: "{{ plymouth_stage }}/{{ item.item }}"
+        owner: root
+        group: root
+        mode: '0644'
+        force: false
+        follow: false
+        local_follow: false
+      loop: "{{ plymouth_stage_assets.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when:
+        - not item.stat.exists
+        - not ansible_check_mode or plymouth_stage_paths.results[-1].stat.exists
+
+    - name: Report the Plymouth activation gate
+      ansible.builtin.debug:
+        msg: >-
+          Plymouth staging does not install an active theme or change boot configuration.
+          Activation is gated on reviewing the active Limine and initramfs layout and
+          qualifying preservation and recovery; no hook, kernel parameter or theme selection is applied here.

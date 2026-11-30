@@ -1,0 +1,11 @@
+---
+bootvine_version: 0.1.3
+bootvine_revision: f43ece2f72625efb8ebfe9adede76abc2b0f146f
+bootvine_repository: https://codeberg.org/wvhulle/bootvine.git
+bootvine_toolchain: nightly-2026-07-19
+bootvine_source: /usr/local/src/dragonarchy/bootvine-{{ bootvine_revision }}
+bootvine_build_home: /var/lib/dragonarchy/bootvine-build
+bootvine_payload: /usr/share/dragonarchy/bootvine
+bootvine_packages:
+  Archlinux: [base-devel, pkgconf, dbus, systemd, git]
+  Debian: [build-essential, pkg-config, libdbus-1-dev, libsystemd-dev, git]

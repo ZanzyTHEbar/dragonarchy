@@ -1,0 +1,19 @@
+---
+- name: Inspect the developer cache command
+  ansible.builtin.stat:
+    path: "{{ dev_vm_cache_wrapper }}"
+    follow: false
+    checksum_algorithm: sha256
+  register: dev_vm_cache_existing_wrapper
+
+- name: Preserve competing owners of the developer cache command
+  ansible.builtin.assert:
+    that:
+      - >-
+        (not dev_vm_cache_existing_wrapper.stat.exists and not (dev_vm_cache_require_wrapper | default(false)))
+        or (dev_vm_cache_existing_wrapper.stat.isreg | default(false)
+        and dev_vm_cache_existing_wrapper.stat.uid == 0 and dev_vm_cache_existing_wrapper.stat.gid == 0
+        and dev_vm_cache_existing_wrapper.stat.mode == '0755' and dev_vm_cache_existing_wrapper.stat.nlink == 1
+        and dev_vm_cache_existing_wrapper.stat.checksum ==
+        (lookup('ansible.builtin.file', role_path ~ '/files/dragonarchy-cache', rstrip=false) | hash('sha256')))
+    fail_msg: "Preserving unknown or changed {{ dev_vm_cache_wrapper }}; review before installing."

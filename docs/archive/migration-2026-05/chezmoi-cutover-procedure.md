@@ -1,5 +1,8 @@
 # Chezmoi Cutover Procedure
 
+> Historical procedure only. Do not run its commands. See the
+> [managed lifecycle contract](../../architecture/managed-lifecycle.md).
+
 ## Purpose
 
 This document defines how a user-state path moves from Stow ownership to generated chezmoi ownership without changing canonical source content.

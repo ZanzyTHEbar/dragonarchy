@@ -123,16 +123,57 @@ else
 fi
 
 section "6) ASUS platform profile"
-if command -v asusctl >/dev/null 2>&1; then
-  CURRENT_PROFILE="$(asusctl profile -p 2>/dev/null || true)"
-  printf '   Current ASUS profile: %s\n' "${CURRENT_PROFILE:-unknown}"
-  if [[ "$CURRENT_PROFILE" == *Balanced* ]]; then
-    pass "ASUS profile is Balanced"
-  else
-    fail "ASUS profile is not Balanced"
-  fi
+MAINS_SUPPLIES=()
+for supply in /sys/class/power_supply/*; do
+  [[ -r "$supply/type" ]] || continue
+  read -r supply_type < "$supply/type"
+  [[ "$supply_type" != Mains ]] || MAINS_SUPPLIES+=("$supply")
+done
+if [[ "${#MAINS_SUPPLIES[@]}" != 1 ]]; then
+  fail "Expected exactly one Mains power supply; found ${#MAINS_SUPPLIES[@]}"
+elif ! read -r AC_ONLINE < "${MAINS_SUPPLIES[0]}/online"; then
+  fail "Cannot read the Mains power supply online state"
+elif [[ "$AC_ONLINE" != 0 && "$AC_ONLINE" != 1 ]]; then
+  fail "Invalid Mains power supply online state: $AC_ONLINE"
+elif [[ ! -r /etc/asusd/asusd.ron ]]; then
+  fail "Cannot read canonical ASUS power policy /etc/asusd/asusd.ron"
+elif ! EXPECTED_PROFILE="$(awk -v online="$AC_ONLINE" '
+  /^[[:space:]]*(change_platform_profile_on_(ac|battery)|platform_profile_on_(ac|battery)):/ {
+    key = $0
+    sub(/^[[:space:]]*/, "", key)
+    sub(/:.*/, "", key)
+    count[key]++
+    value = $0
+    sub(/^[^:]*:[[:space:]]*/, "", value)
+    if (value !~ /^(true|false|Quiet|Performance),[[:space:]]*$/)
+      invalid = 1
+    sub(/,[[:space:]]*$/, "", value)
+    policy[key] = value
+  }
+  END {
+    if (invalid || count["change_platform_profile_on_ac"] != 1 ||
+        count["change_platform_profile_on_battery"] != 1 ||
+        count["platform_profile_on_ac"] != 1 ||
+        count["platform_profile_on_battery"] != 1 ||
+        policy["change_platform_profile_on_ac"] != "true" ||
+        policy["change_platform_profile_on_battery"] != "true" ||
+        policy["platform_profile_on_ac"] !~ /^(Quiet|Performance)$/ ||
+        policy["platform_profile_on_battery"] !~ /^(Quiet|Performance)$/)
+      exit 1
+    print tolower(policy[online == "1" ? "platform_profile_on_ac" : "platform_profile_on_battery"])
+  }
+' /etc/asusd/asusd.ron)"; then
+  fail "Canonical ASUS policy must declare unambiguous automatic AC/BAT profiles"
+elif ! read -r CURRENT_PROFILE < /sys/firmware/acpi/platform_profile; then
+  fail "Cannot read current kernel platform profile"
 else
-  warn "asusctl unavailable; skipping ASUS profile check"
+  printf '   Current kernel profile: %s; declared profile: %s (AC online=%s)\n' \
+    "$CURRENT_PROFILE" "$EXPECTED_PROFILE" "$AC_ONLINE"
+  if [[ "$CURRENT_PROFILE" == "$EXPECTED_PROFILE" ]]; then
+    pass "ASUS profile matches the declared AC/BAT policy"
+  else
+    fail "ASUS profile differs from the declared AC/BAT policy"
+  fi
 fi
 
 section "7) Manual smoke sequence"

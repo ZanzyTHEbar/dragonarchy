@@ -1,16 +1,34 @@
 ---
 host_profile_packages: []
 
-# Map short inventory profile names to manifest group keys (see deps.manifest.toml).
-packages_manifest_group_aliases:
-  firedragon_laptop: host_firedragon_laptop
+# Package groups derived from explicit capabilities, never from host names.
+packages_capability_groups:
+  asus: hardware_asus_platform
+  laptop_hardware_tools: hardware_laptop_tools
+  acpi_call: hardware_acpi_call
+  amd_microcode: hardware_amd_microcode
+  amd_gpu_tools: hardware_amd_gpu_tools
+  tlp: laptop_power_tlp
+  power_profiles: desktop_power_ppd
+  fingerprint: fingerprint
+  v4l2loopback: hardware_v4l2loopback
+  bluetooth: bluetooth_service
+  bluetooth_ui: desktop_bluetooth_support
+  brightness_control: desktop_brightness_support
+  docker: native_docker
+  nfs_client: nfs_client
+  libinput_gestures: hardware_libinput_gestures
+  plymouth: plymouth
 
 # Features passed to manifest resolution (requires_features), comma-separated.
 # Extended in resolve.yml from host_desktop_stack.
 
-# Repo root (dotfiles) on the controller; used to locate export-package-plan.sh.
-packages_dotfiles_repo_root: "{{ playbook_dir }}/../../.."
+# upgrade.yml is also imported as tasks outside a role by update.yml.
+packages_dotfiles_repo_root: "{{ (role_path ~ '/../../../..') if role_path is defined else (playbook_dir ~ '/../../..') }}"
 
 # Required unprovided tiers block completion. Legacy report overrides are refused.
 packages_pending_paru_policy: fail
 packages_pending_script_policy: fail
+
+# Dev guest providers are admitted as a complete, host-scoped set.
+packages_dev_vm_script_tools: [bun, cargo-gc, dragonarchy-android-sdk, dragonarchy-rust, git-twig, opencode, workmux]

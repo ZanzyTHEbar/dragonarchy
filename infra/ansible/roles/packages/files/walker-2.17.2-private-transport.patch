@@ -1,0 +1,1211 @@
+Subject: Isolate the Dragonarchy Walker candidate's backend and popup control
+Upstream-base: a515085fd39fae80acc086c8fbfd9b7771a9a11d
+
+Unselected source candidate only. Do not substitute it for the checksum-pinned
+distribution release; it requires a matched, approved Elephant/plugin and
+Walker build and an exact compositor-bound launcher controller.
+
+Keep the real XDG_RUNTIME_DIR. Backend sessions use DRAGON_LAUNCHER_SOCKET_DIR
+and DRAGON_LAUNCHER_ELEPHANT_PID; each Elephant stream must match the pinned
+PID and UID before sending protocol bytes. Explicit installed_providers is
+required. Never discover providers through a separate Elephant process and
+never fall back to a default socket or auto-reconnect to a replacement.
+
+The daemon invocation is exactly walker --gapplication-service. Its controller
+also sets DRAGON_LAUNCHER_CONTROLLER_PID and holds that exact process alive.
+walker.sock accepts one P byte and write EOF from that PID/UID; connect-only,
+partial and oversized requests do not dispatch. A followed by EOF acknowledges
+dispatch, not display or focus. Do not replay on a lost acknowledgment.
+No socket is unlinked at startup or shutdown.
+
+GLib 2.80.0 gio/gapplication.c parses --gapplication-service before
+handle-local-options and skips local command dispatch in service mode.
+gio/gapplicationimpl-dbus.c still exports methods even with NON_UNIQUE, so
+remove the fixed application ID, do not wire ::activate, and reject remote
+command lines before touching state. GtkApplication 4.12.0 does not override
+::activate. Keep named provider/set invocations and dmenu local; on Linux
+gio/gapplicationcommandline.c gives a local invocation fd 0. Selection uses
+stdout; cancellation uses 130 without a selection. This Hyprland candidate
+does not support cross-invocation dmenu --keepopen, remote --close, or Niri
+workspace auto-popups. Authenticated Elephant menu events remain available.
+diff --git a/Cargo.lock b/Cargo.lock
+index 5668ab7c9f1b48f5f173a47db8889cf0ed4866b1..4d6704dff9198a14f3bdee132949ab7155b3ff90 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2286,6 +2286,7 @@ dependencies = [
+  "grass",
+  "gtk4",
+  "gtk4-layer-shell",
++ "libc",
+  "mime",
+  "new_mime_guess",
+  "niri-ipc",
+diff --git a/Cargo.toml b/Cargo.toml
+index 86f9d87252eb5f9b8566afaf2731fa17bf334f76..0fd7ec8613ba141f3fd130efa785b9f13470e228 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -7,6 +7,7 @@ edition = "2024"
+ gtk4 = { version = "^0.11.5", features = ["v4_6", "v4_12", "gio_v2_80"] }
+ glib-unix = "0.22"
+ gtk4-layer-shell = "0.8.1"
++libc = "0.2"
+ gdk4-wayland = { version = "^0.11.5", features = ["v4_12", "wayland_crate"] }
+ wayland-client = { version = "0.31", features = ["dlopen"] }
+ wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
+diff --git a/src/data.rs b/src/data.rs
+index faaaa7bb6aae6b914618aab0e027bd9f6995f809..4ff266da5b2a1e7a6ddab85725b5de08255531fa 100644
+--- a/src/data.rs
++++ b/src/data.rs
+@@ -1,23 +1,24 @@
+ use crate::config::get_config;
+ use crate::keybinds::{Action, AfterAction};
++use crate::private_transport::Peer;
+ use crate::protos::generated_proto::activate::ActivateRequest;
+ use crate::protos::generated_proto::providerstate::{ProviderStateRequest, ProviderStateResponse};
+-use crate::protos::generated_proto::query::{QueryRequest, QueryResponse, query_response};
++use crate::protos::generated_proto::query::{QueryRequest, QueryResponse};
+ use crate::protos::generated_proto::subscribe::SubscribeRequest;
+ use crate::protos::generated_proto::subscribe::SubscribeResponse;
+ use crate::providers::PROVIDERS;
+ use crate::state::{
+-    get_action_menu_query, get_async_after, get_current_prefix, get_current_set, get_error,
+-    get_prefix_provider, get_provider, is_actions_menu, is_connected, is_connecting, is_dmenu,
+-    is_emergency, is_index, is_service, set_async_after, set_current_prefix, set_error,
+-    set_global_provider_actions, set_global_provider_state, set_is_connected, set_is_connecting,
+-    set_is_emergency, set_is_visible, set_prefix_provider, set_provider, set_query,
++    get_action_menu_query, get_async_after, get_current_prefix, get_current_set,
++    get_prefix_provider, get_provider, is_actions_menu, is_connected, is_dmenu, is_emergency,
++    is_index, set_async_after, set_current_prefix, set_global_provider_actions,
++    set_global_provider_state, set_is_connected, set_is_visible, set_prefix_provider, set_provider,
++    set_query,
+ };
+ use crate::ui::window::{
+     check_error, handle_changed_items, reset_actions_menu, set_input_text, set_keybind_hint,
+     with_window,
+ };
+-use crate::{QueryResponseObject, send_message};
++use crate::{QueryResponseObject, print_dmenu_selection};
+ use gtk4::glib::Object;
+ use gtk4::{glib, prelude::*};
+ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
+@@ -27,10 +28,10 @@ use std::cmp::Ordering;
+ use std::collections::HashMap;
+ use std::io::{BufReader, Read, Write};
+ use std::os::unix::net::UnixStream;
+-use std::path::{Path, PathBuf};
++use std::path::Path;
++use std::process;
+ use std::sync::Mutex;
+-use std::time::Duration;
+-use std::{env, thread};
++use std::thread;
+ 
+ static CONN: Mutex<Option<UnixStream>> = Mutex::new(None);
+ static MENUCONN: Mutex<Option<UnixStream>> = Mutex::new(None);
+@@ -145,70 +146,21 @@ fn sort_items_fuzzy(query: &str) {
+     });
+ }
+ 
+-pub fn init_socket() -> Result<(), Box<dyn std::error::Error>> {
+-    if is_connecting() {
+-        return Ok(());
+-    }
+-
+-    set_is_connecting(true);
+-    println!("connecting to elephant...");
+-
+-    let mut socket_path = env::var("XDG_RUNTIME_DIR")
+-        .map(PathBuf::from)
+-        .unwrap_or_else(|_| env::temp_dir());
+-
+-    socket_path.push("elephant");
+-    socket_path.push("elephant.sock");
+-
+-    println!("waiting for elephant to start...");
+-    wait_for_file(&socket_path.to_string_lossy());
+-
+-    let mut handled = false;
+-
+-    let conn = loop {
+-        match UnixStream::connect(&socket_path) {
+-            Ok(conn) => break conn,
+-            Err(e) => {
+-                if !handled {
+-                    handle_emergency();
+-                    handled = true
+-                }
++pub fn init_socket(path: &Path, elephant: &Peer) -> Result<(), Box<dyn std::error::Error>> {
++    let conn = elephant.connect(path)?;
++    let menuconn = elephant.connect(path)?;
++    let bluetooth = PROVIDERS.get().unwrap().contains_key("bluetooth");
++    let bluetoothconn = bluetooth.then(|| elephant.connect(path)).transpose()?;
+ 
+-                println!("Failed to connect: {e}. Retrying in 1 second...");
+-                thread::sleep(Duration::from_secs(1));
+-            }
+-        }
+-    };
+     *CONN.lock().unwrap() = Some(conn);
+-
+-    let menuconn = loop {
+-        match UnixStream::connect(&socket_path) {
+-            Ok(conn) => break conn,
+-            Err(e) => {
+-                println!("Failed to connect to menu: {e}. Retrying in 1 second...");
+-                thread::sleep(Duration::from_secs(1));
+-            }
+-        }
+-    };
+-
+     *MENUCONN.lock().unwrap() = Some(menuconn);
+ 
+-    if PROVIDERS.get().unwrap().get("bluetooth").is_some() {
+-        let bluetoothconn = loop {
+-            match UnixStream::connect(&socket_path) {
+-                Ok(conn) => break conn,
+-                Err(e) => {
+-                    println!("Failed to connect to menu: {e}. Retrying in 1 second...");
+-                    thread::sleep(Duration::from_secs(1));
+-                }
+-            }
+-        };
+-
++    if let Some(bluetoothconn) = bluetoothconn {
+         *BLUETOOTHCONN.lock().unwrap() = Some(bluetoothconn);
+-        subscribe_bluetooth().unwrap();
++        subscribe_bluetooth()?;
+     }
+ 
+-    subscribe_menu().unwrap();
++    subscribe_menu()?;
+     start_listening();
+ 
+     glib::idle_add_once(|| {
+@@ -222,22 +174,12 @@ pub fn init_socket() -> Result<(), Box<dyn std::error::Error>> {
+                 input.emit_by_name::<()>("changed", &[]);
+             }
+ 
+-            if !is_emergency() && get_error() == "Emergency Mode" {
+-                set_error(String::new());
+-                check_error();
+-            }
+-
+             if !is_dmenu() {
+                 set_keybind_hint();
+             }
+         });
+     });
+ 
+-    set_is_connecting(false);
+-    set_is_emergency(false);
+-
+-    println!("connected.");
+-
+     Ok(())
+ }
+ 
+@@ -602,62 +544,9 @@ fn query(text: &str) {
+     }
+ }
+ 
+-fn handle_emergency() {
+-    if let Some(e) = &get_config().emergencies
+-        && !is_emergency()
+-    {
+-        set_is_emergency(true);
+-
+-        glib::idle_add_once(|| {
+-            with_window(|w| {
+-                w.items.remove_all();
+-
+-                e.iter().for_each(|e| {
+-                    let mut item = query_response::Item::new();
+-                    item.text = e.text.clone();
+-                    item.provider = "emergency".to_string();
+-                    item.actions = vec!["select".to_string()];
+-
+-                    let mut response = QueryResponse::new();
+-                    response.item = protobuf::MessageField::some(item);
+-
+-                    w.items.append(&QueryResponseObject::new(response));
+-                });
+-
+-                if let Some(p) = &w.preview_container {
+-                    p.set_visible(false);
+-                }
+-
+-                set_error("Emergency Mode".to_string());
+-                set_input_text("");
+-
+-                set_keybind_hint();
+-            });
+-        });
+-    } else {
+-        glib::idle_add_once(|| {
+-            with_window(|w| {
+-                w.elephant_hint.set_visible(true);
+-                w.scroll.set_visible(false);
+-
+-                if let Some(p) = &w.preview_container {
+-                    p.set_visible(false);
+-                }
+-
+-                w.keybinds.set_visible(false);
+-            });
+-        });
+-    }
+-}
+-
+ fn handle_disconnect() {
+-    set_is_connected(false);
+-
+-    thread::spawn(|| {
+-        while let Err(err) = init_socket() {
+-            println!("{err}");
+-        }
+-    });
++    eprintln!("private Elephant connection lost; Walker will not reconnect");
++    process::exit(1);
+ }
+ 
+ pub fn set_state(provider: &str, action: &str) {
+@@ -731,11 +620,7 @@ pub fn activate(item_option: Option<QueryResponse>, provider: &str, query: &str,
+                     res = format!("{}", 1000000 - item.item.score);
+                 }
+ 
+-                if is_service() {
+-                    send_message(res);
+-                } else {
+-                    println!("{}", res);
+-                }
++                print_dmenu_selection(&res);
+ 
+                 return;
+             }
+@@ -843,20 +728,3 @@ fn subscribe_bluetooth() -> Result<(), Box<dyn std::error::Error>> {
+ 
+     Ok(())
+ }
+-
+-fn wait_for_file(path: &str) {
+-    let mut handled = false;
+-
+-    while !Path::new(path).exists() {
+-        thread::sleep(Duration::from_millis(10));
+-
+-        if is_dmenu() {
+-            handled = false
+-        }
+-
+-        if !handled && !is_dmenu() {
+-            handle_emergency();
+-            handled = true
+-        }
+-    }
+-}
+diff --git a/src/main.rs b/src/main.rs
+index a2685f86a301af2e913a5c027c6a57edc76f78e3..0c03e6dc692c76e9b097ebd387bec2b034701212 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,8 +1,9 @@
+ mod config;
+ mod data;
+ mod keybinds;
+-mod niri;
++mod popup_protocol;
+ mod preview;
++mod private_transport;
+ mod protos;
+ mod providers;
+ mod renderers;
+@@ -16,24 +17,22 @@ use gtk4::gio::prelude::{
+ };
+ use gtk4::gio::{self, ApplicationCommandLine, ApplicationHoldGuard};
+ use gtk4::glib::Priority;
+-use gtk4::prelude::{EntryExt, ListModelExt};
++use gtk4::prelude::{EntryExt, ListModelExt, ObjectExt};
+ 
+ use config::get_config;
+ use state::init_app_state;
+-use which::which;
+ 
+-use futures_channel::oneshot::{self, Sender};
+ use std::cell::OnceCell;
+-use std::io::{Read, Write};
++use std::env;
++use std::io::{self, Write};
++use std::net::Shutdown;
+ use std::ops::ControlFlow;
+-use std::os::fd::AsRawFd;
+-use std::os::unix::net::{UnixListener, UnixStream};
+-use std::path::PathBuf;
++use std::os::unix::net::UnixListener;
+ use std::process;
+ use std::rc::Rc;
+-use std::sync::RwLock;
++use std::sync::mpsc;
+ use std::thread;
+-use std::{env, fs};
++use std::time::Instant;
+ 
+ use gtk4::{
+     Application,
+@@ -47,23 +46,25 @@ use gtk4::{
+ 
+ use crate::data::init_socket;
+ use crate::keybinds::setup_binds;
++use crate::popup_protocol::read_popup;
++use crate::private_transport::{POPUP_TIMEOUT, Peer, namespace};
+ use crate::protos::QueryResponseObject;
+ use crate::protos::generated_proto::query::{QueryResponse, query_response};
+ use crate::providers::setup_providers;
+ use crate::state::{
+     get_last_query, get_parameter_height, get_parameter_max_height, get_parameter_max_width,
+     get_parameter_min_height, get_parameter_min_width, get_parameter_width, get_placeholder,
+-    get_provider, get_theme, has_elephant, has_theme, is_connected, is_dmenu, is_dmenu_keep_open,
+-    is_emergency, is_input_only, is_no_hints, is_no_search, is_param_close, is_password_mode,
+-    is_service, is_stay_open_explicit_provider, is_visible, set_current_set, set_dmenu_current,
+-    set_dmenu_exit_after, set_dmenu_keep_open, set_error, set_has_elephant, set_hide_qa, set_index,
+-    set_initial_height, set_initial_max_height, set_initial_max_width, set_initial_min_height,
+-    set_initial_min_width, set_initial_placeholder, set_initial_width, set_input_only,
+-    set_is_auto_launched, set_is_dmenu, set_is_emergency, set_is_service,
+-    set_is_stay_open_explicit_provider, set_is_visible, set_no_hints, set_no_search,
+-    set_param_close, set_parameter_height, set_parameter_max_height, set_parameter_max_width,
+-    set_parameter_min_height, set_parameter_min_width, set_parameter_width, set_password_mode,
+-    set_placeholder, set_provider, set_select_single, set_theme,
++    get_provider, get_theme, has_elephant, has_theme, is_dmenu, is_dmenu_keep_open, is_emergency,
++    is_input_only, is_no_hints, is_no_search, is_param_close, is_password_mode, is_service,
++    is_stay_open_explicit_provider, is_visible, set_current_set, set_dmenu_current,
++    set_dmenu_keep_open, set_error, set_has_elephant, set_hide_qa, set_index, set_initial_height,
++    set_initial_max_height, set_initial_max_width, set_initial_min_height, set_initial_min_width,
++    set_initial_placeholder, set_initial_width, set_input_only, set_is_auto_launched, set_is_dmenu,
++    set_is_emergency, set_is_service, set_is_stay_open_explicit_provider, set_is_visible,
++    set_no_hints, set_no_search, set_param_close, set_parameter_height, set_parameter_max_height,
++    set_parameter_max_width, set_parameter_min_height, set_parameter_min_width,
++    set_parameter_width, set_password_mode, set_placeholder, set_provider, set_select_single,
++    set_theme,
+ };
+ use crate::theme::{setup_css, setup_css_provider, setup_themes};
+ use crate::ui::window::{
+@@ -71,41 +72,70 @@ use crate::ui::window::{
+     setup_window, with_window,
+ };
+ 
+-static GLOBAL_DMENU_SENDER: RwLock<Option<Sender<String>>> = RwLock::new(None);
+-
+ thread_local! {
+     static HOLD_GUARD: OnceCell<ApplicationHoldGuard> = const { OnceCell::new() };
+ }
+ 
+ fn main() -> glib::ExitCode {
++    // NON_UNIQUE prevents name ownership/forwarding, but GApplication still
++    // exports methods on its unique bus connection. Do not wire ::activate;
++    // only a local command line or a checked private request may dispatch it.
+     let app = Application::builder()
+-        .application_id("dev.benz.walker")
+-        .flags(ApplicationFlags::HANDLES_COMMAND_LINE)
++        .flags(ApplicationFlags::HANDLES_COMMAND_LINE | ApplicationFlags::NON_UNIQUE)
+         .build();
+ 
+-    app.connect_handle_local_options(|_app, options| {
++    let options_for_startup = Rc::new(OnceCell::new());
++    let startup_mode = options_for_startup.clone();
++    app.connect_handle_local_options(move |app, options| {
+         if options.contains("version") {
+             println!("{}", env!("CARGO_PKG_VERSION"));
+             return ControlFlow::Break(glib::ExitCode::SUCCESS);
+         }
++
++        let service = app.flags().contains(ApplicationFlags::IS_SERVICE);
++        let exact_service = env::args_os().skip(1).eq(["--gapplication-service"]);
++        let dmenu = options.contains("dmenu") || options.contains("password");
++        if service != exact_service
++            || (!service && !dmenu && !options.contains("provider") && !options.contains("set"))
++            || options.contains("close")
++            || options.contains("keepopen")
++            || (options.contains("exit") && !dmenu)
++        {
++            eprintln!("use the private popup controller, a local dmenu, or a named provider/set");
++            return ControlFlow::Break(glib::ExitCode::FAILURE);
++        }
++        let theme = options
++            .lookup_value("theme", Some(VariantTy::STRING))
++            .and_then(|theme| theme.str().map(str::to_owned))
++            .unwrap_or_default();
++        if startup_mode.set((dmenu, theme)).is_err() {
++            return ControlFlow::Break(glib::ExitCode::FAILURE);
++        }
+         ControlFlow::Continue(())
+     });
+ 
+     add_flags(&app);
+ 
+     app.connect_command_line(handle_command_line);
+-    app.connect_activate(activate);
+-    app.connect_startup(startup);
++    app.connect_startup(move |app| {
++        let (dmenu, theme) = options_for_startup
++            .get()
++            .expect("missing local startup options");
++        if let Err(error) = startup(app, *dmenu, theme) {
++            eprintln!("Walker private startup: {error}");
++            process::exit(1);
++        }
++    });
+ 
+     app.run()
+ }
+ 
+-fn init_ui(app: &Application, dmenu: bool, theme: &str) {
++fn init_ui(app: &Application, dmenu: bool, theme: &str) -> Result<(), Box<dyn std::error::Error>> {
+     if app.flags().contains(ApplicationFlags::IS_SERVICE) {
+         set_is_service(true);
+     }
+ 
+-    config::load().unwrap();
++    config::load()?;
+ 
+     let mut theme = if theme.is_empty() {
+         get_config().theme.as_str()
+@@ -119,14 +149,18 @@ fn init_ui(app: &Application, dmenu: bool, theme: &str) {
+ 
+     set_theme(theme.to_string());
+ 
+-    let mut elephant = false;
+-
+-    if !dmenu || is_service() {
+-        elephant = which("elephant").is_ok();
+-        set_has_elephant(elephant);
++    let elephant = !dmenu;
++    if elephant
++        && get_config()
++            .installed_providers
++            .as_ref()
++            .is_none_or(Vec::is_empty)
++    {
++        return Err("private Walker requires explicit installed_providers".into());
+     }
++    set_has_elephant(elephant);
+ 
+-    setup_providers(elephant);
++    setup_providers();
+ 
+     setup_css_provider();
+ 
+@@ -151,6 +185,7 @@ fn init_ui(app: &Application, dmenu: bool, theme: &str) {
+             });
+         }
+     }
++    Ok(())
+ }
+ 
+ fn adjust_accent_color(settings: &gio::Settings) {
+@@ -178,18 +213,12 @@ fn adjust_color_scheme(settings: &gio::Settings) {
+     });
+ }
+ 
+-fn send_message(message: String) {
+-    let mut sender_guard = GLOBAL_DMENU_SENDER.write().unwrap();
+-
+-    if let Some(sender) = sender_guard.take() {
+-        if sender.send(message).is_err() {
+-            println!("the receiver dropped");
+-        }
+-
+-        *sender_guard = None;
+-    } else {
+-        println!("No sender available");
++fn print_dmenu_selection(selection: &str) {
++    // Match the pinned service's cancellation sentinel without D-Bus stdio.
++    if selection == "CNCLD" {
++        process::exit(130);
+     }
++    println!("{selection}");
+ }
+ 
+ fn add_flags(app: &Application) {
+@@ -402,6 +431,9 @@ fn add_flags(app: &Application) {
+ }
+ 
+ fn handle_command_line(app: &Application, cmd: &ApplicationCommandLine) -> glib::ExitCode {
++    if cmd.is_remote() || app.flags().contains(ApplicationFlags::IS_SERVICE) {
++        return glib::ExitCode::FAILURE;
++    }
+     let options = cmd.options_dict();
+ 
+     set_is_auto_launched(false);
+@@ -418,7 +450,7 @@ fn handle_command_line(app: &Application, cmd: &ApplicationCommandLine) -> glib:
+         set_provider("".to_string());
+     }
+ 
+-    set_param_close(options.contains("close"));
++    set_param_close(false);
+     set_hide_qa(options.contains("hideqa"));
+ 
+     if let Some(val) = options.lookup_value("theme", Some(VariantTy::STRING)) {
+@@ -427,7 +459,7 @@ fn handle_command_line(app: &Application, cmd: &ApplicationCommandLine) -> glib:
+         if has_theme(theme) {
+             set_theme(theme.to_string());
+         } else {
+-            cmd.print_literal("theme not found. using default theme.\n");
++            eprintln!("theme not found. using default theme.");
+             set_theme("default".to_string());
+         }
+     }
+@@ -502,21 +534,10 @@ fn handle_command_line(app: &Application, cmd: &ApplicationCommandLine) -> glib:
+ 
+         set_input_only(options.contains("inputonly") || options.contains("password"));
+ 
+-        if options.contains("keepopen") && app.flags().contains(ApplicationFlags::IS_SERVICE) {
+-            set_dmenu_keep_open(true);
+-        }
+-
+         if let Some(val) = options.lookup_value("current", Some(VariantTy::INT64)) {
+             set_dmenu_current(val.get::<i64>().unwrap());
+         }
+ 
+-        set_dmenu_exit_after(options.contains("exit"));
+-
+-        if GLOBAL_DMENU_SENDER.read().unwrap().is_some() {
+-            send_message("CNCLD".to_string());
+-            break 'dmenu;
+-        }
+-
+         with_window(|w| {
+             set_input_text("");
+             w.elephant_hint.set_visible(false);
+@@ -590,36 +611,9 @@ fn handle_command_line(app: &Application, cmd: &ApplicationCommandLine) -> glib:
+                 read_lines_async(Rc::new(data_stream), items).await;
+             });
+         });
+-
+-        if !is_service() {
+-            break 'dmenu;
+-        }
+-
+-        let (sender, receiver) = oneshot::channel();
+-
+-        *GLOBAL_DMENU_SENDER.write().unwrap() = Some(sender);
+-
+-        let cmd = cmd.clone();
+-
+-        glib::spawn_future_local(async move {
+-            match receiver.await {
+-                Ok(message) => match message.as_str() {
+-                    "CNCLD" => {
+-                        cmd.set_exit_code(130.into());
+-                    }
+-                    msg => cmd.print_literal(&format!("{msg}\n")),
+-                },
+-                Err(_) => {
+-                    println!("the sender dropped");
+-                    cmd.set_exit_code(130.into());
+-                }
+-            }
+-
+-            *GLOBAL_DMENU_SENDER.write().unwrap() = None;
+-        });
+     }
+ 
+-    app.activate();
++    activate(app);
+     glib::ExitCode::SUCCESS
+ }
+ 
+@@ -667,9 +661,7 @@ fn activate(app: &Application) {
+ 
+         w.window.set_visible(true);
+ 
+-        if !is_dmenu() && !is_connected() && has_elephant() {
+-            thread::spawn(|| init_socket().unwrap());
+-        } else if !has_elephant() && !is_dmenu() {
++        if !has_elephant() && !is_dmenu() {
+             println!("Please install elephant.");
+             process::exit(1);
+         }
+@@ -775,146 +767,78 @@ fn apply_flag_logic() {
+     });
+ }
+ 
+-fn startup(app: &Application) {
+-    let args: Vec<String> = env::args().collect();
+-    let dmenu = args.contains(&"--dmenu".to_string()) || args.contains(&"-d".to_string());
+-    let version = args.contains(&"--version".to_string()) || args.contains(&"-v".to_string());
+-    let is_service = app.flags().contains(ApplicationFlags::IS_SERVICE);
+-
+-    if !is_service && (args.contains(&"--close".to_string()) || args.contains(&"-q".to_string())) {
+-        process::exit(0);
+-    }
+-
+-    let theme = if let Some(i) = args.iter().position(|a| a == "-t" || a == "--theme") {
+-        if let Some(res) = args.get(i + 1) {
+-            res
+-        } else {
+-            ""
+-        }
+-    } else {
+-        ""
+-    };
+-
+-    if version {
+-        return;
+-    }
+-
+-    if !app.flags().contains(ApplicationFlags::IS_SERVICE) && !dmenu {
+-        println!("make sure 'walker --gapplication-service' is running!");
+-    }
+-
++fn startup(app: &Application, dmenu: bool, theme: &str) -> Result<(), Box<dyn std::error::Error>> {
+     HOLD_GUARD.with(|h| h.set(app.hold()).expect("couldn't set hold-guard"));
+ 
+     init_app_state();
+-    init_ui(app, dmenu, theme);
+-
+-    listen_activation_socket(app.clone());
+-    listen_niri_workspaces(app.clone());
+-}
+-
+-fn listen_niri_workspaces(app: Application) {
+-    let launch_on_empty_workspace = get_config().niri.launch_on_empty_workspace;
+-    let launch_on_startup = get_config().niri.launch_on_startup;
+-
+-    if !launch_on_empty_workspace && !launch_on_startup {
+-        return;
+-    }
+-
+-    if !app.flags().contains(ApplicationFlags::IS_SERVICE) {
+-        eprintln!("niri workspace launch requires walker to run as a service");
+-        return;
++    init_ui(app, dmenu, theme)?;
++
++    if !dmenu {
++        let dir = namespace()?;
++        init_socket(
++            &dir.join("elephant.sock"),
++            &Peer::from_env("DRAGON_LAUNCHER_ELEPHANT_PID")?,
++        )?;
++        if app.flags().contains(ApplicationFlags::IS_SERVICE) {
++            let controller = Peer::from_env("DRAGON_LAUNCHER_CONTROLLER_PID")?;
++            // Bind never replaces even a stale-looking socket. A successor
++            // uses a different namespace; this process never unlinks a path.
++            listen_popup(
++                app,
++                UnixListener::bind(dir.join("walker.sock"))?,
++                controller,
++            )?;
++        }
+     }
++    Ok(())
++}
+ 
+-    let (mut receiver, mut sender) =
+-        UnixStream::pair().expect("couldn't create niri event channel");
+-    receiver
+-        .set_nonblocking(true)
+-        .expect("couldn't configure niri event channel");
+-
+-    thread::spawn(move || {
+-        niri::watch_empty_workspace_focuses(
+-            launch_on_empty_workspace,
+-            launch_on_startup,
+-            move || {
+-                if let Err(error) = sender.write_all(&[1]) {
+-                    eprintln!("niri event channel: {error}");
++fn listen_popup(app: &Application, listener: UnixListener, controller: Peer) -> io::Result<()> {
++    let app: glib::SendWeakRef<Application> = app.downgrade().into();
++    let controller = std::sync::Arc::new(controller);
++    thread::Builder::new()
++        .name("walker-popup".into())
++        .spawn(move || {
++            for stream in listener.incoming() {
++                let Ok(mut stream) = stream else {
++                    eprintln!("Walker private popup listener failed");
++                    process::exit(1);
++                };
++                if stream.set_read_timeout(Some(POPUP_TIMEOUT)).is_err()
++                    || stream.set_write_timeout(Some(POPUP_TIMEOUT)).is_err()
++                    || read_popup(controller.require(&stream), &stream).is_err()
++                {
++                    continue;
+                 }
+-            },
+-        );
+-    });
+ 
+-    let fd = receiver.as_raw_fd();
+-    glib_unix::unix_fd_add_local(fd, glib::IOCondition::IN, move |_, condition| {
+-        if condition.contains(glib::IOCondition::IN) {
+-            let mut buffer = [0; 64];
+-
+-            loop {
+-                match receiver.read(&mut buffer) {
+-                    Ok(0) => return glib::ControlFlow::Break,
+-                    Ok(_) if !is_visible() => {
+-                        set_is_auto_launched(true);
++                // One outstanding request; never wait for a client in the GTK loop.
++                let (done, reply) = mpsc::sync_channel(1);
++                let app = app.clone();
++                let controller = controller.clone();
++                let deadline = Instant::now() + POPUP_TIMEOUT;
++                glib::idle_add_once(move || {
++                    if let Some(app) = app.upgrade()
++                        && Instant::now() < deadline
++                        && controller.require_live().is_ok()
++                    {
++                        set_parameter_width(None);
++                        set_parameter_height(None);
++                        set_parameter_min_width(None);
++                        set_parameter_max_width(None);
++                        set_parameter_min_height(None);
++                        set_parameter_max_height(None);
++                        set_provider(String::new());
++                        set_is_stay_open_explicit_provider(false);
+                         activate(&app);
++                        let _ = done.send(());
+                     }
+-                    Ok(_) => {}
+-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+-                    Err(error) => {
+-                        eprintln!("niri event channel: {error}");
+-                        return glib::ControlFlow::Break;
+-                    }
+-                }
+-            }
+-        }
+-
+-        glib::ControlFlow::Continue
+-    });
+-}
+-
+-fn listen_activation_socket(app_clone: Application) {
+-    let mut socket_path = env::var("XDG_RUNTIME_DIR")
+-        .map(PathBuf::from)
+-        .unwrap_or_else(|_| env::temp_dir());
+-
+-    socket_path.push("walker");
+-    if !socket_path.exists() {
+-        fs::create_dir(&socket_path).unwrap();
+-    }
+-
+-    socket_path.push("walker.sock");
+-
+-    let _ = fs::remove_file(&socket_path);
+-
+-    let listener = UnixListener::bind(&socket_path).unwrap();
+-    listener.set_nonblocking(true).unwrap();
+-
+-    let fd = listener.as_raw_fd();
+-
+-    glib_unix::unix_fd_add_local(fd, glib::IOCondition::IN, move |_fd, condition| {
+-        if condition.contains(glib::IOCondition::IN) {
+-            match listener.accept() {
+-                Ok((stream, _)) => {
+-                    drop(stream);
+-                    set_parameter_width(None);
+-                    set_parameter_height(None);
+-                    set_parameter_min_width(None);
+-                    set_parameter_max_width(None);
+-                    set_parameter_min_height(None);
+-                    set_parameter_max_height(None);
+-                    set_is_dmenu(false);
+-                    set_dmenu_keep_open(false);
+-                    set_param_close(false);
+-                    set_hide_qa(false);
+-                    set_provider("".to_string());
+-                    set_is_stay_open_explicit_provider(false);
+-
+-                    activate(&app_clone);
+-                }
+-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+-                Err(e) => {
+-                    eprintln!("Error accepting connection: {}", e);
+-                    return glib::ControlFlow::Break;
++                });
++                if reply.recv().is_ok() {
++                    // Acknowledges dispatch, not compositor display or focus.
++                    let _ = stream.write_all(b"A");
++                    let _ = stream.shutdown(Shutdown::Write);
+                 }
+             }
+-        }
+-        glib::ControlFlow::Continue
+-    });
++        })?;
++    Ok(())
+ }
+diff --git a/src/popup_protocol.rs b/src/popup_protocol.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2c8b0be84505b404d06b1df444772a3ca48c6b21
+--- /dev/null
++++ b/src/popup_protocol.rs
+@@ -0,0 +1,65 @@
++use std::io::{self, Read};
++
++pub(crate) fn require_credentials(actual: (i32, u32), expected: (i32, u32)) -> io::Result<()> {
++    if actual != expected {
++        return Err(io::Error::new(
++            io::ErrorKind::PermissionDenied,
++            "unexpected launcher peer",
++        ));
++    }
++    Ok(())
++}
++
++/// An admitted peer may send exactly one request byte followed by write EOF.
++pub(crate) fn read_popup(admission: io::Result<()>, mut reader: impl Read) -> io::Result<()> {
++    admission?;
++    let mut byte = [0];
++    reader.read_exact(&mut byte)?;
++    if byte != *b"P" || reader.read(&mut byte)? != 0 {
++        return Err(io::Error::new(
++            io::ErrorKind::InvalidData,
++            "invalid popup control frame",
++        ));
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{read_popup, require_credentials};
++    use std::io::{self, Read};
++
++    #[test]
++    fn wrong_pid_or_uid_is_rejected_before_reading() {
++        struct Unreadable;
++        impl Read for Unreadable {
++            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
++                panic!("read request bytes from an unexpected peer");
++            }
++        }
++        for actual in [(4, 1000), (5, 1001)] {
++            let error = read_popup(require_credentials(actual, (5, 1000)), Unreadable).unwrap_err();
++            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
++        }
++    }
++
++    #[test]
++    fn only_an_explicit_complete_single_request_is_admitted() {
++        for frame in [b"".as_slice(), b"Q", b"PP", b"P\n"] {
++            assert!(read_popup(Ok(()), frame).is_err(), "accepted {frame:?}");
++        }
++        assert!(read_popup(require_credentials((5, 1000), (5, 1000)), b"P".as_slice()).is_ok());
++        let no_eof = b"P".as_slice().chain(TimedOut);
++        assert_eq!(
++            read_popup(Ok(()), no_eof).unwrap_err().kind(),
++            io::ErrorKind::TimedOut
++        );
++    }
++
++    struct TimedOut;
++    impl Read for TimedOut {
++        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
++            Err(io::ErrorKind::TimedOut.into())
++        }
++    }
++}
+diff --git a/src/private_transport.rs b/src/private_transport.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..18ba0b404e282c79ddd0ad10e6b11b39659e0a71
+--- /dev/null
++++ b/src/private_transport.rs
+@@ -0,0 +1,155 @@
++use crate::popup_protocol::require_credentials;
++use std::fs;
++use std::io;
++use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
++use std::os::unix::ffi::OsStrExt;
++use std::os::unix::fs::MetadataExt;
++use std::os::unix::net::UnixStream;
++use std::path::{Path, PathBuf};
++use std::time::Duration;
++use std::{env, mem};
++
++pub(crate) const POPUP_TIMEOUT: Duration = Duration::from_millis(250);
++
++pub(crate) fn namespace() -> io::Result<PathBuf> {
++    let runtime = PathBuf::from(env::var_os("XDG_RUNTIME_DIR").unwrap_or_default());
++    let dir = PathBuf::from(env::var_os("DRAGON_LAUNCHER_SOCKET_DIR").unwrap_or_default());
++    if !runtime.is_absolute()
++        || dir.parent() != Some(runtime.as_path())
++        || !dir
++            .file_name()
++            .is_some_and(|name| name.as_encoded_bytes().starts_with(b"dragon-launcher-"))
++    {
++        return Err(io::Error::other(
++            "a private launcher namespace under XDG_RUNTIME_DIR is required",
++        ));
++    }
++    // SAFETY: getuid takes no arguments and does not access caller memory.
++    let uid = unsafe { libc::getuid() };
++    for path in [&runtime, &dir] {
++        let info = fs::symlink_metadata(path)?;
++        if fs::canonicalize(path)?.as_os_str() != path.as_os_str()
++            || !info.is_dir()
++            || info.uid() != uid
++            || info.mode() & 0o7777 != 0o700
++        {
++            return Err(io::Error::other(
++                "launcher directories must be real, user-owned and mode 0700",
++            ));
++        }
++    }
++    Ok(dir)
++}
++
++pub(crate) struct Peer {
++    pid: libc::pid_t,
++    uid: libc::uid_t,
++    pidfd: OwnedFd,
++}
++
++impl Peer {
++    /// Pin the peer designated by the controller in this invocation's environment.
++    pub(crate) fn from_env(key: &str) -> io::Result<Self> {
++        let pid = env::var(key)
++            .ok()
++            .and_then(|value| value.parse::<libc::pid_t>().ok())
++            .filter(|pid| *pid > 0)
++            .ok_or_else(|| io::Error::other(format!("{key}: expected a positive peer PID")))?;
++        // SAFETY: pidfd_open takes two integer arguments and returns a new fd or -1.
++        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
++        if fd < 0 {
++            return Err(io::Error::last_os_error());
++        }
++        // SAFETY: pidfd_open created the fd for us; getuid takes no arguments.
++        let (pidfd, uid) = unsafe { (OwnedFd::from_raw_fd(fd as _), libc::getuid()) };
++        let expected = Self { pid, uid, pidfd };
++        expected.require_live()?;
++        Ok(expected)
++    }
++
++    pub(crate) fn require_live(&self) -> io::Result<()> {
++        let mut fd = libc::pollfd {
++            fd: self.pidfd.as_raw_fd(),
++            events: libc::POLLIN,
++            revents: 0,
++        };
++        // SAFETY: poll reads and writes exactly one initialized pollfd.
++        match unsafe { libc::poll(&mut fd, 1, 0) } {
++            0 => Ok(()),
++            -1 => Err(io::Error::last_os_error()),
++            _ => Err(io::Error::other("recorded launcher peer exited")),
++        }
++    }
++
++    pub(crate) fn require(&self, stream: &UnixStream) -> io::Result<()> {
++        let mut credentials = libc::ucred {
++            pid: 0,
++            uid: 0,
++            gid: 0,
++        };
++        let mut len = mem::size_of_val(&credentials) as libc::socklen_t;
++        // SAFETY: getsockopt receives a valid fd and pointers to a sized ucred and its length.
++        let status = unsafe {
++            libc::getsockopt(
++                stream.as_raw_fd(),
++                libc::SOL_SOCKET,
++                libc::SO_PEERCRED,
++                (&mut credentials as *mut libc::ucred).cast(),
++                &mut len,
++            )
++        };
++        if status != 0 {
++            return Err(io::Error::last_os_error());
++        }
++        if len as usize != mem::size_of_val(&credentials) {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidData,
++                "invalid launcher credentials",
++            ));
++        }
++        require_credentials((credentials.pid, credentials.uid), (self.pid, self.uid))?;
++        self.require_live()
++    }
++
++    /// Connect only to the live recorded backend, without waiting on a full backlog.
++    pub(crate) fn connect(&self, path: &Path) -> io::Result<UnixStream> {
++        self.require_live()?;
++        // SAFETY: all-zero is valid for this C struct of integers.
++        let mut address: libc::sockaddr_un = unsafe { mem::zeroed() };
++        let bytes = path.as_os_str().as_bytes();
++        if !path.is_absolute() || bytes.len() >= address.sun_path.len() || bytes.contains(&0) {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidInput,
++                "invalid Unix socket path",
++            ));
++        }
++        address.sun_family = libc::AF_UNIX as _;
++        for (dst, &src) in address.sun_path.iter_mut().zip(bytes) {
++            *dst = src as _;
++        }
++        // SAFETY: socket takes only integer arguments and returns a new fd or -1.
++        let fd = unsafe {
++            libc::socket(
++                libc::AF_UNIX,
++                libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
++                0,
++            )
++        };
++        if fd < 0 {
++            return Err(io::Error::last_os_error());
++        }
++        // SAFETY: socket created this fd; the stream now owns it even on error.
++        let stream = unsafe { UnixStream::from_raw_fd(fd) };
++        let len = mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1;
++        // SAFETY: address is initialized and len includes its pathname and trailing NUL.
++        if unsafe { libc::connect(fd, (&address as *const libc::sockaddr_un).cast(), len as _) }
++            != 0
++        {
++            return Err(io::Error::last_os_error());
++        }
++        self.require(&stream)?;
++        stream.set_nonblocking(false)?;
++        stream.set_write_timeout(Some(Duration::from_secs(1)))?;
++        Ok(stream)
++    }
++}
+diff --git a/src/providers/mod.rs b/src/providers/mod.rs
+index 878af07ea4f4c580e98308a38c2cae13596e35f0..88b4302f9317fddd225fe67b854fd6b1bfba9afc 100644
+--- a/src/providers/mod.rs
++++ b/src/providers/mod.rs
+@@ -2,7 +2,6 @@ use std::{
+     collections::{HashMap, HashSet},
+     fmt::Debug,
+     path::Path,
+-    process::Command,
+     sync::OnceLock,
+ };
+ 
+@@ -18,17 +17,16 @@ use crate::{
+     keybinds::Action,
+     protos::generated_proto::query::query_response::Item,
+     providers::{
+-        actionsmenu::ActionsMenu, archlinuxpkgs::ArchLinuxPkgs, aptpackages::AptPackages,
+-        bookmarks::Bookmarks, calc::Calc,
+-        clipboard::Clipboard, default_provider::DefaultProvider, dmenu::Dmenu,
+-        dnfpackages::DnfPackages, emergency::Emergency, files::Files, providerlist::Providerlist,
+-        symbols::Symbols, todo::Todo, unicode::Unicode,
++        actionsmenu::ActionsMenu, aptpackages::AptPackages, archlinuxpkgs::ArchLinuxPkgs,
++        bookmarks::Bookmarks, calc::Calc, clipboard::Clipboard, default_provider::DefaultProvider,
++        dmenu::Dmenu, dnfpackages::DnfPackages, emergency::Emergency, files::Files,
++        providerlist::Providerlist, symbols::Symbols, todo::Todo, unicode::Unicode,
+     },
+ };
+ 
+ pub mod actionsmenu;
+-pub mod archlinuxpkgs;
+ pub mod aptpackages;
++pub mod archlinuxpkgs;
+ pub mod bookmarks;
+ pub mod calc;
+ pub mod clipboard;
+@@ -233,38 +231,13 @@ pub fn shared_image_transformer(b: &Builder, _: &ListItem, item: &Item) {
+ 
+ pub static PROVIDERS: OnceLock<HashMap<String, Box<dyn Provider>>> = OnceLock::new();
+ 
+-pub fn setup_providers(elephant: bool) {
++pub fn setup_providers() {
+     let mut providers: HashMap<String, Box<dyn Provider>> = HashMap::new();
+     providers.insert("dmenu".to_string(), Box::new(Dmenu::new()));
+     providers.insert("actionmenu".to_string(), Box::new(ActionsMenu::new()));
+     providers.insert("emergency".to_string(), Box::new(Emergency::new()));
+ 
+-    let provider_list: Vec<String> = {
+-        let config = get_config();
+-
+-        if let Some(val) = &config.installed_providers {
+-            val.clone()
+-        } else if elephant {
+-            match Command::new("elephant").arg("listproviders").output() {
+-                Ok(output) => match String::from_utf8(output.stdout) {
+-                    Ok(stdout) => stdout.lines().map(|value| value.to_string()).collect(),
+-                    Err(e) => {
+-                        eprintln!("Error parsing elephant output as UTF-8: {}", e);
+-                        Vec::new()
+-                    }
+-                },
+-                Err(e) => {
+-                    eprintln!(
+-                        "Error running 'elephant' command: {}. Make sure it is installed.",
+-                        e
+-                    );
+-                    Vec::new()
+-                }
+-            }
+-        } else {
+-            Vec::new()
+-        }
+-    };
++    let provider_list = get_config().installed_providers.clone().unwrap_or_default();
+ 
+     provider_list.into_iter().for_each(|p| {
+         match p.as_str() {
+diff --git a/src/ui/window.rs b/src/ui/window.rs
+index a92fdaef52e83a4a3baafe5a4c04719b65a9d35d..2754fc4b087bf1a492ef2e80bb0ade3ac0bc9e23 100644
+--- a/src/ui/window.rs
++++ b/src/ui/window.rs
+@@ -1,5 +1,5 @@
+ use crate::{
+-    GLOBAL_DMENU_SENDER, QueryResponseObject,
++    QueryResponseObject,
+     config::get_config,
+     data::{activate, input_changed, set_state},
+     keybinds::{
+@@ -9,13 +9,13 @@ use crate::{
+         ACTION_TOGGLE_EXACT, Action, AfterAction, format_bind_symbols, get_bind,
+         get_fallback_action, get_provider_bind, get_provider_global_bind, get_show_actions_action,
+     },
++    print_dmenu_selection,
+     protos::generated_proto::query::{
+         QueryResponse,
+         query_response::{self, Item},
+     },
+     providers::{PROVIDERS, Provider},
+     renderers::create_item,
+-    send_message,
+     state::{
+         get_action_menu_item, get_action_menu_prefix, get_action_menu_query, get_current_prefix,
+         get_error, get_global_provider_actions, get_initial_height, get_initial_max_height,
+@@ -23,7 +23,7 @@ use crate::{
+         get_initial_placeholder, get_initial_width, get_last_query, get_placeholder,
+         get_prefix_provider, get_provider, get_query, get_theme, is_actions_menu, is_auto_launched,
+         is_connected, is_dmenu, is_dmenu_exit_after, is_dmenu_keep_open, is_emergency, is_grid,
+-        is_no_hints, is_select_single, is_service, set_action_menu_item, set_action_menu_prefix,
++        is_no_hints, is_select_single, set_action_menu_item, set_action_menu_prefix,
+         set_action_menu_query, set_async_after, set_current_prefix, set_current_set,
+         set_dmenu_current, set_dmenu_exit_after, set_dmenu_keep_open, set_error, set_hide_qa,
+         set_index, set_initial_height, set_initial_max_height, set_initial_max_width,
+@@ -124,7 +124,7 @@ where
+             .or_else(|| windows_map.get("default"))
+             .map(f)
+             .unwrap_or_else(|| {
+-                println!("default theme not found");
++                eprintln!("default theme not found");
+                 process::exit(130);
+             })
+     })
+@@ -511,11 +511,7 @@ fn handle_dmenu_print(w: &WindowData) -> Option<AfterAction> {
+         text = "CNCLD".to_string();
+     }
+ 
+-    if is_service() {
+-        send_message(text);
+-    } else {
+-        println!("{text}");
+-    }
++    print_dmenu_selection(&text);
+ 
+     Some(AfterAction::Close)
+ }
+@@ -914,10 +910,6 @@ fn reset_provider_states() {
+ pub fn quit(app: &Application, cancelled: bool) {
+     reset_provider_states();
+ 
+-    if GLOBAL_DMENU_SENDER.read().unwrap().is_some() {
+-        send_message("CNCLD".to_string());
+-    }
+-
+     if !app
+         .flags()
+         .contains(gtk4::gio::ApplicationFlags::IS_SERVICE)

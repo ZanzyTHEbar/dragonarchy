@@ -1,0 +1,74 @@
+---
+# The capability owns both package admission and service activation. Inspect
+# group provenance, not just the flattened list: another group/tier cannot
+# introduce or duplicate any part of the selected provider.
+- name: Refuse Docker packages outside the capability-derived native_docker group
+  ansible.builtin.assert:
+    that:
+      - "'native_docker' not in host_profile_packages"
+      - "('native_docker' in packages_manifest_resolved_groups) == ('docker' in host_capabilities)"
+      - "('native_docker' in (packages_manifest_plan.groups | map(attribute='group'))) == ('docker' in host_capabilities)"
+      - >-
+        packages_manifest_plan.groups | rejectattr('group', 'equalto', 'native_docker')
+        | map(attribute='packages') | flatten
+        | map('trim') | map('regex_replace', '[=:\\s].*$', '') | list
+        | intersect(packages_docker_provider_names) | length == 0
+    fail_msg: >-
+      Docker packages require the docker capability and may only come from its
+      derived native_docker group. Direct selection or competing providers are not supported.
+  vars:
+    packages_docker_provider_names:
+      - docker
+      - docker.io
+      - docker.io-app
+      - docker.io-cli
+      - docker-buildx
+      - docker-compose
+      - docker-compose-v2
+      - docker-ce
+      - docker-ce-cli
+      - docker-ce-rootless-extras
+      - docker-buildx-plugin
+      - docker-compose-plugin
+      - docker-engine
+      - docker-desktop
+      - moby-engine
+      - moby-cli
+      - podman-docker
+      - containerd.io
+
+- name: Admit only declared Hyprland desktops/laptops or headless Ubuntu SSH servers to Docker
+  ansible.builtin.assert:
+    that:
+      - >-
+        (host_role in ['desktop', 'laptop'] and host_desktop_stack == 'hyprland'
+         and (target_profile | default(''), target_connection | default(''))
+         in [('local-host', 'local'), ('remote-host', 'ssh')])
+        or
+        (host_role == 'server' and host_desktop_stack == 'none' and display_manager == 'none'
+         and host_platform_family == 'debian' and target_profile | default('') == 'remote-host'
+         and target_connection | default('') == 'ssh' and ansible_connection | default('') == 'ssh')
+    fail_msg: >-
+      Docker requires a native Hyprland desktop/laptop or a headless Ubuntu
+      server profile over SSH. Container profiles are not supported.
+  when: "'docker' in host_capabilities"
+
+- name: Require exactly the native Docker engine, Compose and buildx in native_docker
+  ansible.builtin.assert:
+    that:
+      - "'docker' in host_capabilities"
+      - >-
+        packages_manifest_plan.groups | selectattr('group', 'equalto', 'native_docker')
+        | map(attribute='manager') | list == (['pacman'] if host_platform_family == 'arch' else ['apt'])
+      - >-
+        packages_manifest_plan.groups | selectattr('group', 'equalto', 'native_docker')
+        | map(attribute='tier') | list == ['repo']
+      - >-
+        packages_manifest_plan.groups | selectattr('group', 'equalto', 'native_docker')
+        | map(attribute='packages') | flatten | sort
+        == (['docker', 'docker-buildx', 'docker-compose'] if host_platform_family == 'arch'
+            else ['docker-buildx', 'docker-compose', 'docker.io'])
+    fail_msg: >-
+      The docker capability requires exactly the native engine, Compose and buildx
+      via native_docker. No alternate engine or tier is supported.
+  when: "'native_docker' in packages_manifest_resolved_groups"

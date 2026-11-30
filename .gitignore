@@ -49,6 +49,7 @@ packages/hyprland/.config/elephant/providers/*.so
 # Artifacts
 *.log
 .artifacts/
+/infra/chezmoi/lib/__pycache__/*.pyc
 infra/packer/.packer/
 infra/packer/.packer.d/
 infra/packer/*.auto.pkrvars.hcl
@@ -56,6 +57,10 @@ infra/packer/*.auto.pkrvars.json
 
 # pkgsolve may be cloned as a nested working tree; never commit its .git metadata
 tools/pkgsolve/.git/
+
+# Local Unlazy execution state; durable contracts live in docs/architecture.
+.unlazy/
+.unlazy-hook-state.json
 
 # Private host account and connection overrides (loaded after 00-defaults.yml).
 /infra/ansible/inventory/host_vars/*/90-local.yml

@@ -23,7 +23,7 @@ alias findnew='findFcn'
 # Editor Aliases
 #######################################################
 
-export EDITOR=nvim
+export EDITOR="${EDITOR-nvim}"
 
 # Neovim/Vim aliases
 if [[ -x "$(command -v nvim)" ]]; then
@@ -79,7 +79,12 @@ fi
 
 # FZF with preview
 if [[ -x "$(command -v fzf)" ]]; then
-    alias fzf='fzf --preview "bat --style=numbers --color=always --line-range :500 {}"'
+    # The preview is run by a separate shell, which cannot see the bat alias.
+    if whence -p bat >/dev/null 2>&1; then
+        alias fzf='fzf --preview "bat --style=numbers --color=always --line-range :500 {}"'
+    elif whence -p batcat >/dev/null 2>&1; then
+        alias fzf='fzf --preview "batcat --style=numbers --color=always --line-range :500 {}"'
+    fi
     
     # Fuzzy find and preview files
     if [[ -x "$(command -v xdg-open)" ]]; then

@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed hand-off specification for a follow-on implementation agent.
+Historical requirements for the retired shell package path, not an active
+handoff. See the
+[managed package contract](../../architecture/package-manifest-contract.md).
 
 ## Purpose
 
@@ -33,7 +35,7 @@ The implementation agent should read these first:
 - `scripts/lib/manifest-toml.sh`
 - `README.md`
 - `tests/vm/debian-headless/README.md`
-- `docs/design/install-elevation.md`
+- Retired installer-elevation design (Git history).
 
 These files define the current package model, bundle composition, Debian/headless path, and validation expectations.
 

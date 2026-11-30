@@ -1,0 +1,40 @@
+---
+dev_vm_agent_tools_opencode_version: '2.4.1'
+dev_vm_agent_tools_workmux_version: '0.1.276'
+dev_vm_agent_tools_twig_version: '0.6.0'
+dev_vm_agent_tools_cargo_gc_version: '0.1'
+
+# Keep the OpenCode/Workmux set and marker intact for already enrolled guests.
+# Pin executable bytes separately so repeats can verify them without downloading.
+# Use literal blocks for marker contents, including their final newline.
+dev_vm_agent_tools_release_sets:
+  - root: "/opt/dragonarchy-dev-vm-agent-tools-{{ dev_vm_agent_tools_opencode_version }}-{{ dev_vm_agent_tools_workmux_version }}"
+    owner: |
+      dragonarchy-dev-vm-agent-tools-v1
+    releases:
+      - name: opencode
+        url: "https://github.com/anomalyco/opencode/releases/download/v{{ dev_vm_agent_tools_opencode_version }}/opencode-linux-x64.tar.gz"
+        archive_sha256: 9ddd18e3faf64eaeccf6a0fcbc96a5c7a14520ae5fd5b61e5be51d894f478b47
+        binary_sha256: ec93043f18f8a6b4d8e71ec9260e292ba6f91b66b142782135d40f0b58b0c152
+      - name: workmux
+        url: "https://github.com/raine/workmux/releases/download/v{{ dev_vm_agent_tools_workmux_version }}/workmux-linux-amd64.tar.gz"
+        archive_sha256: 723188028dae85648f0cc9c687d0ddfa4fb2ac94dc913b9c4cd23d22a03766c0
+        binary_sha256: 7e97a1558e4f008ebaf58a95f1e4dc67016c87f5802f26ffed77a59f4f7170e4
+  - root: "/opt/dragonarchy-dev-vm-twig-{{ dev_vm_agent_tools_twig_version }}"
+    owner: |
+      dragonarchy-dev-vm-twig-v1
+    releases:
+      - name: git-twig
+        member: ./git-twig
+        url: "https://github.com/leostera/git-twig/releases/download/v{{ dev_vm_agent_tools_twig_version }}/git-twig-v{{ dev_vm_agent_tools_twig_version }}-x86_64-unknown-linux-gnu.tar.gz"
+        archive_sha256: c9fb6aaac9b3e8b33afcd185f0cdf1c0803ab724f716c82c4f7a1925029b8965
+        binary_sha256: 44373a7c40c4ddabba988191bb91d1cedb228b001dd749f7c19686c80cbcd5dc
+  - root: "/opt/dragonarchy-dev-vm-cargo-gc-{{ dev_vm_agent_tools_cargo_gc_version }}"
+    owner: |
+      dragonarchy-dev-vm-cargo-gc-v1
+    releases:
+      - name: cargo-gc
+        member: ./cargo-gc
+        url: "https://github.com/leostera/cargo-gc/releases/download/v{{ dev_vm_agent_tools_cargo_gc_version }}/cargo-gc-v{{ dev_vm_agent_tools_cargo_gc_version }}-x86_64-unknown-linux-gnu.tar.gz"
+        archive_sha256: 29476ae8128827cda3e3a3ed9b46bbe482966ecdd8d7eaf2543f54d88a3db260
+        binary_sha256: 86d4a532b4525a3b22c39bad3b297c1ddeec1063538bef31b917899bf59dbb9d

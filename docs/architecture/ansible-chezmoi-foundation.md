@@ -1,5 +1,9 @@
 # Ansible + chezmoi Foundation
 
+> Historical foundation design, not operating instructions. The
+> [managed lifecycle contract](managed-lifecycle.md) supersedes its rollout
+> and migration assumptions.
+
 ## Purpose
 
 This document defines the foundation of the new control plane and how that foundation extends into the currently implemented hot-path migration work.
@@ -103,19 +107,18 @@ The long-term execution order remains:
 
 The current execution entrypoint remains intentionally simple:
 
-- `playbooks/foundation.yml` enforces the shared contract directly
-- `playbooks/site.yml` is the main entrypoint and currently routes through the fifth hot-path batch playbook plus the edge-case playbook
+- `playbooks/foundation.yml` remains available to verify the shared contract on its own.
+- `playbooks/site.yml` is the main entrypoint. It imports `foundation.yml` first, then runs the system roles in order:
 
-The effective playbook chain is:
+  1. `base`, `packages`, `users`
+  2. `sddm`, then `hyprland`
+  3. `fingerprint`, `nvidia`, `intel_gpu`, `amd_gpu`
+  4. `tlp`, `resolved`, `aio-cooler`
+  5. `keyboard`, `system_services`, `thermal_control`, `samba_usershare`, `nfs_client` when selected
+  6. Plays imported from `edge-cases.yml`
 
-1. `foundation.yml`
-2. `hot-path-tranche-1.yml`
-3. `hot-path-tranche-2.yml`
-4. `hot-path-tranche-3.yml`
-5. `hot-path-tranche-4.yml`
-6. `hot-path-tranche-5.yml`
-7. `edge-cases.yml`
-8. `site.yml`
+`playbooks/bootvine.yml` is a separate opt-in entrypoint, not part of site
+convergence or the parity baseline.
 
 ## Design constraints
 

@@ -1,0 +1,177 @@
+---
+- name: Require an admitted Yazi desktop and native target before package mutation
+  ansible.builtin.assert:
+    that:
+      - host_platform_family == 'debian'
+      - ansible_system == 'Linux'
+      - ansible_os_family == 'Debian'
+      - ansible_architecture in ['x86_64', 'aarch64']
+      - host_desktop_stack | default('none') == 'hyprland'
+      - "'hyprland_session' in packages_manifest_resolved_groups"
+      - >-
+        (ansible_distribution == 'Debian' and ansible_distribution_major_version == '13')
+        or (ansible_distribution == 'Ubuntu' and ansible_distribution_version == '26.04')
+    fail_msg: "Yazi requires a selected Linux Debian 13 or Ubuntu 26.04 Hyprland desktop on x86_64/aarch64."
+
+- name: Load the selected official Yazi release
+  ansible.builtin.include_vars: "{{ role_path }}/vars/yazi.yml"
+
+- name: Inspect Yazi parent directories without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - /usr/local/lib
+    - /usr/local/lib/dragon-yazi
+    - /usr/local/bin
+  register: packages_yazi_parents
+
+- name: Refuse redirected or writable Yazi parent directories
+  ansible.builtin.assert:
+    that: >-
+      (not item.stat.exists and not (item.stat.islnk | default(false))) or
+      (item.stat.isdir | default(false) and not (item.stat.islnk | default(false))
+       and item.stat.uid == 0 and not (item.stat.wgrp | default(false))
+       and not (item.stat.woth | default(false)))
+    fail_msg: "Yazi parent {{ item.item }} has an unknown or unsafe owner; no adoption is authorized."
+  loop: "{{ packages_yazi_parents.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Require existing system publication parents without modifying them
+  ansible.builtin.assert:
+    that:
+      - packages_yazi_parents.results[0].stat.isdir | default(false)
+      - packages_yazi_parents.results[2].stat.isdir | default(false)
+    fail_msg: "The native /usr/local/lib and /usr/local/bin directories must already exist."
+
+- name: Inspect the dedicated Yazi parent owner
+  ansible.builtin.stat:
+    path: /usr/local/lib/dragon-yazi/.dragonarchy-owner
+    follow: false
+  register: packages_yazi_parent_marker
+  when: packages_yazi_parents.results[1].stat.exists
+
+- name: Refuse an unrecognized Yazi parent directory
+  ansible.builtin.assert:
+    that:
+      - packages_yazi_parent_marker.stat.isreg | default(false)
+      - not (packages_yazi_parent_marker.stat.islnk | default(false))
+      - packages_yazi_parent_marker.stat.uid == 0
+      - not (packages_yazi_parent_marker.stat.wgrp | default(false))
+      - not (packages_yazi_parent_marker.stat.woth | default(false))
+    fail_msg: "Existing /usr/local/lib/dragon-yazi has no safe managed owner marker."
+  when: packages_yazi_parents.results[1].stat.exists
+
+- name: Read the dedicated Yazi parent owner
+  ansible.builtin.slurp:
+    src: /usr/local/lib/dragon-yazi/.dragonarchy-owner
+  register: packages_yazi_parent_owner
+  when: packages_yazi_parents.results[1].stat.exists
+
+- name: Require the dedicated Yazi parent owner
+  ansible.builtin.assert:
+    that: (packages_yazi_parent_owner.content | b64decode) == 'dragonarchy-yazi-release-root-v1\n'
+    fail_msg: "The Yazi parent belongs to another owner; no adoption is authorized."
+  when: packages_yazi_parents.results[1].stat.exists
+
+- name: Inspect the dedicated versioned Yazi directory and ownership marker
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ packages_yazi_root }}"
+    - "{{ packages_yazi_root }}/.dragonarchy-owner"
+  register: packages_yazi_ownership
+
+- name: Refuse a foreign or redirected Yazi release directory
+  ansible.builtin.assert:
+    that: >-
+      (not packages_yazi_ownership.results[0].stat.exists
+       and not (packages_yazi_ownership.results[0].stat.islnk | default(false))) or
+      (packages_yazi_ownership.results[0].stat.isdir | default(false)
+       and not (packages_yazi_ownership.results[0].stat.islnk | default(false))
+       and packages_yazi_ownership.results[0].stat.uid == 0
+       and not (packages_yazi_ownership.results[0].stat.wgrp | default(false))
+       and not (packages_yazi_ownership.results[0].stat.woth | default(false))
+       and packages_yazi_ownership.results[1].stat.isreg | default(false)
+       and not (packages_yazi_ownership.results[1].stat.islnk | default(false))
+       and packages_yazi_ownership.results[1].stat.uid == 0
+       and not (packages_yazi_ownership.results[1].stat.wgrp | default(false))
+       and not (packages_yazi_ownership.results[1].stat.woth | default(false)))
+    fail_msg: "The Yazi release directory is not a recognized root-owned managed installation."
+
+- name: Read the existing Yazi release owner
+  ansible.builtin.slurp:
+    src: "{{ packages_yazi_root }}/.dragonarchy-owner"
+  register: packages_yazi_existing_owner
+  when: packages_yazi_ownership.results[0].stat.exists
+
+- name: Inspect managed archive and extracted paths without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ packages_yazi_root }}/release.zip"
+    - "{{ packages_yazi_root }}/staging"
+    - "{{ packages_yazi_root }}/staging/{{ packages_yazi_archive }}"
+    - "{{ packages_yazi_root }}/staging/{{ packages_yazi_archive }}/yazi"
+    - "{{ packages_yazi_root }}/staging/{{ packages_yazi_archive }}/ya"
+    - "{{ packages_yazi_root }}/staging/{{ packages_yazi_archive }}/LICENSE"
+    - "{{ packages_yazi_root }}/bin"
+    - "{{ packages_yazi_root }}/bin/yazi"
+    - "{{ packages_yazi_root }}/bin/ya"
+  register: packages_yazi_existing_files
+
+- name: Refuse redirected or foreign files inside a managed Yazi release
+  ansible.builtin.assert:
+    that: >-
+      (not item.stat.exists and not (item.stat.islnk | default(false))) or
+      (not (item.stat.islnk | default(false)) and item.stat.uid == 0
+       and not (item.stat.wgrp | default(false)) and not (item.stat.woth | default(false))
+       and ((item.item in [packages_yazi_root ~ '/staging',
+                           packages_yazi_root ~ '/staging/' ~ packages_yazi_archive,
+                           packages_yazi_root ~ '/bin'] and item.stat.isdir | default(false))
+            or (item.item not in [packages_yazi_root ~ '/staging',
+                                 packages_yazi_root ~ '/staging/' ~ packages_yazi_archive,
+                                 packages_yazi_root ~ '/bin'] and item.stat.isreg | default(false))))
+    fail_msg: "Existing Yazi release path {{ item.item }} is redirected or has an unknown owner."
+  loop: "{{ packages_yazi_existing_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Require the exact version, architecture and artifact owner
+  ansible.builtin.assert:
+    that: (packages_yazi_existing_owner.content | b64decode) == (packages_yazi_owner ~ '\n')
+    fail_msg: "The Yazi release owner differs; explicit reconciliation is required."
+  when: packages_yazi_ownership.results[0].stat.exists
+
+- name: Inspect distro commands and managed publication paths without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - /usr/bin/yazi
+    - /usr/bin/ya
+    - /usr/local/bin/yazi
+    - /usr/local/bin/ya
+  register: packages_yazi_commands
+
+- name: Refuse competing distro Yazi executables
+  ansible.builtin.assert:
+    that: not item.stat.exists and not (item.stat.islnk | default(false))
+    fail_msg: "{{ item.item }} has an incumbent owner; explicit cutover is required."
+  loop: "{{ packages_yazi_commands.results[0:2] }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Refuse unknown or different public Yazi links
+  ansible.builtin.assert:
+    that: >-
+      (not item.stat.exists and not (item.stat.islnk | default(false))) or
+      (item.stat.islnk | default(false) and item.stat.uid == 0 and
+       item.stat.lnk_target == packages_yazi_root ~ '/bin/' ~ (item.item | basename))
+    fail_msg: "{{ item.item }} is not the selected managed link; preserve it and reconcile upgrades or incumbents explicitly."
+  loop: "{{ packages_yazi_commands.results[2:4] }}"
+  loop_control:
+    label: "{{ item.item }}"

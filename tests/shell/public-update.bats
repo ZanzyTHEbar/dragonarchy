@@ -11,10 +11,11 @@ setup() {
   REAL_GIT="$(command -v git)"
   export REAL_GIT
   REPO="$TEST_ROOT/checkout with spaces"
-  mkdir -p "$HOME" "$TEST_ROOT/bin" "$REPO/scripts/install" "$REPO/scripts/theme-manager" "$REPO/infra/ansible/inventory"
+  DESKTOP_CLI="$HOME/.local/bin/dragon-cli"
+  mkdir -p "$HOME/.local/bin" "$TEST_ROOT/bin" "$REPO/scripts/install" "$REPO/scripts/theme-manager" "$REPO/infra/ansible/inventory"
   cp "$ROOT/scripts/install/update.sh" "$REPO/scripts/install/"
   cp "$ROOT/scripts/theme-manager/theme-update" "$REPO/scripts/theme-manager/"
-  cp "$ROOT/scripts/dragon-cli" "$REPO/scripts/"
+  cp "$ROOT/packages/theme-runtime/.local/bin/dragon-cli" "$DESKTOP_CLI"
   mkdir -p "$REPO/scripts/lib"
   cp "$ROOT/scripts/lib/"*.sh "$REPO/scripts/lib/"
   cat >"$REPO/install" <<'EOF'
@@ -34,7 +35,7 @@ if $dry; then echo 'Validated plan'; exit "${VALIDATE_STATUS:-0}"; fi
 printf '%s\n' stale "$@" >>"$CALLS"
 exit "${APPLY_STATUS:-0}"
 EOF
-  chmod +x "$REPO/install" "$REPO/scripts/install/update.sh" "$REPO/scripts/theme-manager/theme-update" "$REPO/scripts/dragon-cli"
+  chmod +x "$REPO/install" "$REPO/scripts/install/update.sh" "$REPO/scripts/theme-manager/theme-update" "$DESKTOP_CLI"
   echo 'all: {}' >"$REPO/infra/ansible/inventory/hosts.yml"
   "$REAL_GIT" init -q -b main "$REPO"
   "$REAL_GIT" -C "$REPO" add .
@@ -209,19 +210,17 @@ no_fetch() { [ ! -e "$FETCHES" ]; }
   [ ! -f "$REPO/remote-file" ]
 }
 
-@test "direct CLI symlink and worktree invocations resolve their own checkout and propagate failure" {
+@test "updater symlinks resolve their checkout" {
   export APPLY_STATUS=41
   ln -s 'checkout with spaces/scripts/install/update.sh' "$TEST_ROOT/updater-link"
   ln -s updater-link "$TEST_ROOT/updater"
   run "$TEST_ROOT/updater" --host fixture --user testuser --system-only
   [ "$status" -eq 41 ]
   grep -qx -- --system-only "$CALLS"
-  rm "$CALLS"
-  ln -s "$REPO/scripts/dragon-cli" "$TEST_ROOT/dragon"
-  run "$TEST_ROOT/dragon" update --host fixture --user testuser --user-only
-  [ "$status" -eq 41 ]
-  grep -qx -- --user-only "$CALLS"
-  rm "$CALLS"
+}
+
+@test "linked worktree invocation resolves its checkout and propagates failure" {
+  export APPLY_STATUS=41
   "$REAL_GIT" -C "$REPO" worktree add -q -b linked "$TEST_ROOT/linked checkout"
   "$REAL_GIT" -C "$TEST_ROOT/linked checkout" branch --set-upstream-to=origin/main linked >/dev/null
   run "$TEST_ROOT/linked checkout/scripts/install/update.sh" --host fixture --user testuser
@@ -237,6 +236,7 @@ no_fetch() { [ ! -e "$FETCHES" ]; }
   ln -s /background/sentinel "$HOME/.config/current/background"
   mkdir -p "$HOME/.local/bin" "$HOME/.local/libexec/dragon/theme-manager/lib"
   cp "$ROOT/packages/theme-runtime/.local/bin/theme-bootstrap" "$HOME/.local/bin/"
+  cp "$ROOT/scripts/theme-manager/theme-update" "$HOME/.local/bin/"
   cp "$ROOT/scripts/theme-manager/lib/live.py" "$HOME/.local/libexec/dragon/theme-manager/lib/"
   mkdir -p "$TEST_ROOT/theme-publisher" "$HOME/.config/themes"
   cp "$ROOT/packages/themes/.config/themes/gruvbox/hyprland-palette.conf" "$TEST_ROOT/theme-publisher/"
@@ -257,7 +257,7 @@ no_fetch() { [ ! -e "$FETCHES" ]; }
   expected="$("$REAL_GIT" -C "$TEST_ROOT/theme-publisher" rev-parse HEAD)"
   host_head="$("$REAL_GIT" -C "$REPO" rev-parse HEAD)"
   before="$(sha256sum "$HOME/.config/generated" "$HOME/.local/state/theme-history"; readlink "$HOME/.config/current/theme"; readlink "$HOME/.config/current/background")"
-  run "$REPO/scripts/dragon-cli" theme update personal:fixture
+  run "$DESKTOP_CLI" theme update personal:fixture
   [ "$status" -eq 0 ]
   [ "$("$REAL_GIT" -C "$HOME/.config/themes/fixture" rev-parse HEAD)" = "$expected" ]
   [ "$(cat "$HOME/.config/themes/fixture/fixture")" = refreshed-asset ]
@@ -278,54 +278,35 @@ no_fetch() { [ ! -e "$FETCHES" ]; }
   [ "$status" -ne 0 ]; no_fetch; no_apply
 }
 
-@test "public migration creation route fails clearly" {
-  run "$REPO/scripts/dragon-cli" utilities add-migration
-  [ "$status" -ne 0 ]
-  [[ "$output" == *retired* ]]
+@test "installed CLI cannot initiate provisioning through its public actions or menu" {
+  run "$DESKTOP_CLI" update --host fixture --user testuser
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'unknown action: update'* ]]
   no_fetch; no_apply
-}
-
-@test "interactive update requires explicit selections and never acknowledges a failed update" {
-  cat >"$TEST_ROOT/bin/gum" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >>"$HOME/gum-log"
-case "$1" in
-  choose)
-    count=0
-    [[ ! -f "$HOME/choices" ]] || count=$(cat "$HOME/choices")
-    echo "$((count+1))" >"$HOME/choices"
-    if [[ "$count" == 0 ]]; then echo Update; else echo Exit; fi
-    ;;
-  input)
-    if [[ "$*" == *host* ]]; then printf '%s' "${PROMPT_HOST:-}"; else printf '%s' "${PROMPT_USER:-}"; fi
-    ;;
-esac
-EOF
-  chmod +x "$TEST_ROOT/bin/gum"
-  export APPLY_STATUS=44 TERM=xterm
-  for selection in empty-host empty-user valid; do
-    export PROMPT_HOST=fixture PROMPT_USER=testuser
-    [[ "$selection" != empty-host ]] || PROMPT_HOST=' '
-    [[ "$selection" != empty-user ]] || PROMPT_USER=''
-    rm -f "$HOME/choices" "$HOME/gum-log" "$CALLS" "$FETCHES"
-    run python3 - "$REPO/scripts/dragon-cli" <<'EOF'
+  run "$DESKTOP_CLI" setup
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'unknown action: setup'* ]]
+  no_fetch; no_apply
+  run "$DESKTOP_CLI" --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'no provisioning'* ]]
+  no_fetch; no_apply
+  run python3 - "$DESKTOP_CLI" <<'EOF'
 import os, pty, subprocess, sys
 master, slave = pty.openpty()
 try:
     proc = subprocess.Popen([sys.argv[1]], stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+    os.write(master, b'q\n')
     proc.wait(timeout=10)
+    output = os.read(master, 65536).decode()
     assert proc.returncode == 0, proc.returncode
+    assert 'Dragon desktop controls' in output, output
+    assert 'Update' not in output and 'Done!' not in output, output
+    assert 'unmigrated' not in output, output
 finally:
     os.close(master)
-    os.close(slave)
 EOF
-    [ "$status" -eq 0 ]
-    ! grep -q 'Done!' "$HOME/gum-log"
-    if [[ "$selection" == valid ]]; then
-      grep -qx fixture "$CALLS"
-      grep -qx testuser "$CALLS"
-    else
-      no_fetch; no_apply
-    fi
-  done
+  [ "$status" -eq 0 ]
+  no_fetch; no_apply
 }

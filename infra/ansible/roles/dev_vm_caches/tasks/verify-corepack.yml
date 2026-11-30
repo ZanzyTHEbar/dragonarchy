@@ -1,0 +1,41 @@
+---
+- name: Inspect the pinned Corepack directories
+  ansible.builtin.stat:
+    path: "{{ dev_vm_cache_corepack_verify_root }}{{ item }}"
+    follow: false
+  loop: "{{ dev_vm_cache_corepack_dirs }}"
+  register: dev_vm_cache_corepack_directories
+
+- name: Require real root-owned Corepack directories
+  ansible.builtin.assert:
+    that:
+      - item.stat.isdir | default(false)
+      - item.stat.uid == 0
+      - item.stat.gid == 0
+      - item.stat.mode == '0755'
+    fail_msg: "Preserving unsafe Corepack directory {{ dev_vm_cache_corepack_verify_root }}{{ item.item }}."
+  loop: "{{ dev_vm_cache_corepack_directories.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Inspect the pinned Corepack runtime and license
+  ansible.builtin.stat:
+    path: "{{ dev_vm_cache_corepack_verify_root }}/{{ item.path }}"
+    follow: false
+    checksum_algorithm: sha256
+  loop: "{{ dev_vm_cache_corepack_files }}"
+  register: dev_vm_cache_corepack_payloads
+
+- name: Require verified root-owned Corepack files
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+      - item.stat.uid == 0
+      - item.stat.gid == 0
+      - item.stat.nlink == 1
+      - item.stat.mode == '0644'
+      - item.stat.checksum == item.item.sha256
+    fail_msg: "Preserving unknown or changed Corepack file {{ item.item.path }}."
+  loop: "{{ dev_vm_cache_corepack_payloads.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"

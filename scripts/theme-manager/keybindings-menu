@@ -50,13 +50,17 @@ build_keymap_cache() {
       /xkb_keycodes/ { section = "codes"; next }
       /xkb_symbols/  { section = "syms";  next }
       section == "codes" {
-        if (match($0, /<([A-Za-z0-9_]+)>\s*=\s*([0-9]+)\s*;/, m)) {
-          code_by_name[m[1]] = m[2]
+        if (match($0, /<[A-Za-z0-9_]+>[[:space:]]*=[[:space:]]*[0-9]+[[:space:]]*;/)) {
+          entry = substr($0, RSTART, RLENGTH)
+          split(entry, fields, /[<>=;[:space:]]+/)
+          code_by_name[fields[2]] = fields[3]
         }
       }
       section == "syms" {
-        if (match($0, /key\s*<([A-Za-z0-9_]+)>\s*\{\s*\[\s*([^, \]]+)/, m)) {
-          sym_by_name[m[1]] = m[2]
+        if (match($0, /key[[:space:]]*<[A-Za-z0-9_]+>[[:space:]]*\{[[:space:]]*\[[[:space:]]*[^],[:space:]]+/)) {
+          entry = substr($0, RSTART, RLENGTH)
+          split(entry, fields, /([<>{[:space:]]|\[)+/)
+          sym_by_name[fields[2]] = fields[3]
         }
       }
       END {
@@ -212,7 +216,7 @@ kitty_bindings() {
     }
     function normalize_action(line,   cleaned) {
       cleaned = line
-      sub(/^[[:space:]]*map[[:space:]]+[^\s]+[[:space:]]+/, "", cleaned)
+      sub(/^[[:space:]]*map[[:space:]]+[^[:space:]]+[[:space:]]+/, "", cleaned)
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", cleaned)
       return cleaned
     }
@@ -339,7 +343,7 @@ parse_bindings() {
       }
 
       key_combo = collapse_spaces(key_combo)
-      gsub(/\+\s*\+/, "+", key_combo)
+      gsub(/\+[[:space:]]*\+/, "+", key_combo)
       gsub(/^[+[:space:]]+|[+[:space:]]+$/, "", key_combo)
       key_combo = normalize_modifiers(key_combo)
 

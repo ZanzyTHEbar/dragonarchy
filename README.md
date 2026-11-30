@@ -1,37 +1,32 @@
-# Dotfiles — Ansible + Chezmoi Control Plane
+# Dragonarchy — Reproducible Host Management
 
-This is a very opinionated Linux configuration using Hyprland, built on CachyOS (no hard dependencies) and inspired by _Omarchy_.
+Dragonarchy is an opinionated Linux host-management system. Its goal is to let users declare supported hosts, compose reliable capabilities and personalize cohesive defaults without modifying core implementation for each machine. It is not limited to the current owner's dotfiles, and does not require becoming a distribution with its own installer ISO or package repositories.
 
 - **Ansible** for system-level state (packages, services, hardware config)
-- **chezmoi** for user-level dotfiles
+- **chezmoi** for static user configuration
 - **Manifests** for declarative dotfile ownership
-- **age/sops** for secrets management
+- **Passage** for password management; `age` and `sops` remain selected on Arch
 
-The canonical managed-host path is now the Ansible + chezmoi control plane. The legacy GNU Stow + bash-script flow is deprecated and guarded, retained only for unmanaged profiles, recovery, and historical troubleshooting.
+Use `./install` to converge a declared host through Ansible and chezmoi. There is no fallback installer or built-in conversion of older installations; any work on them is manual and separately authorized. Native qualification and incumbent capability parity remain open.
+
+Parity means preserving required behavior while removing cruft and replacing patchwork—not reproducing every legacy file or script. Cohesive desktop orchestration, including suitable Omarchy/Quickshell command and plugin mechanisms, belongs to that work. Unrelated feature expansion remains deferred. The [managed lifecycle contract and closure ledger](docs/architecture/managed-lifecycle.md) define the scope, evidence and incumbent fleet completion requirements; no native readiness or reproducible package-version claim follows from static checks alone.
 
 ## Quick Start
 
+Clone the repository and [declare a host and its managed user](hosts/README.md#creating-or-updating-a-managed-host) in Ansible inventory. Use an empty managed home and a supported target for onboarding. The controller needs Python 3 and Ansible; the system package planner also needs mikefarah yq v4. User convergence requires chezmoi where it runs.
+
 ```bash
-# Clone and install
 git clone https://github.com/ZanzyTHEbar/dragonarchy ~/dotfiles
 cd ~/dotfiles
-
-# Full install (system + user state)
-./install --host <hostname>
-
-# Or apply only system state (Ansible)
-./install --host <hostname> --system-only
-
-# Or apply only user state (chezmoi dotfiles)
-./install --host <hostname> --user-only
-
-# Preview changes without applying
-./install --host <hostname> --dry-run
+# Replace HOST and USER with the inventory host and its declared account.
+./install --host HOST --user USER --dry-run
+./install --host HOST --user USER --system-only --dry-run
+./install --host HOST --user USER --user-only --dry-run
 ```
 
-> [!IMPORTANT]
-> The current hosts are machines that I own, and are not representative of the general population.
-> Be sure to create a new host configuration for your machine, use one of mine as a reference.
+Once you have reviewed the declaration and are authorized to apply to the target, run `./install --host HOST --user USER` to converge both system and user state. A preview is not proof of native readiness or authorization to overwrite existing state.
+
+The incumbent acceptance hosts are `firedragon`, `microdragon`, and `ubuntu-mobile-dev`. [`dev-vm`](docs/runbooks/dev-vm.md) is a separate SSH developer guest profile. [Local container targeting](docs/architecture/host-model.md#local-container-opt-in) is opt-in with no enrolled host. `dragon` and `goldendragon` are archived, not install targets.
 
 ## Architecture
 
@@ -40,14 +35,9 @@ This repository uses a **declarative control-plane architecture**:
 | Domain | Tool | Owns |
 |--------|------|------|
 | **System state** | Ansible | Packages, services, kernel modules, `/etc` configs |
-| **User state** | chezmoi | Dotfiles, shell config, application configs |
-| **Secrets** | age/sops | Encrypted credentials and private keys |
-
-The legacy GNU Stow + bash-script flow (`./install.sh`) is deprecated. Use `./install` for all new setups.
-
-## Legacy Install (Deprecated)
-
-The old `./install.sh` entrypoint and `scripts/install/setup.sh` orchestrator remain available only for explicit legacy or recovery work. Managed inventory hosts refuse this path unless `DOTFILES_LEGACY_INSTALL=1` is set. Use `./install` instead.
+| **Static user state** | chezmoi | Manifest-selected dotfiles and application defaults |
+| **Generated user state** | Runtime components | Generated themes, caches and mutable preferences |
+| **Secrets** | Passage | Password management |
 
 ## Directory Structure
 
@@ -62,9 +52,8 @@ dragonarchy/
 │   ├── ssh/            # SSH configuration
 │   └── ...
 ├── hosts/              # Host-specific system configs and dotfile overlays
-│   ├── dragon/         # AMD desktop workstation
 │   ├── firedragon/     # ASUS laptop
-│   ├── goldendragon/   # ThinkPad P16s
+│   ├── legacy/         # Archived dragon and goldendragon payloads (retained)
 │   └── ...
 ├── infra/
 │   ├── ansible/        # System-state control plane (packages, services, hardware)
@@ -76,8 +65,8 @@ dragonarchy/
 │   │   └── bin/        # Sync tooling (chezmoi-sync)
 │   └── packer/         # Proxmox validation template pipeline
 ├── scripts/
-│   ├── lib/            # Shared libraries for legacy/support tooling
-│   ├── install/        # Legacy installer support scripts
+│   ├── lib/            # Shared helpers
+│   ├── install/        # Managed package manifest, exporter and update wrapper
 │   ├── theme-manager/  # Theme management scripts
 │   ├── utilities/      # Utility scripts
 │   └── hardware/       # Hardware-specific scripts
@@ -105,160 +94,87 @@ When adding a new command:
 2. Append an entry to `scripts/tools/bin-links.manifest` with `package=`, `target=` (canonical script), and `link=` (package `.local/bin` path).
 3. Run `scripts/tools/sync-bin-links --package <name>` to generate or verify the package-local symlink.
 
-This keeps every PATH-visible command sourced from a single canonical script while preserving per-package bin directories. Managed user-state application goes through `infra/chezmoi/bin/chezmoi-sync` and `./install --user-only`; direct Stow restows are legacy/manual recovery operations.
-
-## Features
-
-- **Declarative Configuration**: system state managed by Ansible and user state managed by chezmoi
-- **Multi-Platform**: Linux (CachyOS/Arch) and Debian support
-- **Host-Specific**: Different configs per machine with inventory-declared capabilities
-- **Secrets Management**: Encrypted secrets with age/sops
-- **Package Bundles**: Composable package profiles (desktop, minimal, creative)
-- **Safe System Modifications**: Managed `/etc` changes go through Ansible roles with explicit ownership and validation
-- **System Validation**: Host-aware validation with JSON output for CI
-- **First-Run Orchestrator**: Firewall, timezone, theme verification for fresh installs
-- **CI Pipeline**: Shellcheck, syntax checking, and validation via GitHub Actions
-- **Networking**: Optional NetBird integration for secure networking
-- **Modular**: Enable/disable components as needed
+The selected chezmoi manifests determine which package-local commands are installed. Changing the link manifest alone does not add a command to a host.
 
 ## Commands
 
 ### Basic Usage
 
 ```bash
-./install --host dragon              # Complete managed-host setup
-./install --host dragon --dry-run    # Preview Ansible + chezmoi changes
-./install --host dragon --system-only  # Only apply Ansible system state
-./install --host dragon --user-only    # Only apply chezmoi user state
-./infra/validate-parity.sh --host dragon  # Check migration parity surface
+# Replace MANAGED_USER with the account declared for microdragon in your inventory.
+./install --host microdragon --user MANAGED_USER --dry-run
+./install --host microdragon --user MANAGED_USER --system-only --dry-run
+./install --host microdragon --user MANAGED_USER --user-only --dry-run
+./infra/validate-parity.sh --host microdragon  # Static coverage, not behavioral proof
 ```
 
-### Legacy Installer Toggles
+## Package Selection
 
-The old `./install.sh` flags below are retained only for unmanaged profiles or explicit recovery work. Managed hosts refuse this path unless `DOTFILES_LEGACY_INSTALL=1` is set.
+`scripts/install/deps.manifest.toml` defines package groups. The Ansible `packages` role resolves the inventory selections through `scripts/install/export-package-plan.sh`. Every selected group is required; missing AUR or script providers stop the plan before package actions. See the [package manifest contract](docs/architecture/package-manifest-contract.md).
 
-```bash
-# Component toggles
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --no-packages
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --no-dotfiles
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --no-secrets
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --utilities
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --no-utilities
+The two desktops select `core_cli` alongside their desktop groups.
+`dev-vm` adds its own developer groups; `microdragon` selects only `core_cli`.
+Only `dev-vm` opts in to native Docker (`docker.io`, `docker-compose`,
+`docker-buildx`). It stays headless and does not grant Docker group membership.
+Developer defaults do not remove or reset personal language managers and tools.
 
-# Step toggles
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --no-theme
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --no-shell
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --no-first-run
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --no-post-setup
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --no-system-config
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --bundle minimal
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --headless
+Every managed `core_cli` selects upstream Passage 1.7.4a0 with the official
+Rage 0.12.1 Linux backend, pinned by SHA-256. The installed upstream shell
+program is patched to call its private backend directly, regardless of shell
+environment. The pinned Rage key-generation executable is also published for
+manual setup; provisioning never invokes it. Supported targets are x86_64/aarch64 Arch, CachyOS, Debian 13 and
+Ubuntu 26.04 with glibc 2.35 or newer. Platform and incumbent checks precede
+package actions. Existing foreign commands are not adopted; incomplete
+installations or changed pins require explicit recovery. Native qualification
+remains deferred. No identity, store, or existing encrypted file is managed.
+On Debian 13 and Ubuntu 26.04, desktop `dev` declares distro `lazygit`; its
+native package gate refuses competing commands or unverified native payloads.
 
-# Application-specific toggles
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --cursor
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --no-cursor
+## Optional app configuration
 
-# Combined examples
-DOTFILES_LEGACY_INSTALL=1 ./install.sh --host headless --headless --no-secrets
-```
-
-> [!NOTE]
-> Cursor is installed by default on Hyprland-configured hosts. Use `--cursor` to force installation on non-Hyprland hosts, or `--no-cursor` to skip it entirely.
-
-### Control Plane Gating
-
-Managed hosts use `./install`, which applies Ansible system state and chezmoi user state directly. Legacy control-plane gates are retained only for old scripts that may still be run manually:
-
-```bash
-DOTFILES_LEGACY_INSTALL=1 DOTFILES_SYSTEM_OWNER=ansible ./install.sh
-DOTFILES_LEGACY_INSTALL=1 DOTFILES_USER_OWNER=chezmoi ./install.sh --dotfiles-only
-DOTFILES_LEGACY_INSTALL=1 DOTFILES_SYSTEM_OWNER=ansible DOTFILES_USER_OWNER=chezmoi ./install.sh
-```
-
-Modes:
-
-- `DOTFILES_SYSTEM_OWNER=legacy|ansible`
-- `DOTFILES_USER_OWNER=stow|chezmoi`
-
-`./install.sh` now refuses managed inventory hosts unless `DOTFILES_LEGACY_INSTALL=1` is set.
-
-Use `DOTFILES_SYSTEM_OWNER=ansible` to gate legacy system writers such as system Stow, host `setup.sh`, legacy SDDM theme writes, and `scripts/install/system-config.sh`.
-
-Use `DOTFILES_USER_OWNER=chezmoi` only after the relevant `$HOME` paths have been cut over, because it disables legacy user Stow for those runs.
-
-## Package Bundles
-
-Packages are defined in `scripts/install/deps.manifest.toml`. Ansible consumes this manifest through `infra/ansible/roles/packages` and `scripts/install/export-package-plan.sh`. Bundles compose package groups into named profiles:
-
-```bash
-# Install only packages in a bundle
-./scripts/install/install-deps.sh --bundle desktop   # Full Hyprland desktop
-./scripts/install/install-deps.sh --bundle minimal   # CLI-only (server/container)
-./scripts/install/install-deps.sh --bundle creative  # Desktop + multimedia tools
-./scripts/install/install-deps.sh --bundle desktop_smb # Desktop + optional Nemo SMB/usershare support
-
-# Managed-host install uses the Ansible packages role through ./install
-./install --host microdragon --system-only
-```
-
-Bundles are composable:
-- `desktop_base` defines the shared Hyprland desktop foundation.
-- `desktop` is now the base profile without SMB/usershare.
-- `desktop_smb` extends `desktop_base` and adds only SMB/usershare pieces (`nemo_share`).
-- `creative` extends `desktop_base` and adds creative payload groups.
-- The installer resolves bundle inheritance in one pass and installs composed groups through
-  the shared adapter composer (`install_platform_manager_batches`), so adding new
-  bundle variants should be manifest-only.
-- Package manager handling is adapter-driven in the installer: adding a new manager means
-  registering an adapter and selector strategy, then wiring groups in the manifest,
-  not adding new branch-specific install loops.
-- The installer validates manifest managers at startup and refuses to proceed when no
-  supported manager adapter is configured for the detected platform.
+Dragonarchy does not select Zed, Typora, Xournal++ or its OpenCode integrations
+on the incumbent profiles by default. Select configuration in inventory with
+`host_config_opt_ins`, for example `[opencode, zed, typora, xournalpp]` on a
+Hyprland host. Add `zed-ai` separately to enable AI in the managed Zed settings.
+The `dev_vm_toolchain` profile implies OpenCode configuration. These choices
+do not install apps or clean up an existing home. See the
+[optional app configuration contract](infra/chezmoi/README.md#optional-app-configuration).
 
 ## System Validation
 
-The primary migration parity check is read-only and validates inventory, role coverage, manifest sources, and legacy retirement markers:
+The read-only source coverage check validates inventory, role coverage and manifest sources:
 
 ```bash
-./infra/validate-parity.sh --host dragon
 ./infra/validate-parity.sh --host firedragon
-./infra/validate-parity.sh --host goldendragon
 ./infra/validate-parity.sh --host microdragon
+./infra/validate-parity.sh --host ubuntu-mobile-dev
 ```
 
-The legacy validator remains available for historical troubleshooting, but it is not the canonical managed-host parity gate.
+Unknown and archived hosts are rejected. Success checks static coverage only, not behavioral parity or native readiness.
 
-## Legacy Migration System
+## Managed updates
 
-The legacy migration framework is retained for historical `install.sh` flows only. It is not part of the canonical Ansible + chezmoi managed-host path.
+`./install --update` uses the current checkout to upgrade declared packages
+and converge managed user state. Review the checkout and target declaration
+before applying. See [managed source recovery](infra/chezmoi/README.md#managed-source-recovery)
+for interrupted source transactions.
 
 ```bash
-# Create a new migration
-./scripts/utilities/add-migration.sh
+./install --update --host HOST --user USER --dry-run
+./install --update --host HOST --user USER
 
-# Migrations are stored in migrations/ (created on demand)
-# Run them (tracked via install-state):
-./scripts/install/run-migrations.sh
-
-# Or run a full update (also runs migrations):
-./scripts/install/update.sh
-
-# Or you can use the dragon-cli to manage your dotfiles:
-dragon-cli                       # Interactive main menu
-dragon-cli theme                 # Theme management menu
-dragon-cli cursors               # Cursor theme selector
-dragon-cli utilities             # Utilities menu
-dragon-cli utilities nfs         # Configure NFS mounts
-dragon-cli utilities web-apps    # Create web application launchers
-dragon-cli utilities docker-dbs  # Launch database containers
-dragon-cli utilities secrets     # Secrets management menu
-dragon-cli utilities add-migration  # Create new migration
-dragon-cli update                # Update dotfiles
-dragon-cli setup                 # Run setup script
-dragon-cli power                 # Power menu
-dragon-cli keybindings           # View keybindings
-dragon-cli font                  # Font selector
+# Installed desktop controls; these do not provision a host.
+dragon-cli
+dragon-cli theme
+dragon-cli theme update
+dragon-cli cursors
+dragon-cli fonts
+dragon-cli utilities
+dragon-cli utilities web-apps
+dragon-cli power-menu
 ```
+
+Theme repository updates are separate from managed host updates.
 
 ## Centralized Logging
 
@@ -271,43 +187,9 @@ All scripts use a centralized logging library (`scripts/lib/logging.sh`) providi
 
 See [scripts/lib/README.md](scripts/lib/README.md) for usage details.
 
-## Networking with NetBird
+## Platforms
 
-This setup includes NetBird for creating a secure peer-to-peer VPN. Managed hosts install and enable it through the Ansible `netbird` role when they are in the `netbird` inventory group.
-
-To connect to your network, you will need to run the `netbird` command and follow the instructions.
-
-## Supported Platforms
-
-- **Linux**: CachyOS, Arch Linux, Debian (Ubuntu, etc.), other Arch & Debian-based distros
-- **Debian**: via APT
-- **Other Linux**: Partial support via common package managers (AUR, etc.)
-
-## Debian Smoke Loop
-
-Use the container smoke loop only for legacy terminal-only installer coverage:
-
-```bash
-bash ./scripts/ci/debian-headless-smoke.sh
-bash ./scripts/ci/debian-headless-smoke.sh ubuntu:24.04
-```
-
-This loop exercises `./install.sh --host headless --headless --bundle minimal` in a Debian-family container with the legacy path.
-Desktop/login-manager flows still require a VM or real machine because Docker does not model a full graphical session or systemd boot environment accurately enough for this repo.
-
-For a real machine using the generic headless host profile, validate with:
-
-```bash
-./infra/validate-parity.sh --host microdragon
-```
-
-For the slower systemd-aware VM smoke lane:
-
-```bash
-bash ./scripts/ci/debian-vm-e2e.sh
-```
-
-That boots a Debian cloud image under QEMU, provisions the repo over SSH, runs the headless install twice for idempotency, then validates inside the guest.
+The inventory models Arch-family and Debian-family hosts. Exact platform and provider admission depends on the selected capabilities; see the [host model](docs/architecture/host-model.md) and [closure ledger](docs/architecture/managed-lifecycle.md).
 
 ## Proxmox Validation Templates
 
@@ -320,22 +202,18 @@ cd infra/packer
   -var-file=local.auto.pkrvars.hcl
 ```
 
-This flow is intentionally separate from the QEMU CI smoke lane.
-
 The wrapper is required because the Packer HCL is intentionally split across `builds/` and `sources/`, while `packer build .` only loads HCL files from the working directory.
 
 Use it for:
 
 - Debian and Arch disposable validation VMs
 - desktop-class Arch graphical validation VMs
-- branch shifts from `main` to `feat/ansible-chezmoi-foundation`
-- dry-run validation before touching live hosts
+- managed clean-home, repeat-convergence and interrupted-source validation in authorized disposable guests
 
 Operator docs:
 
-- `docs/architecture/proxmox-vm-template-strategy.md`
-- `docs/runbooks/proxmox-validation-template-workflow.md`
-- `docs/archive/migration-2026-05/first-safe-cutover-rollout-gate.md` (historical gate; adapt to the current `chezmoi-sync` model before executing)
+- [Proxmox VM template strategy](docs/architecture/proxmox-vm-template-strategy.md)
+- [Disposable validation workflow](docs/runbooks/proxmox-validation-template-workflow.md)
 
 ## Docs
 

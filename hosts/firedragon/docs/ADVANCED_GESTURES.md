@@ -1,6 +1,8 @@
 # Advanced Touchpad Gestures Setup - FireDragon
 
-Complete guide for enabling all advanced touchpad and touch gestures in Hyprland.
+Historical Hyprland `.conf` examples. See the [managed gesture quick start](./GESTURES_QUICKSTART.md) for the current Lua configuration. These examples are not managed provisioning instructions.
+The selected desktop direction uses Quiet Orbit and Hokum; do not treat the
+historical Waybar or SwayNC controls as managed fallbacks.
 
 ## Overview
 
@@ -92,7 +94,7 @@ plugin {
 
 ## Tier 3: Edge Swipes & Touch Gestures (Hyprgrass) 🔧
 
-**Status**: Requires installation (auto-installed by FireDragon setup)
+**Status**: Requires a separately installed compatible plugin; not provisioned by managed FireDragon.
 
 ### Available Gestures
 
@@ -111,14 +113,9 @@ plugin {
 
 ### Installation
 
-The FireDragon setup script automatically installs hyprgrass:
+The legacy FireDragon setup script refuses execution and does not install Hyprgrass or create a loader.
 
-```bash
-cd ~/dotfiles
-bash hosts/firedragon/setup.sh
-```
-
-**Manual Installation**:
+**Historical manual build example** (not a managed installation path; check the plugin's current compatibility and upstream instructions first):
 ```bash
 # Install dependencies
 sudo pacman -S glm meson ninja git
@@ -130,8 +127,6 @@ git clone https://github.com/horriblename/hyprgrass.git
 cd hyprgrass
 meson setup build
 ninja -C build
-
-# Plugin will be loaded automatically by autostart script
 ```
 
 ### Configuration
@@ -367,7 +362,7 @@ plugin {
 2. **Adjust sensitivity**: Lower values = less CPU usage
 3. **Limit edge margin**: Smaller edge_margin = less area to check
 
-## Files Modified/Created
+## Historical File Locations
 
 - `~/.config/hypr/config/gestures.conf` - Gesture configuration
 - `~/.config/hypr/config/autostart.conf` - Plugin loading
@@ -421,7 +416,6 @@ hyprctl binds | grep gesture
 
 ---
 
-**Status**: ✅ Ready to use
+**Status**: Historical reference; not qualified on the managed Hyprland session
 **Last Updated**: October 31, 2024
 **Hyprland Version**: 0.40+
-

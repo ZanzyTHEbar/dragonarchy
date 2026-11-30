@@ -3,7 +3,7 @@ Version=1.0
 Type=Application
 Name=Dragon
 Comment=Installed Dragon desktop controls
-Exec=kitty --class=Dragon --title=Dragon -e dragon-cli-shell
+Exec=kitty --class=Dragon --title=Dragon -e dragon-cli
 Icon=dragon-control
 Terminal=false
 Categories=Utility;

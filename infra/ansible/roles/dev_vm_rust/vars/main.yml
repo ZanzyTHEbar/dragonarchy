@@ -1,0 +1,6 @@
+---
+dev_vm_rust_root: /usr/local/lib/dragonarchy-dev-vm-rust
+dev_vm_rust_owner: dragonarchy-dev-vm-rust-v1
+# Rustup release, not a Rust compiler release.
+dev_vm_rust_version: '1.29.3'
+dev_vm_rust_sha256: b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55

@@ -1,0 +1,2 @@
+# mode|source|dest
+required|packages/xournalpp/defaults|dot_config/dragon/defaults/xournalpp

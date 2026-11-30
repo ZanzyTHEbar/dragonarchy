@@ -23,7 +23,6 @@ pacman -S --noconfirm --needed \
     python \
     qemu-guest-agent \
     rsync \
-    stow \
     sudo \
     unzip \
     zsh
@@ -40,7 +39,5 @@ fi
 systemctl enable qemu-guest-agent
 systemctl start qemu-guest-agent
 
-# TODO: After bootstrap, clone repo and run full convergence:
-#   git clone https://github.com/ZanzyTHEbar/dragonarchy ~/dotfiles
-#   cd ~/dotfiles
-#   ./install --host <validation-host> --dry-run
+# Guest declaration and managed validation are documented in
+# docs/runbooks/proxmox-validation-template-workflow.md.

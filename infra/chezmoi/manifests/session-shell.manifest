@@ -1,16 +1,16 @@
 # mode|source|dest
+# Debian selects session-autostart-debian to omit the Arch update tray.
 required|packages/hyprland/.config/autostart|dot_config/autostart
 required|packages/hyprland/.config/clipse/config.json|dot_config/dragon/clipse.defaults.json
-required|packages/hyprland/.config/swaync|dot_config/swaync
+exclude||dot_config/swaync
 required|packages/hyprland/.config/swayosd|dot_config/swayosd
-required|packages/wleave/.config/wleave|dot_config/wleave
+exclude||dot_config/wleave
 required|packages/hyprland/.local/bin/dragon-audio-session|dot_local/bin/dragon-audio-session
 required|packages/hyprland/.local/bin/dragon-media-local|dot_local/bin/dragon-media-local
 exclude||dot_config/clipse/theme.toml
 exclude||dot_config/clipse/config.json
 exclude||dot_config/clipse/custom_theme.json
 exclude||dot_config/clipse/clipboard_history.json
-exclude||dot_config/swaync/style.css
 exclude||dot_config/clipse/clipse.log
 exclude||dot_config/clipse/tmp_files
 exclude||dot_config/clipse/README.md

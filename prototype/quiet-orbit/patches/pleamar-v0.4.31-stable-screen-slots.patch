@@ -1,0 +1,84 @@
+--- a/src/language/compiler.rs
++++ b/src/language/compiler.rs
+@@ -593,6 +593,12 @@
+             o.e.spans.push(crate::scene::Span { surface: k, instrs: i0..o.e.instrs.len(), behaviors: c0..o.e.behaviors.len(), rules: mark..o.rules.len() });
+         }
+     }
++    // The generation interface opts numbered copies into stable live slots.
++    if mentions(body, "screen.generation") {
++        for surface in &mut o.e.surfaces {
++            if matches!(surface.screens, Screens::Number(_)) { surface.stable_screens = true; }
++        }
++    }
+     let mut arrays: Vec<(usize, String, usize)> = o.arrays.iter().map(|(name, (length, line))| (*line, name.clone(), *length)).collect();
+     arrays.sort();
+     for (line, name, length) in arrays.into_iter().filter(|(_, name, _)| !o.rows.contains(name)) {
+--- a/src/platform/wayland.rs
++++ b/src/platform/wayland.rs
+@@ -882,6 +882,11 @@
+         OUTPUTS.lock().unwrap().insert(name.clone(), output.clone());
+         // Which monitor number it is: the order in which the compositor counts them.
+         let number = self.outputs.outputs().position(|o| &o == output).unwrap_or(0);
++        // A generation-aware scene keeps a slot while its output has any of
++        // its numbered sheets, even if another output disappears before it.
++        let occupied = |p: &Placed| self.wanted.get(p.which).filter(|s| s.stable_screens).and_then(|s| match s.screens { Screens::Number(k) => Some(k), _ => None });
++        let stable_number = self.placed.iter().filter(|p| &p.output == output).find_map(&occupied)
++            .unwrap_or_else(|| (0..).find(|k| !self.placed.iter().any(|p| occupied(p) == Some(*k))).expect("a free output slot"));
+         let mhz = info.modes.iter().find(|m| m.current).map_or(0, |m| m.refresh_rate);
+         if let Some(c) = LOCKS.get() {
+             let mut m = c.monitors.lock().unwrap();
+@@ -896,7 +901,8 @@
+                 continue;
+             }
+             let already = self.placed.iter().filter(|p| &p.output == output && p.which == which).count();
+-            let wants = Self::copies_wanted_on(&self.wanted[which], &name, number);
++            let slot = if self.wanted[which].stable_screens { stable_number } else { number };
++            let wants = Self::copies_wanted_on(&self.wanted[which], &name, slot);
+             for k in already..wants {
+             let p = &self.wanted[which];
+             // The HUD only goes below the main one.
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -971,6 +971,13 @@
+                     }
+                 }
+                 ToRender::Sheet(n) => {
++                    // A numbered slot must never have two live owners. Refuse
++                    // a late/duplicate sheet rather than replace the first.
++                    if n.view.popup.is_none() && scene.surfaces.get(n.view.surface).is_some_and(|s| s.stable_screens)
++                        && sheets.iter().any(|s| s.view.popup.is_none() && s.view.surface == n.view.surface) {
++                        eprintln!("render · duplicate owner for numbered surface {}; ignoring sheet {}", n.view.surface, n.id);
++                        continue;
++                    }
+                     if let Some(surface) = (n.view.popup.is_none()).then(|| scene.surfaces.get(n.view.surface)).flatten().filter(|s| s.name.is_empty()) {
+                         if let Some(i) = scene.texts.iter().position(|t| t.0 == format!("screen.{}.name", surface.instance)) {
+                             texts.resize(scene.texts.len().max(texts.len()), String::new());
+@@ -1071,7 +1078,7 @@
+                     region = vec![[i32::MIN; 4]];
+                 }
+                 ToRender::SheetGone(id) => {
+-                    if let Some(surface) = sheets.iter().find(|s| s.id == id && s.view.popup.is_none()).and_then(|s| scene.surfaces.get(s.view.surface)).filter(|s| s.name.is_empty()) {
++                    if let Some(surface) = sheets.iter().find(|s| s.id == id && s.view.popup.is_none() && !sheets.iter().any(|other| other.id != id && other.view.popup.is_none() && other.view.surface == s.view.surface)).and_then(|s| scene.surfaces.get(s.view.surface)).filter(|s| s.name.is_empty()) {
+                         if let Some(i) = scene.texts.iter().position(|t| t.0 == format!("screen.{}.name", surface.instance)) {
+                             texts.resize(scene.texts.len().max(texts.len()), String::new());
+                             texts[i].clear();
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -162,6 +162,8 @@
+     /// one that rules, so they are kept in the order they were written.
+     pub rate_while: Vec<(u32, Expr)>,
+     pub screens: Screens,
++    /// Keep each numbered output slot attached to its live Wayland output.
++    pub stable_screens: bool,
+     pub keyboard: Keyboard,
+     /// The keyboard is only requested while `Scene::keyboard_while` holds.
+     pub keyboard_while: bool,
+@@ -188,7 +190,7 @@
+ impl Default for Surface {
+     fn default() -> Self {
+         // Neutral: full width, at the top, on all monitors. Whatever the scene asks for wins.
+-        Surface { name: String::new(), instance: 0, origin: (0.0, 0.0), open: None, window: None, app_id: None, lock_screen: false, width: 0, size_props: None, cursor_props: None, height: 40, anchor: SurfaceAnchor::Top, anchor_from: None, level_while: None, margin: [0; 4], level: Level::Above, exclusive_zone: 0, reserve_while: None, max_fps: 0, rate_while: Vec::new(), screens: Screens::All, keyboard: Keyboard::Never, keyboard_while: false, right_click_quits: true, hidden_from_captures: false, agent_hidden: false }
++        Surface { name: String::new(), instance: 0, origin: (0.0, 0.0), open: None, window: None, app_id: None, lock_screen: false, width: 0, size_props: None, cursor_props: None, height: 40, anchor: SurfaceAnchor::Top, anchor_from: None, level_while: None, margin: [0; 4], level: Level::Above, exclusive_zone: 0, reserve_while: None, max_fps: 0, rate_while: Vec::new(), screens: Screens::All, stable_screens: false, keyboard: Keyboard::Never, keyboard_while: false, right_click_quits: true, hidden_from_captures: false, agent_hidden: false }
+     }
+ }
+ 

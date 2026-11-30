@@ -1,0 +1,9 @@
+---
+# NEW product addition after the 2026-11-09 parity audit baseline.
+# Staging is deliberately not boot-console cutover authorization.
+bootvine_activation: staged
+bootvine_initrd: none
+# Pre-provision this exact upstream toolchain in a shared, read-only rustup home.
+# This role never runs a toolchain installer or bootvine's privileged installer.
+bootvine_rustup: /usr/local/bin/rustup
+bootvine_rustup_home: /opt/dragonarchy/rustup

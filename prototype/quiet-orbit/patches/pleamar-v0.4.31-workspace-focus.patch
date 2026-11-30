@@ -1,0 +1,26 @@
+--- a/src/platform/hyprland.rs
++++ b/src/platform/hyprland.rs
+@@ -234,8 +234,21 @@
+ 
+ pub fn command(name: &str, args: &[SysValue]) -> Result<(), String> {
+     match (name, args) {
+-        // In this house Hyprland's configuration is Lua, and so are its commands.
+-        ("workspaces.focus", [SysValue::Num(n)]) => request(&format!("dispatch hl.dsp.focus({{ workspace = {} }})", *n as i64)).map(|_| ()),
++        ("workspaces.focus", [SysValue::Num(n)]) => {
++            if !n.is_finite() || *n < 1.0 || *n > i32::MAX as f64 || n.fract() != 0.0 {
++                return Err("workspaces.focus requires a positive integer workspace ID".into());
++            }
++            let id = *n as i32;
++            let reply = request(&format!("dispatch hl.dsp.focus({{ workspace = {id} }})"))?;
++            // Hyprland's legacy socket rejects an unknown dispatcher before it
++            // runs anything. Do not retry on transport or other action errors.
++            let reply = if reply.trim() == "Invalid dispatcher" {
++                request(&format!("dispatch workspace {id}"))?
++            } else {
++                reply
++            };
++            if reply.trim() == "ok" { Ok(()) } else { Err(format!("Hyprland workspaces.focus rejected: {}", reply.trim())) }
++        }
+         _ => Err(format!("I don't know how to do '{name}' with that")),
+     }
+ }

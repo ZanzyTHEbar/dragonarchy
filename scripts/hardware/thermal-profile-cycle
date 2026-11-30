@@ -1,94 +1,285 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env python3
+"""Operate only the inventory-selected native power/cooling provider."""
 
-# Cycle thermal profiles: quiet -> balanced -> cool -> max -> quiet
-# Applies fan & pump curves via liquidctl if available; otherwise adjusts power profile via powerprofilesctl.
-
-STATE_FILE="${XDG_RUNTIME_DIR:-/tmp}/waybar_thermals_profile"
-AIO_MATCH="${AIO_DEVICE:-h100i}"
-
-current="quiet"
-if [[ -f "$STATE_FILE" ]]; then
-  current=$(<"$STATE_FILE")
-fi
-
-next="balanced"
-case "$current" in
-  quiet)     next="balanced" ;;
-  balanced)  next="cool" ;;
-  cool)      next="max" ;;
-  max)       next="quiet" ;;
-  # Migrate old states
-  default)   next="balanced" ;;
-  medium)    next="cool" ;;
-  *)         next="quiet" ;;
-esac
-
-apply_liquidctl_profile() {
-  local profile="$1"
-  # Try to operate on the matched AIO device; ignore errors if device not present.
-  case "$profile" in
-    quiet)
-      # Minimal noise: slower ramp; pump modest
-      liquidctl --match "$AIO_MATCH" set fan speed \
-        30 15 \
-        40 20 \
-        50 30 \
-        60 45 \
-        70 65 >/dev/null 2>&1 || true
-      liquidctl --match "$AIO_MATCH" set pump speed 45 >/dev/null 2>&1 || true
-      ;;
-    balanced)
-      # General use: moderate ramp; pump moderate
-      liquidctl --match "$AIO_MATCH" set fan speed \
-        30 20 \
-        40 30 \
-        50 45 \
-        60 70 \
-        70 100 >/dev/null 2>&1 || true
-      liquidctl --match "$AIO_MATCH" set pump speed 65 >/dev/null 2>&1 || true
-      ;;
-    cool)
-      # Sustained load: aggressive ramp to target ~70–75°C; pump high
-      liquidctl --match "$AIO_MATCH" set fan speed \
-        30 25 \
-        40 40 \
-        50 60 \
-        60 85 \
-        70 100 >/dev/null 2>&1 || true
-      liquidctl --match "$AIO_MATCH" set pump speed 85 >/dev/null 2>&1 || true
-      ;;
-    max)
-      # Maximum cooling and noise
-      liquidctl --match "$AIO_MATCH" set fan speed 100 >/dev/null 2>&1 || true
-      liquidctl --match "$AIO_MATCH" set pump speed 100 >/dev/null 2>&1 || true
-      ;;
-  esac
-}
-
-apply_power_profile() {
-  local profile="$1"
-  command -v powerprofilesctl >/dev/null 2>&1 || return 0
-  case "$profile" in
-    quiet)    powerprofilesctl set power-saver >/dev/null 2>&1 || powerprofilesctl set balanced >/dev/null 2>&1 || true ;;
-    balanced) powerprofilesctl set balanced    >/dev/null 2>&1 || true ;;
-    cool)     powerprofilesctl set performance >/dev/null 2>&1 || true ;;
-    max)      powerprofilesctl set performance >/dev/null 2>&1 || true ;;
-  esac
-}
-
-# Try liquidctl first if present
-if command -v liquidctl >/dev/null 2>&1; then
-  apply_liquidctl_profile "$next"
-else
-  apply_power_profile "$next"
-fi
-
-printf '%s' "$next" >"$STATE_FILE"
-
-# Nudge Waybar custom module to refresh immediately if signal configured
-pkill -RTMIN+11 waybar 2>/dev/null || true
-
-exit 0
+import hashlib
+import fcntl
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
 
 
+CONFIG = Path("/etc/dragonarchy/thermal-control.json")
+
+
+def run(*args, timeout=20):
+    return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, timeout=timeout,
+                          env={**os.environ, "LC_ALL": "C"}).stdout.strip()
+
+
+def native_profiles(backend, *, timeout=20):
+    if backend == "asus":
+        # Kernel names are displayed verbatim; asusctl owns the transition over D-Bus.
+        current = Path("/sys/firmware/acpi/platform_profile").read_text().strip()
+        profiles = Path("/sys/firmware/acpi/platform_profile_choices").read_text().split()
+    elif backend == "ppd":
+        current = run("powerprofilesctl", "get", timeout=timeout)
+        profiles = run("powerprofilesctl", "list", timeout=timeout)
+        profiles = [line.strip().lstrip("*").strip()[:-1]
+                    for line in profiles.splitlines()
+                    if line.rstrip().endswith(":") and
+                    not line.startswith("    ")]
+    else:
+        raise ValueError(f"no native profile readback for {backend!r}")
+    if not profiles or current not in profiles:
+        raise ValueError("provider returned no valid current profile/choices")
+    return current, profiles
+
+
+def set_profile(config, target, journal, expected=None):
+    """Set one offered profile; expected is a best-effort compare-before-write.
+
+    Native providers have no atomic compare-and-swap operation. Never imply
+    that this cooperative guard excludes a concurrent native owner.
+    """
+    # All callers hold the journal lock first. Anchor both paths to verified
+    # directories and never repair an existing lock or follow a symlink.
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    if not runtime.is_absolute():
+        raise ValueError("a private absolute XDG_RUNTIME_DIR is required")
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    runtime_fd = os.open(runtime, directory_flags)
+    try:
+        info = os.fstat(runtime_fd)
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("unsafe power control runtime directory")
+        directory_fd = os.open("dragonarchy-power", directory_flags, dir_fd=runtime_fd)
+        try:
+            info = os.fstat(directory_fd)
+            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                raise ValueError("unsafe power control directory")
+            journal_info = os.fstat(journal.lock.fileno())
+            journal_path = os.stat("lock", dir_fd=directory_fd, follow_symlinks=False)
+            if (not stat.S_ISREG(journal_info.st_mode) or journal_info.st_uid != os.getuid()
+                    or journal_info.st_nlink != 1 or stat.S_IMODE(journal_info.st_mode) != 0o600
+                    or not os.path.samestat(journal_info, journal_path)):
+                raise ValueError("power journal lock changed; preserve it")
+            flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+            try:
+                lock_fd = os.open("native-profile.lock", flags | os.O_CREAT | os.O_EXCL,
+                                  0o600, dir_fd=directory_fd)
+            except FileExistsError:
+                existing = os.stat("native-profile.lock", dir_fd=directory_fd, follow_symlinks=False)
+                if (not stat.S_ISREG(existing.st_mode) or existing.st_uid != os.getuid()
+                        or existing.st_nlink != 1 or stat.S_IMODE(existing.st_mode) != 0o600
+                        or os.path.samestat(existing, journal_info)):
+                    raise ValueError("unknown or aliased native profile lock; preserve it")
+                lock_fd = os.open("native-profile.lock", flags, dir_fd=directory_fd)
+                if not os.path.samestat(existing, os.fstat(lock_fd)):
+                    os.close(lock_fd)
+                    raise ValueError("native profile lock changed; preserve it")
+            with os.fdopen(lock_fd, "r+") as lock:
+                info = os.fstat(lock.fileno())
+                path_info = os.stat("native-profile.lock", dir_fd=directory_fd, follow_symlinks=False)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                        or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600
+                        or not os.path.samestat(info, path_info)
+                        or os.path.samestat(info, journal_info)):
+                    raise ValueError("unknown or aliased native profile lock; preserve it")
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                locked_info = os.fstat(lock.fileno())
+                if (not stat.S_ISREG(locked_info.st_mode) or locked_info.st_uid != os.getuid()
+                        or locked_info.st_nlink != 1 or stat.S_IMODE(locked_info.st_mode) != 0o600
+                        or not os.path.samestat(locked_info, os.stat("native-profile.lock", dir_fd=directory_fd,
+                                                                      follow_symlinks=False))
+                        or not os.path.samestat(journal_info, os.stat("lock", dir_fd=directory_fd,
+                                                                      follow_symlinks=False))):
+                    raise ValueError("power control lock changed while waiting; preserve it")
+                return set_native_profile(config, target, expected)
+        finally:
+            os.close(directory_fd)
+    finally:
+        os.close(runtime_fd)
+
+
+def set_native_profile(config, target, expected):
+    backend = config["backend"]
+    if backend not in ("asus", "ppd"):
+        raise ValueError("cooling curves have no hardware profile readback/CAS")
+    current, profiles = native_profiles(backend)
+    if expected is not None and current != expected:
+        return False
+    if target not in profiles:
+        raise ValueError(f"declared target {target!r} is not offered by {backend}")
+    if current == target:
+        return True
+    if backend == "asus":
+        run("asusctl", "profile", "set", target)
+    else:
+        run("powerprofilesctl", "set", target)
+    after, _ = native_profiles(backend)
+    if after != target:
+        raise ValueError(f"{backend} did not apply {target!r}; current={after!r}")
+    return True
+
+
+def aio_profiles(config):
+    aio = config["aio"]
+    if not isinstance(aio["match"], str) or not aio["match"].strip():
+        raise ValueError("liquidctl requires an explicit device match")
+    profiles = aio["profiles"]
+    if not profiles or len({p["name"] for p in profiles}) != len(profiles):
+        raise ValueError("liquidctl requires uniquely named explicit profiles")
+    for profile in profiles:
+        if not profile["name"] or "\n" in profile["name"]:
+            raise ValueError("invalid AIO profile name")
+        for channel in ("fan", "pump"):
+            values = profile[channel]
+            if not isinstance(values, list) or not values or (
+                    len(values) != 1 and len(values) % 2):
+                raise ValueError("AIO speeds must be fixed duty or temperature/duty pairs")
+            if any(type(v) is not int or not 0 <= v <= 100 for v in values):
+                raise ValueError("AIO temperature/duty values must be integers from 0 to 100")
+    return aio, profiles
+
+
+def user_profile_change(config, raw, target):
+    # Hold the shared journal for explicit user selection as well as policy
+    # writes; a matching later value is not evidence of policy ownership.
+    helper = Path(__file__).resolve().with_name("power-saving-mode")
+    loader = importlib.machinery.SourceFileLoader("dragon_power_guard", str(helper))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    power = importlib.util.module_from_spec(spec)
+    loader.exec_module(power)
+    power.no_legacy_manual_receipt()
+    journal = power.Journal(hashlib.sha256(raw).hexdigest(), nonblocking=True)
+    try:
+        battery_enabled = config.get("battery", {}).get("enabled") is True
+        source = power.battery_status(config)["source"] if battery_enabled else "none"
+        if battery_enabled:
+            power.reconcile_source(config, journal, {"source": source})
+        if "profile_pending" in journal.data:
+            raise ValueError("unresolved power profile write; preserve receipt for review")
+        current, profiles = native_profiles(config["backend"])
+        effect = journal.data.get("profile")
+        if target is None:
+            if len(profiles) < 2:
+                raise ValueError("provider offers no alternative profile")
+            target = profiles[(profiles.index(current) + 1) % len(profiles)]
+        if target not in profiles:
+            raise ValueError(f"declared target {target!r} is not offered by {config['backend']}")
+        invalidated = effect is not None and "profile_invalidated" not in journal.data
+        if invalidated:
+            journal.data["profile_invalidated"] = {
+                "reason": "user-selection", "from": effect["source"], "to": source}
+        if current == target:
+            if invalidated:
+                journal.save()
+            return True
+        device = power.profile_identity(config)
+        journal.data["profile_pending"] = {
+            "operation": "select", "before": current, "target": target,
+            "original_before": effect["before"] if effect else current,
+            "reason": "user", "source": source, "device": device}
+        journal.save()
+        if (power.profile_identity(config) != device or
+                battery_enabled and not power.source_is(config, journal, source)):
+            raise ValueError("profile provider or source changed; preserve pending receipt")
+        if not set_profile(config, target, journal, expected=current):
+            raise ValueError("profile changed before selection; preserve pending receipt")
+        if (power.profile_identity(config) != device or
+                battery_enabled and not power.source_is(config, journal, source)):
+            raise ValueError("profile provider or source changed during selection; preserve pending receipt")
+        journal.data.pop("profile_pending")
+        journal.save()
+        return True
+    finally:
+        journal.close()
+
+
+def control(status, target=None):
+    raw = CONFIG.read_bytes()
+    config = json.loads(raw)
+    backend = config["backend"]
+    if backend in ("asus", "ppd"):
+        if not status:
+            user_profile_change(config, raw, target)
+        current, profiles = native_profiles(backend)
+        return f"{backend}: {current}\nAvailable: {', '.join(profiles)}"
+    if backend != "liquidctl":
+        raise ValueError(f"unsupported declared backend: {backend}")
+
+    aio, profiles = aio_profiles(config)
+    names = [p["name"] for p in profiles]
+    if target is not None and target not in names:
+        raise ValueError("requested cooling profile is not declared")
+    # AIO curves have no portable readback. This is explicitly an application
+    # receipt, never a claim that hardware still has those settings.
+    state = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state")))
+    state = state / "dragonarchy/aio-profile"
+    if not status:
+        state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = (state.parent / "aio-profile.lock").open("a")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    identity = hashlib.sha256(raw).hexdigest()
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    saved = state.read_text().splitlines() if state.exists() else []
+    last = saved[2] if len(saved) == 3 and saved[:2] == [identity, boot] else None
+    devices = json.loads(run("liquidctl", "--match", aio["match"], "--json", "list"))
+    if not isinstance(devices, list) or len(devices) != 1:
+        raise ValueError("explicit liquidctl match must select exactly one device")
+    hardware = run("liquidctl", "--match", aio["match"], "status")
+    if not hardware:
+        raise ValueError("declared liquidctl device returned no hardware status")
+    if not status:
+        profile = (profiles[names.index(target)] if target is not None else
+                   profiles[(names.index(last) + 1) % len(names)] if last in names else profiles[0])
+        # Invalidate before either write: a partial application must not retain
+        # a successful-looking receipt. Do not initialize/reset a personal device.
+        state.unlink(missing_ok=True)
+        for channel in ("fan", "pump"):
+            run("liquidctl", "--match", aio["match"], "set", channel, "speed",
+                *(str(v) for v in profile[channel]))
+        temporary = state.with_name("aio-profile.new")
+        with temporary.open("w") as output:
+            os.chmod(temporary, 0o600)
+            output.write(f"{identity}\n{boot}\n{profile['name']}\n")
+        temporary.replace(state)
+        last = profile["name"]
+    return (f"liquidctl: last applied this boot: {last or 'unknown'} (not curve readback)"
+            f"\nAvailable: {', '.join(names)}\n{hardware}")
+
+
+if __name__ == "__main__":
+    try:
+        args = sys.argv[1:]
+        if args in (["get"], ["list"]):
+            config = json.loads(CONFIG.read_bytes())
+            if config["backend"] == "liquidctl":
+                if args == ["get"]:
+                    raise ValueError("liquidctl has no hardware curve readback; use --status for receipt")
+                print("\n".join(p["name"] for p in aio_profiles(config)[1]))
+            else:
+                current, profiles = native_profiles(config["backend"])
+                print(current if args == ["get"] else "\n".join(profiles))
+        elif len(args) == 2 and args[0] == "set":
+            print(control(False, args[1]))
+        elif args in ([], ["--status"]):
+            print(control(args == ["--status"]))
+        else:
+            raise ValueError("usage: thermal-profile-cycle [--status|get|list|set PROFILE]")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) else str(error)
+        print(f"Thermal control unavailable: {detail}", file=sys.stderr)
+        if sys.argv[1:] == []:
+            try:
+                subprocess.run(["notify-send", "--urgency=critical", "Thermal control failed",
+                                detail], timeout=5, check=False)
+            except (OSError, subprocess.SubprocessError):
+                pass  # Original error remains on stderr even without a notification bus.
+        sys.exit(1)

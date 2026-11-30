@@ -1,5 +1,8 @@
 # First Safe Cutover Rollout Gate
 
+> Historical gate only. Do not execute this checklist. It is superseded by
+> the [managed lifecycle contract](../../architecture/managed-lifecycle.md).
+
 ## Purpose
 
 This runbook defines the explicit go/no-go gate and rollback checklist for the first safe non-production Stow-to-chezmoi cutover.

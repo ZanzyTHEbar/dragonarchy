@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Clipse and Elephant have independent histories. Never delete guessed files or
-# restart a backend while claiming that clears persisted clipboard data.
+# The provider-specific flag is deliberately not upstream -clear-all: an old
+# binary rejects it instead of executing upstream's unrestricted image removal.
+clear_clipse() {
+    exec kitty --hold --class clipse-enhanced -e /usr/local/bin/clipse -dragon-clear
+}
+
+if [[ $# -gt 0 ]]; then
+    [[ $# -eq 1 && $1 == --clear ]] || {
+        printf '%s\n' 'usage: clipboard-menu [--clear]' >&2
+        exit 2
+    }
+    clear_clipse
+fi
+
 choice=$(printf '%s\n' 'Clipse (quick TUI)' 'Walker (images, edit and history actions)' \
-    'Clear Clipse history (including pinned)' 'Settings' | walker --dmenu -p 'Clipboard Manager')
+    'Clear Clipse history and owned images...' 'Settings' | walker --dmenu -p 'Clipboard Manager')
 case "$choice" in
     'Clipse (quick TUI)') exec kitty --class clipse-enhanced -e "$HOME/.local/bin/clipse-wrapper" ;;
     'Walker (images, edit and history actions)') exec walker -m clipboard ;;
-    'Clear Clipse history (including pinned)') exec clipse -clear-all ;;
+    'Clear Clipse history and owned images...') clear_clipse ;;
     'Settings') exec kitty -e nvim "${XDG_CONFIG_HOME:-$HOME/.config}/clipse/config.json" \
         "${XDG_CONFIG_HOME:-$HOME/.config}/elephant/clipboard.toml" ;;
 esac

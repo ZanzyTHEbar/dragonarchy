@@ -1,0 +1,23 @@
+---
+- name: Admit the Arch upgrade before package mutation
+  ansible.builtin.import_tasks: arch-upgrade-admission.yml
+
+- name: Upgrade Arch packages
+  become: true
+  become_user: "{{ dotfiles_target_user }}"
+  environment:
+    HOME: "{{ dotfiles_target_home }}"
+  when: host_platform_family == 'arch'
+  block:
+    - name: Upgrade official and AUR packages as the selected user
+      ansible.builtin.command:
+        argv: ['{{ upgrade_paru.stdout }}', '-Syu', '--noconfirm']
+      changed_when: true
+      when: upgrade_paru.rc == 0
+
+    - name: Upgrade official packages when no foreign packages exist
+      become_user: root
+      ansible.builtin.command:
+        argv: [pacman, '-Syu', '--noconfirm']
+      changed_when: true
+      when: upgrade_paru.rc == 1

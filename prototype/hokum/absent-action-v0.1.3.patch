@@ -1,0 +1,41 @@
+--- a/src/cards.rs
++++ b/src/cards.rs
+@@ -340,8 +340,8 @@
+     }
+ 
+     fn invoke_with(&mut self, id: u32, key: &str, token: Option<String>) {
+-        let note = self.notes.iter().find(|n| n.id == id);
+-        let resident = note.is_some_and(|n| n.resident);
++        let Some(note) = self.notes.iter().find(|n| n.id == id) else { return };
++        let resident = note.resident;
+         if id == crate::welcome::ID {
+             if let Some(window) = &self.window {
+                 crate::settings::open_window(window, token);
+@@ -355,7 +355,7 @@
+             }
+             return;
+         }
+-        if let Some(argv) = note.and_then(|n| n.command(key)) {
++        if let Some(argv) = note.command(key) {
+             run(argv, token.as_deref());
+         }
+         let _ = self.out.send(Out::Action(id, key.to_owned(), token));
+@@ -395,14 +395,14 @@
+     }
+ 
+     fn invoke(&mut self, id: u32, key: &str) {
+-        let desktop = self.notes.iter().find(|n| n.id == id).and_then(|n| n.desktop.as_deref());
+-        let token = rune::press_activation_token(desktop);
++        let Some(note) = self.notes.iter().find(|n| n.id == id) else { return };
++        let token = rune::press_activation_token(note.desktop.as_deref());
+         self.invoke_with(id, key, token);
+     }
+ 
+     fn activate(&mut self, id: u32) {
+-        let desktop = self.notes.iter().find(|n| n.id == id).and_then(|n| n.desktop.as_deref());
+-        let token = rune::press_activation_token(desktop);
++        let Some(note) = self.notes.iter().find(|n| n.id == id) else { return };
++        let token = rune::press_activation_token(note.desktop.as_deref());
+         self.activate_with(id, token);
+     }
+ 

@@ -1,0 +1,106 @@
+---
+- name: Require capability-selected battery policy and native user-action tools
+  ansible.builtin.assert:
+    that:
+      - thermal_control_battery is mapping
+      - thermal_control_battery.enabled is boolean
+      - thermal_control_battery.enabled == ('battery' in host_capabilities)
+      - thermal_control_battery.device is string
+      - thermal_control_battery.device is match('^[A-Za-z0-9_.-]*$')
+      - thermal_control_battery.profile is string
+      - thermal_control_battery.brightness_device is string
+      - thermal_control_battery.brightness_device is match('^[A-Za-z0-9_.:-]*$')
+      - thermal_control_battery.bluetooth_adapter is string
+      - thermal_control_battery.bluetooth_adapter is match('^[A-Za-z0-9_.:-]*$')
+      - not thermal_control_battery.enabled or host_desktop_stack == 'hyprland'
+      - not thermal_control_battery.enabled or thermal_control_backend in ['asus', 'ppd']
+      - not thermal_control_battery.enabled or thermal_control_battery.profile | length > 0
+      - not thermal_control_battery.enabled or ('libnotify' in resolved_package_list_pacman or 'libnotify-bin' in resolved_package_list_apt)
+      - not thermal_control_battery.brightness_device or 'brightnessctl' in (resolved_package_list_pacman + resolved_package_list_apt)
+      - not thermal_control_battery.bluetooth_adapter or ('bluetooth' in host_capabilities and 'bluez' in (resolved_package_list_pacman + resolved_package_list_apt))
+    fail_msg: >-
+      Battery policy requires the explicit battery capability, a readable selected
+      power backend, an offered target name and declared native notification/
+      peripheral tools. Empty peripheral selectors explicitly disable that action.
+
+- name: Require an explicit compatible selected power provider and native facts
+  ansible.builtin.assert:
+    that:
+      - thermal_control_backend in ['none', 'asus', 'ppd', 'liquidctl']
+      - thermal_control_backend == 'none' if host_desktop_stack == 'none' else thermal_control_backend != 'none'
+      - thermal_control_backend == 'ppd' if 'power_profiles' in host_capabilities else thermal_control_backend != 'ppd'
+      - "'power-profiles-daemon' in (resolved_package_list_pacman + resolved_package_list_apt) if thermal_control_backend == 'ppd' else 'power-profiles-daemon' not in (resolved_package_list_pacman + resolved_package_list_apt)"
+      - thermal_control_backend != 'ppd' or host_capabilities | intersect(['tlp', 'asus']) | length == 0
+      - thermal_control_backend != 'ppd' or (resolved_package_list_pacman + resolved_package_list_apt) | intersect(['tlp', 'asusctl', 'tuned', 'tuned-ppd']) | length == 0
+      - thermal_control_backend != 'asus' or ('asus' in host_capabilities and 'asusctl' in resolved_package_list_pacman)
+      - thermal_control_backend != 'liquidctl' or ('aio-cooler' in host_capabilities and 'liquidctl' in (resolved_package_list_pacman + resolved_package_list_apt))
+    fail_msg: >-
+      Power control requires one explicit desktop backend, native Linux/systemd
+      facts and its canonical selected provider. PPD cannot share TLP/asusd/tuned
+      ownership. Headless selection has no desktop power provider.
+
+- name: Require native facts for the selected desktop power capability
+  ansible.builtin.assert:
+    that:
+      - ansible_system == 'Linux'
+      - ansible_service_mgr == 'systemd'
+      - host_platform_family in ['arch', 'debian']
+      - ansible_os_family == {'arch':'Archlinux', 'debian':'Debian'}[host_platform_family]
+      - ansible_distribution in {'arch':['Archlinux', 'CachyOS'], 'debian':['Debian', 'Ubuntu']}[host_platform_family]
+    fail_msg: Selected desktop power control requires native supported Linux/systemd facts.
+  when: thermal_control_backend != 'none'
+
+- name: Require explicit AIO device and profile policy without importing archived defaults
+  ansible.builtin.assert:
+    that:
+      - thermal_control_aio is mapping
+      - thermal_control_aio.match is string
+      - thermal_control_aio.match | trim | length > 0
+      - thermal_control_aio.profiles | type_debug == 'list'
+      - thermal_control_aio.profiles | length > 0
+    fail_msg: Explicit liquidctl capability requires an approved device match and named fan/pump profile values.
+  when: thermal_control_backend == 'liquidctl'
+
+- name: Read service incumbents before any PPD package postinst can activate
+  ansible.builtin.service_facts:
+  when: thermal_control_backend == 'ppd'
+
+- name: Refuse competing installed power owners without stopping or replacing them
+  ansible.builtin.assert:
+    that:
+      - item not in ansible_facts.services
+    fail_msg: >-
+      PPD selection conflicts with installed {{ item }}. Preserve incumbent
+      policy and obtain a separate cutover disposition; no automatic stop,
+      uninstall, mask or default-profile write.
+  loop: [tlp.service, asusd.service, tuned.service, tuned-ppd.service]
+  when: thermal_control_backend == 'ppd'
+
+- name: Inspect PPD unit owner without changing state
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - --no-pager
+      - --property=LoadState,FragmentPath,DropInPaths,UnitFileState
+      - power-profiles-daemon.service
+  register: thermal_control_ppd_unit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: thermal_control_backend == 'ppd'
+
+- name: Admit only an absent or unmodified native PPD unit
+  ansible.builtin.assert:
+    that:
+      - thermal_control_ppd_unit.rc == 0 or (thermal_control_ppd_unit.rc in [1, 4] and 'LoadState=not-found' in thermal_control_ppd_unit.stdout_lines)
+      - >-
+        ('LoadState=not-found' in thermal_control_ppd_unit.stdout_lines and
+         'FragmentPath=' in thermal_control_ppd_unit.stdout_lines) or
+        ('LoadState=loaded' in thermal_control_ppd_unit.stdout_lines and
+         ('FragmentPath=/usr/lib/systemd/system/power-profiles-daemon.service' in thermal_control_ppd_unit.stdout_lines or
+          'FragmentPath=/lib/systemd/system/power-profiles-daemon.service' in thermal_control_ppd_unit.stdout_lines))
+      - "'DropInPaths=' in thermal_control_ppd_unit.stdout_lines"
+      - thermal_control_ppd_unit.stdout is not regex('(?m)^UnitFileState=(masked|linked|bad|alias)')
+    fail_msg: PPD has unknown, masked or overridden ownership; preserve it pending explicit cutover.
+  when: thermal_control_backend == 'ppd'

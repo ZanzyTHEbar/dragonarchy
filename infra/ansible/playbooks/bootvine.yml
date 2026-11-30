@@ -1,0 +1,7 @@
+---
+- name: Stage the opt-in Bootvine system owner (NEW product, not parity)
+  hosts: bootvine
+  gather_facts: true
+  any_errors_fatal: true
+  roles:
+    - role: bootvine

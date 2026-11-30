@@ -1,0 +1,33 @@
+---
+- name: Inspect the declared CoreCtrl policy source on the controller
+  ansible.builtin.stat:
+    path: "{{ amd_gpu_role_files_root }}/etc/polkit-1/rules.d/90-corectrl.rules"
+    follow: false
+  delegate_to: localhost
+  become: false
+  register: amd_gpu_corectrl_source
+
+- name: Require a real CoreCtrl policy source
+  ansible.builtin.assert:
+    that:
+      - amd_gpu_corectrl_source.stat.isreg | default(false)
+      - not (amd_gpu_corectrl_source.stat.islnk | default(false))
+    fail_msg: "The selected CoreCtrl policy source must be a regular file, not a symlink."
+
+- name: Inspect CoreCtrl target ownership without mutation
+  ansible.builtin.script:
+    cmd: >-
+      {{ (role_path ~ '/files/corectrl-policy.py') | quote }} inspect
+      {{ lookup('ansible.builtin.file', amd_gpu_role_files_root ~ '/etc/polkit-1/rules.d/90-corectrl.rules', rstrip=False) | b64encode | quote }}
+    executable: python3
+  register: amd_gpu_corectrl_inspection
+  changed_when: false
+  check_mode: false
+
+- name: Report a prospective fresh CoreCtrl policy in check mode
+  ansible.builtin.debug:
+    msg: "The selected CoreCtrl rule would be published at its currently unowned, absent destination."
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - (amd_gpu_corectrl_inspection.stdout | from_json).state == 'absent'

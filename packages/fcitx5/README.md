@@ -5,7 +5,7 @@ This package contains the configuration for fcitx5, a flexible input method fram
 ## Features
 
 - **US-International (AltGr) Layout**: Configured for QWERTY with AltGr support for European characters
-- **Tray Integration**: Shows keyboard indicator in waybar system tray
+- **Tray Integration**: Supports a keyboard indicator in a desktop tray
 - **Minimal Setup**: Simple configuration without unnecessary input methods
 
 ## Keyboard Layout
@@ -29,10 +29,9 @@ The configuration uses `us-altgr-intl` which provides:
 
 ## Environment Variables
 
-The following environment variables are set in Hyprland's `environment.conf`:
+Managed Hyprland sets these input-method variables in `lua/environment.lua`:
 
 ```bash
-GTK_IM_MODULE=fcitx
 QT_IM_MODULE=fcitx
 XMODIFIERS=@im=fcitx
 SDL_IM_MODULE=fcitx
@@ -43,7 +42,7 @@ GLFW_IM_MODULE=ibus
 
 ### Tray Icon
 
-The keyboard icon in the waybar tray shows:
+When available, the keyboard icon in the Quiet Orbit tray can show:
 
 - Current input method/layout
 - Click to access fcitx5 menu
@@ -111,22 +110,19 @@ Verify that:
 
 1. The profile is set to `us-altgr-intl`
 2. fcitx5 is running: `ps aux | grep fcitx5`
-3. Restart fcitx5: `fcitx5 -r`
+3. If the worker is missing or stopped, inspect the managed session rather
+   than launching a second Fcitx5 process.
 
 ### Tray icon not showing
 
 Check:
 
 1. `EnableTray=True` in `config`
-2. Waybar tray module is enabled
-3. Restart fcitx5
+2. The selected Quiet Orbit tray and fcitx5 service are available
+3. Check whether the compositor-owned worker is running.
 
 ## Integration with Hyprland
 
-fcitx5 is automatically started via `autostart.conf`:
-
-```bash
-exec-once = uwsm app -- fcitx5 &
-```
-
-The configuration works alongside Hyprland's native input settings in `input.conf`.
+Managed Hyprland starts Fcitx5 through `dragon-desktop-session` and its
+compositor-bound applet worker. The old `autostart.conf` and fixed
+`dragon-fcitx5.service` were removed from source; don't recreate them.

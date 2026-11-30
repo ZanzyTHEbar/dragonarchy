@@ -1,8 +1,28 @@
 # Host Bringup Parity Catalog
 
+**Historical, non-operating rollout snapshot.** The mappings and proposals
+below describe the pre-hard-cut rollout (retained at `1553ad9`, 2026-11-24),
+not the current inventory, ownership contract, or parity checklist. This copy
+omits retired integrations; Git history retains the earlier text.
+
+`./install` is the sole managed entrypoint. `install.sh`, its opt-in and
+fallback paths, and Stow provisioning were removed. Older systems require
+separate, manually authorized work, not a legacy installer.
+The incumbent acceptance fleet is `firedragon`, `microdragon`, and
+`ubuntu-mobile-dev`; `dragon` and `goldendragon` are archived. `dev-vm` is a
+separate inventory profile.
+
+Use the [closure ledger](managed-lifecycle.md#parity-and-retirement-closure-ledger)
+for current parity gaps, and [host-model.md](host-model.md), the inventory
+and [hosts/README.md](../../hosts/README.md) for current declarations.
+Native fleet qualification remains open. No active host selects
+fingerprint; safe managed PAM ownership and real-device authentication
+qualification remain open. `resolved` payloads are declared in inventory, not
+selected by hostname.
+
 ## Purpose
 
-This document catalogs what remains to reach full host bringup parity after the managed-host pivot to Ansible + chezmoi.
+This snapshot cataloged perceived gaps during the pivot to Ansible + chezmoi.
 
 The goal is not a vague migration summary.
 
@@ -15,60 +35,60 @@ The goal is a host-by-host implementation catalog of:
 
 ## Comparison basis
 
-The comparison uses these facts:
+The original comparison used these assumptions:
 
-- `main` has no `infra/` control plane
-- `./install` is the canonical managed-host entrypoint
-- `./install.sh` is deprecated and guarded for managed hosts
+- the comparison baseline had no `infra/` control plane
+- the rollout branch used `./install` as the managed-host entrypoint
+- `./install.sh` was still present and guarded at that checkpoint; it has since been removed.
 - host trees under `hosts/<host>/etc` and `hosts/<host>/dotfiles` are canonical payload sources consumed by Ansible roles and chezmoi manifests until fully absorbed or explicitly retained
-- the current branch adds the new architecture primarily under:
+- the rollout branch added the new architecture primarily under:
   - `infra/ansible/`
   - `infra/chezmoi/`
   - `infra/packer/`
 
 That means most parity analysis is:
 
-- legacy shell behavior that remains as reference or recovery path
+- legacy shell behavior examined at the time, now reference only
 - versus inventory, roles, manifests, and validation in the current branch
 
 ## In-scope hosts
 
-Current modeled hosts from `infra/ansible/inventory/hosts.yml`:
+Hosts modeled in the inventory at the time:
 
 - `dragon`
 - `firedragon`
 - `goldendragon`
 - `microdragon`
 
-## Current new-architecture host mapping
+## Historical managed host mapping
 
 ### `dragon`
 
-- groups: `arch`, `desktop`, `resolved`, `hyprland`, `sddm`, `amd_gpu`, `aio_cooler`, `netbird`, `v4l2loopback`, `power_sleep`
+- groups: `arch`, `desktop`, `resolved`, `hyprland`, `sddm`, `amd_gpu`, `aio_cooler`, `v4l2loopback`, `power_sleep`
 - host vars: `infra/ansible/inventory/host_vars/dragon.yml`
-- capabilities: `aio-cooler`, `netbird`, `v4l2loopback`, `power_sleep`
+- capabilities: `aio-cooler`, `v4l2loopback`, `power_sleep`
 
 ### `firedragon`
 
-- groups: `arch`, `desktop`, `laptop`, `tlp`, `asus`, `hibernation`, `resolved`, `hyprland`, `sddm`, `amd_gpu`, `netbird`
+- groups: `arch`, `desktop`, `laptop`, `tlp`, `asus`, `hibernation`, `resolved`, `hyprland`, `sddm`, `amd_gpu`
 - host vars: `infra/ansible/inventory/host_vars/firedragon.yml`
-- capabilities: `tlp`, `asus`, `hibernation`, `netbird`
+- capabilities: `tlp`, `asus`, `hibernation`
 
 ### `goldendragon`
 
-- groups: `arch`, `desktop`, `laptop`, `tlp`, `resolved`, `hyprland`, `sddm`, `fingerprint`, `nvidia`, `intel_gpu`, `fortinet_vpn`, `v4l2loopback`, `power_sleep`, `iwd`, `networkmanager`, `acpi_wakeup`
+- groups: `arch`, `desktop`, `laptop`, `tlp`, `resolved`, `hyprland`, `sddm`, `fingerprint`, `nvidia`, `intel_gpu`, `v4l2loopback`, `power_sleep`, `iwd`, `networkmanager`, `acpi_wakeup`
 - host vars: `infra/ansible/inventory/host_vars/goldendragon.yml`
-- capabilities: `tlp`, `fingerprint`, `fortinet_vpn`, `v4l2loopback`, `power_sleep`, `iwd`, `networkmanager`, `acpi_wakeup`
+- capabilities: `tlp`, `fingerprint`, `v4l2loopback`, `power_sleep`, `iwd`, `networkmanager`, `acpi_wakeup`
 
 ### `microdragon`
 
-- groups: `debian`, `server`, `netbird`
+- groups: `debian`, `server`
 - host vars: `infra/ansible/inventory/host_vars/microdragon.yml`
-- capabilities: `netbird`
+- capabilities: none listed
 
 ## Shared new-architecture ownership
 
-Current role directories:
+Role directories at the time:
 
 - `common`
 - `base`
@@ -84,8 +104,6 @@ Current role directories:
 - `asus_laptop`
 - `hibernation`
 - `resolved`
-- `netbird`
-- `openfortivpn`
 - `aio-cooler`
 - `v4l2loopback`
 - `power_sleep`
@@ -109,60 +127,39 @@ Current Packer scope is validation infrastructure, not host bringup ownership:
 
 These gaps affect multiple hosts and must be understood before claiming 1:1 parity.
 
-### 1. Top-level bringup path is replaced, legacy path still exists
+### 1. Top-level bringup at the pre-removal checkpoint
 
-Managed-host bringup now flows through:
+The managed path used:
 
 - `./install`
 - `infra/ansible/playbooks/site.yml`
 - `infra/chezmoi/bin/chezmoi-sync`
 - `chezmoi apply`
 
-Legacy recovery/unmanaged bringup still exists under:
-
-- `install.sh`
-- `scripts/install/*`
-- `hosts/<host>/setup.sh`
-
-`install.sh` is deprecated and should not run for managed hosts without explicit `DOTFILES_LEGACY_INSTALL=1` opt-in.
+The old shell entrypoint and its setup hooks were still present then.
+They are not an alternate bringup or recovery path today.
 
 ### 2. Duplicate package truth
 
 **Closed for Ansible convergence:** `scripts/install/deps.manifest.toml` is canonical. The `packages` role resolves plans via `scripts/install/export-package-plan.sh` (see `docs/architecture/package-manifest-contract.md`). Role-local package lists were removed or emptied where migrated (e.g. `amd_gpu`, `nvidia`, `tlp` stacks; `roles/packages/vars/main.yml` retired).
 
-**Remaining seams (incremental):** some roles still carry install lists for session/UI stacks (`hyprland`, `sddm`, `fingerprint`, `openfortivpn`) until those are folded into manifest-backed groups or host profiles in a later batch.
+**Remaining seams (incremental):** some roles still carry install lists for session/UI stacks (`hyprland`, `sddm`, `fingerprint`) until those are folded into manifest-backed groups or host profiles in a later batch.
 
-### 3. NetBird is now role-owned, but not yet parity-complete
-
-Hosts and capability mapping now have a real `roles/netbird`.
-
-That means:
-
-- `dragon`
-- `firedragon`
-- `microdragon`
-
-all have a canonical system owner for NetBird installation and service state.
-
-The remaining gap is host-specific parity around surrounding behavior:
-
-- `microdragon` routing-peer behavior must stay verified
-- `firedragon` still has additional DNS integration behavior outside the basic NetBird role
-- legacy host setup scripts still remain as historical/reference paths until they are retired
-
-### 4. Chezmoi does not yet cover full host user-state
+### 3. Chezmoi does not yet cover full host user-state
 
 Current manifests cover the first session-oriented slices plus zsh overlays.
 
 Remaining gaps are other non-session host dotfiles and user-state that still sits outside the current manifests.
 
-### 5. Validation is still not a full behavioral proof
+### 4. Validation is still not a full behavioral proof
 
 The current managed-host parity gate is:
 
 - `infra/validate-parity.sh`
 
-It validates inventory membership, inferred role coverage, manifest source existence, host setup deprecation, and entrypoint presence. It does not yet prove full behavioral parity for running services, pending package tiers, or all runtime-generated user state.
+It checks inventory membership, inferred role directory coverage, manifest source
+existence, and the managed entrypoint. It does not prove behavioral parity for
+running services, pending package tiers, or runtime-generated user state.
 
 ## Shared duplicate ownership seams
 
@@ -175,27 +172,25 @@ If legacy shell, Stow, or host trees can still write or source the same concern,
 ### Duplicate ownership matrix
 
 
-| Domain                                            | Legacy owner paths                                                                                                                                     | Current new owner paths                                                                                             | Conflict type    | Canonical owner                                                                            | Remaining pivot work                                                                                                                          |
+| Domain                                            | Legacy owner paths                                                                                                                                     | Managed owner paths at the time                                                                                     | Conflict type    | Canonical owner                                                                            | Proposed work at the time                                                                                                                     |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| top-level bringup                                 | `install.sh`, `scripts/install/*`, `hosts/<host>/setup.sh`                                                                                             | `./install`, `infra/ansible/playbooks/*.yml`, `infra/chezmoi/bin/chezmoi-sync`                                      | legacy seam      | Ansible + chezmoi                                                                          | keep legacy installer guarded and finish removing stale operator docs                                                                         |
+| top-level bringup | `install.sh`, legacy `scripts/install/` writers, `hosts/<host>/setup.sh` | `./install`, `infra/ansible/playbooks/*.yml`, `infra/chezmoi/bin/chezmoi-sync` | historical overlap | Ansible + chezmoi | Superseded: the old entrypoint and writers were removed. |
 | validation gate                                   | `scripts/install/validate.sh`                                                                                                                          | `infra/validate-parity.sh`, role `validate.yml` and `verify.yml`, CI syntax checks                                  | partial overlap  | Ansible/chezmoi parity gate                                                                | extend parity validation to strict behavioral checks and pending package tiers                                                                |
 | package truth                                     | `scripts/install/deps.manifest.toml`                                                                                                                   | `infra/ansible/roles/packages` (manifest plan consumer) + optional legacy role overrides                                                           | **resolved**     | **`deps.manifest.toml` + `export-package-plan.sh`**                                        | keep thinning role-local lists (`hyprland`, `sddm`, …) into manifest groups                                                                    |
 | SDDM theme payload and active theme               | `packages/sddm/**`, `scripts/install/stow-system.sh`, `scripts/theme-manager/refresh-sddm`, `scripts/theme-manager/sddm-set`                           | `infra/ansible/roles/sddm/tasks/configure.yml`                                                                      | partial overlap  | Ansible `sddm` role                                                                        | stop using system Stow and theme-manager as the runtime writer for managed hosts                                                              |
-| baseline polkit admin rule                        | `packages/polkit/etc/polkit-1/rules.d/49-wheel-admin.rules`                                                                                            | `infra/ansible/roles/base/tasks/configure.yml`                                                                      | full duplication | Ansible `base` role                                                                        | remove `polkit` from system-Stow bringup for managed hosts                                                                                    |
-| fingerprint PAM insertion                         | `hosts/goldendragon/setup.sh`, `hosts/goldendragon/etc/pam.d/*`                                                                                        | `infra/ansible/roles/fingerprint/defaults/main.yml`, `infra/ansible/roles/fingerprint/tasks/configure.yml`          | partial overlap  | Ansible `fingerprint` role                                                                 | stop relying on `setup.sh` edits; own `sudo`, `polkit-1`, `system-local-login`, and `sddm` insertion only through the role                    |
-| fingerprint sleep hook and hyprlock PAM           | `hosts/goldendragon/etc/systemd/system-sleep/99-fprintd-reset.sh`, `hosts/goldendragon/etc/pam.d/hyprlock`                                             | `infra/ansible/roles/fingerprint/tasks/configure.yml`                                                               | partial overlap  | Ansible `fingerprint` role                                                                 | keep host tree as payload source, not runtime writer                                                                                          |
+| baseline polkit admin rule | `packages/polkit/etc/polkit-1/rules.d/49-wheel-admin.rules` | `infra/ansible/roles/base/tasks/configure.yml` | historical overlap | Ansible `base` role | The Stow writer and wheel-only rule payload were removed; managed Debian hosts declare sudo. |
+| fingerprint PAM insertion                         | archived host PAM and setup files                                                                                                                     | no managed PAM writer                                                                                               | blocked          | Ansible system policy owner still needed                                                    | implement safe explicit per-service ownership; qualify password and fingerprint authentication                                                |
+| fingerprint sleep hook and Hyprlock fingerprint   | archived host sleep hook and PAM files                                                                                                                | `infra/ansible/roles/fingerprint/tasks/configure.yml`, selected Hyprlock manifest                                    | unqualified      | Ansible device role; chezmoi static Hyprlock configuration                                 | qualify the declared device, hook and native Hyprlock fingerprint and password paths                                                           |
 | fingerprint watchdog                              | `hosts/goldendragon/scripts/fingerprint/*`                                                                                                             | `hosts/goldendragon/dotfiles/.local/bin/fprintd-watchdog`, `hosts/goldendragon/dotfiles/.config/systemd/user/*`, `session-shell.manifest` | partial overlap | chezmoi                                                                                    | remove obsolete script-oriented install path after real-host verification                                                                     |
-| hyprlock PAM base path                            | `packages/hyprland/hyprlock.pam`, `scripts/install/setup/pam-hyprlock.sh`                                                                              | `infra/ansible/roles/fingerprint/tasks/configure.yml` for fingerprint hosts                                         | partial overlap  | Ansible for managed `/etc/pam.d/hyprlock`                                                  | define one policy for non-fingerprint and fingerprint hosts, then retire shell installers                                                     |
+| hyprlock PAM base path                            | `packages/hyprland/hyprlock.pam`, `scripts/install/setup/pam-hyprlock.sh`                                                                              | distro or existing host PAM policy                                                                                  | unqualified      | existing host/distro policy preserved                                                       | qualify ordinary password PAM without overwriting unknown policy                                                                               |
 | Hyprland session packages                         | `scripts/install/install-deps.sh`, `scripts/install/deps.manifest.toml`                                                                                | `infra/ansible/roles/hyprland/*`, `infra/ansible/roles/packages/*`                                                  | partial overlap  | Ansible `hyprland` + `packages`                                                            | stop using installer package paths for Ansible-managed hosts                                                                                  |
 | Hyprland user-state rendering                     | Stow of `packages/hyprland/**`, host dotfiles under `hosts/<host>/dotfiles/**`                                                                         | `infra/chezmoi/manifests/*.manifest`, `infra/chezmoi/bin/chezmoi-sync`                                              | migration seam   | chezmoi                                                                                    | finish manifest expansion and prove current sync/apply convergence                                                                            |
 | theme-generated user files                        | `scripts/theme-manager/*` writes runtime state under `$HOME`                                                                                           | chezmoi manifests are beginning to own adjacent trees                                                               | migration seam   | split by concern: chezmoi for static user files, theme-manager for runtime-generated state | document every runtime-generated exception and either keep it runtime-owned or move generation into the new model                             |
 | NVIDIA kernel and module state                    | `scripts/install/system-config.sh`, `hosts/goldendragon/etc/modprobe.d/*`                                                                              | `infra/ansible/roles/nvidia/*`                                                                                      | partial overlap  | Ansible `nvidia` role                                                                      | keep host tree as payload source, not runtime writer                                                                                          |
-| AMD GPU kernel, module, polkit, and service state | `scripts/install/system-config.sh`, `hosts/dragon/etc/**`, `hosts/firedragon/etc/**`                                                                   | `infra/ansible/roles/amd_gpu/*`                                                                                     | partial overlap  | Ansible `amd_gpu` role                                                                     | keep host tree as payload source, not runtime writer                                                                                          |
+| AMD GPU kernel, module, polkit, and service state | `scripts/install/system-config.sh`, `hosts/dragon/etc/**`, `hosts/firedragon/etc/**`                                                                   | `infra/ansible/roles/amd_gpu/*`                                                                                     | partial overlap  | Ansible `amd_gpu` role                                                                     | Firedragon's explicit CoreCtrl owner is implemented in source; existing rules and Stow links require separate cutover. See `roles/amd_gpu/README.md`; native qualification remains open. |
 | Intel GPU kernel and module state                 | `scripts/install/system-config.sh`                                                                                                                     | `infra/ansible/roles/intel_gpu/*`                                                                                   | resolved         | Ansible `intel_gpu` role                                                                   | validate on goldendragon hardware                                                                                                             |
 | laptop power policy                               | `scripts/install/setup/power-management.sh`, host TLP config under `hosts/*/etc/tlp.d/*`                                                               | `infra/ansible/roles/tlp/*`, `infra/ansible/roles/tlp/files/hosts/*`                                                | partial overlap  | Ansible `tlp` role                                                                         | retire shell-side service toggles for managed hosts and eventually delete or archive the legacy reference copy                                |
 | resolved DNS drop-ins                             | legacy host-tree DNS copies                                                                                                                            | `infra/ansible/roles/resolved/*`, `infra/ansible/roles/resolved/files/hosts/*`                                      | **resolved**     | Ansible `resolved` role                                                                    | keep DNS payloads role-local; do not reintroduce host-tree runtime sources                                                                    |
-| OpenFortiVPN units and helper                     | `hosts/goldendragon/etc/systemd/system/openfortivpn*.service`, `hosts/goldendragon/dotfiles/.local/bin/avular-vpn-dns`                                 | `infra/ansible/roles/openfortivpn/*`, `infra/ansible/roles/openfortivpn/files/hosts/goldendragon/*`                 | partial overlap  | Ansible `openfortivpn` role                                                                | stop treating host files as a live source and eventually delete or archive the legacy reference copy                                          |
-| NetBird capability                                | legacy host setup NetBird paths                                                                                                                        | `infra/ansible/roles/netbird/*`                                                                                     | partial overlap  | Ansible `netbird` role                                                                     | retire host setup logic and finish any host-specific DNS or routing parity that still lives outside the role                                  |
 | declared system service enablement                | `scripts/install/setup/system-services.sh`, `hosts/<host>/setup.sh`                                                                                    | owning Ansible roles (`iwd`, `networkmanager`, `acpi_wakeup`, `power_sleep`, `asus_laptop`, `tlp`, `resolved`, …)    | partial overlap  | owning Ansible role                                                                        | do not port legacy opportunistic service detection; add explicit capabilities before owning generic Bluetooth, CUPS, Docker, or power-profile services |
 | timezone policy                                   | `scripts/install/first-run.sh`                                                                                                                         | `infra/ansible/roles/base/tasks/configure.yml`                                                                      | partial overlap  | Ansible `base` role                                                                        | set real per-host timezone vars and stop relying on first-run mutation for managed hosts                                                      |
 | secrets flow                                      | `scripts/utilities/secrets.sh`, `install.sh` secrets setup                                                                                             | no new-system replacement yet                                                                                       | migration seam   | explicit product decision required                                                         | choose out-of-band secrets, Ansible Vault, or chezmoi-backed secret rendering and document it                                                 |
@@ -221,11 +216,10 @@ These still need a hard decision before the repo can claim a full pivot:
 - whether PipeWire host audio drop-ins are system-owned by Ansible or intentionally left outside the parity target
 - whether `battery-status` and similar host helper binaries are chezmoi-owned user state or intentionally retired
 - whether generic desktop service enablement for Bluetooth, CUPS, Docker, and non-TLP `power-profiles-daemon` should become explicit inventory capabilities
-- whether user systemd enablement from `scripts/install/setup/user-services.sh` becomes chezmoi-owned user state or remains runtime/user-session setup outside Ansible
-- whether secure boot, NetBird, AIO cooler, ASUS laptop behavior, and other host-specific capabilities become first-class roles or remain documented exceptions
+- whether secure boot, AIO cooler, ASUS laptop behavior, and other host-specific capabilities become first-class roles or remain documented exceptions
 - whether secrets stay outside the new control plane or become a first-class part of it
 
-## Pivot plan to reach 100% ownership clarity
+## Historical pivot proposal (superseded)
 
 The repo is not fully pivoted while unreferenced legacy host-tree payloads or shell writers remain ambiguous.
 
@@ -238,20 +232,15 @@ The repo is fully pivoted only when:
 
 No real-host validation or bringup is allowed before that standard is met for the relevant host and its required capabilities.
 
-### Required pivot stages
+### Proposed pivot stages at the time
 
-#### Stage 1. Stop dual writers
+#### Stage 1. Dual-writer findings
 
-- stop `install.sh`, `scripts/install/*`, and `hosts/<host>/setup.sh` from mutating any path already claimed by an Ansible role
-- stop system Stow from owning `sddm`, `polkit`, or any other `/etc` concern that now belongs to Ansible
-- stop Stow from owning any `$HOME` subtree once it has been cut over to chezmoi on a managed host
-
-Current progress:
-
-- `install.sh` now supports explicit control-plane gating through `DOTFILES_SYSTEM_OWNER=ansible` and `DOTFILES_USER_OWNER=chezmoi`
-- the legacy system writers now skip when `DOTFILES_SYSTEM_OWNER=ansible`: system Stow, host `setup.sh`, legacy SDDM theme writes, `scripts/install/system-config.sh`, and setup-orchestration power/service scripts
-- the legacy user writers now skip when `DOTFILES_USER_OWNER=chezmoi`: package Stow, host-dotfile Stow, and the Hyprland restow path inside `scripts/install/setup/user-services.sh`
-- this is an execution gate, not full retirement yet: the legacy sources still exist and broader parity validation still needs to prove the managed path without fallback
+The old ownership switches suppressed some shell and Stow writes without
+removing the writers. The hard cut superseded that gating. [Managed
+Hyprland](../../infra/ansible/roles/hyprland/README.md#retained-outcomes-and-cutover-boundary)
+owns workspace and monitor activation at compositor startup. Source removal
+does not change installed units or preferences.
 
 #### Stage 2. Stop sourcing runtime files from legacy host trees
 
@@ -262,7 +251,7 @@ Current progress:
 Current progress:
 
 - `resolved`, `v4l2loopback`, `iwd`, and `networkmanager` now source their Batch-2/3 managed payloads from role-local `files/` paths
-- `fingerprint`, `tlp`, `openfortivpn`, `nvidia`, `amd_gpu`, `power_sleep`, and `acpi_wakeup` have explicit Ansible runtime owners, but still source some managed payloads from legacy host trees
+- `fingerprint`, `tlp`, `nvidia`, `amd_gpu`, `power_sleep`, and `acpi_wakeup` have explicit Ansible runtime owners, but still source some managed payloads from legacy host trees
 - moving the remaining role-owned payloads into role-local `files/` or `templates/` remains required before calling those concerns fully pivoted under the definition below
 
 Batch-9 progress:
@@ -283,7 +272,6 @@ Batch-12 progress:
 
 #### Stage 3. Close capability gaps
 
-- finish real-host parity verification for the `netbird` role
 - add explicit owners for secure boot and remaining laptop/runtime PM surfaces if they are part of parity
 - decide and implement ownership for fingerprint watchdog and other still-unowned host behavior
 
@@ -383,7 +371,6 @@ Roles currently applied to `dragon`:
 - `amd_gpu`
 - `aio-cooler`
 - `resolved`
-- `netbird`
 - `v4l2loopback`
 - `power_sleep`
 
@@ -397,8 +384,11 @@ Chezmoi:
 - resolved DNS via `roles/resolved` and role-local `roles/resolved/files/hosts/dragon/`
 - AMD GPU core role coverage via `roles/amd_gpu`
 - CoreCtrl polkit rule copied from legacy root by `roles/amd_gpu`
-- AIO cooler services and resume hook via `roles/aio-cooler`
-- v4l2loopback pending AUR package plus role-local modprobe and modules-load state via `roles/packages` and `roles/v4l2loopback`
+- AIO cooler role retains historical service and resume-hook sources, but
+  selection is blocked until a device-specific owner and cooling policy are admitted.
+- Optional v4l2loopback now selects the Arch Extra DKMS package and role-local
+  module options under explicit kernel/firmware preflight; automatic module
+  loading is not selected and native qualification remains open.
 - `etc/systemd/logind.conf.d/dragon-power.conf` via `roles/power_sleep`
 - `etc/systemd/sleep.conf.d/dragon-sleep.conf` via `roles/power_sleep`
 - desktop user account and admin group via `roles/users`
@@ -407,13 +397,11 @@ Chezmoi:
 ### Missing or only partially represented
 
 - PipeWire host audio drop-ins under `hosts/dragon/pipewire/`
-- live NetBird convergence proof on `dragon`
 - generic desktop service enablement from `system-services.sh` still needs explicit capability decisions for Bluetooth, CUPS, Docker, and `power-profiles-daemon`
 
 ### `dragon` parity checklist
 
 - decide whether PipeWire host audio stays script-owned or moves to chezmoi
-- verify the `netbird` role against real Dragon behavior; legacy setup now skips NetBird
 - decide whether generic desktop services become explicit role-owned capabilities for `dragon`
 
 ## `firedragon`
@@ -477,7 +465,6 @@ Roles currently applied to `firedragon`:
 - `asus_laptop`
 - `hibernation`
 - `resolved`
-- `netbird`
 
 Chezmoi:
 
@@ -500,23 +487,20 @@ Chezmoi:
 - `etc/modules-load.d/asus.conf` via `roles/asus_laptop`
 - `etc/udev/rules.d/90-asus-kbd-backlight.rules` via `roles/asus_laptop`
 - ASUS ACPI kernel parameters via `roles/asus_laptop`
-- firedragon laptop package parity from `setup_firedragon_packages()` via manifest-backed `roles/packages`
+- firedragon laptop package inputs via manifest-backed `roles/packages`; optional legacy extras still need disposition
 - ASUS platform services via `roles/asus_laptop`
 - hibernation and swap/resume plumbing from `enable-sleep-hibernate.sh` via `roles/hibernation`
 - `etc/systemd/resolved.conf.d/dns.conf` via `roles/resolved` and role-local `roles/resolved/files/hosts/firedragon/`
-- NetBird installation and service ownership via `roles/netbird`
 - Hyprland and SDDM session substrate via `roles/hyprland` and `roles/sddm`
 
 ### Missing or only partially represented
 
-- NetBird DNS integration behavior beyond the dispatcher/resolved edge stack
 - generic CUPS and Docker service enablement from `system-services.sh` still needs explicit capability decisions
 - user `kbd-backlight` helper still lives outside chezmoi and explicit user-state ownership
 
 ### `firedragon` parity checklist
 
 - keep `roles/packages`, `roles/amd_gpu`, and `roles/asus_laptop` aligned with the firedragon package contract
-- preserve firedragon DNS integration behavior around NetBird while retiring the legacy installer path
 - keep the retired ACPI repair stubs reference-only while validating the Ansible-owned behavior through the disposable firedragon probe
 - decide whether generic desktop services become explicit role-owned capabilities for `firedragon`
 - decide whether `kbd-backlight` becomes chezmoi-owned user state or is intentionally retired
@@ -534,10 +518,8 @@ Host-specific sources:
 - `hosts/goldendragon/docs/FINGERPRINT.md`
 - `hosts/goldendragon/docs/SECURE_BOOT.md`
 - `hosts/goldendragon/docs/SHUTDOWN_REBOOT_ISSUE.md`
-- `hosts/goldendragon/dotfiles/.config/waybar-hosts/goldendragon/vpn-enabled`
 - `hosts/goldendragon/dotfiles/.config/zsh/functions/goldendragon.zsh`
 - `hosts/goldendragon/dotfiles/.config/zsh/hosts/goldendragon.zsh`
-- `hosts/goldendragon/dotfiles/.local/bin/avular-vpn-dns`
 - `hosts/goldendragon/etc/acpi/disable-wakeup.sh`
 - `hosts/goldendragon/etc/modprobe.d/nvidia.conf`
 - `hosts/goldendragon/etc/modprobe.d/nvidia-drm.conf`
@@ -546,8 +528,6 @@ Host-specific sources:
 - `hosts/goldendragon/etc/systemd/logind.conf.d/10-goldendragon-lid.conf`
 - `hosts/goldendragon/etc/systemd/sleep.conf.d/10-goldendragon-sleep.conf`
 - `hosts/goldendragon/etc/systemd/system/disable-acpi-wakeup.service`
-- `hosts/goldendragon/etc/systemd/system/openfortivpn-cleanup.service`
-- `hosts/goldendragon/etc/systemd/system/openfortivpn.service`
 - `hosts/goldendragon/etc/systemd/system-sleep/99-fprintd-reset.sh`
 - `hosts/goldendragon/etc/systemd/user/fprintd-watchdog.service`
 - `hosts/goldendragon/etc/systemd/user/fprintd-watchdog.timer`
@@ -579,7 +559,6 @@ Roles currently applied to `goldendragon`:
 - `tlp`
 - `resolved`
 - `intel_gpu`
-- `openfortivpn`
 - `v4l2loopback`
 - `power_sleep`
 - `iwd`
@@ -588,7 +567,6 @@ Roles currently applied to `goldendragon`:
 
 Chezmoi:
 
-- current manifests can include `hosts/goldendragon/dotfiles/.config/waybar-hosts/goldendragon/`
 - host zsh overlays are now covered by `session-zsh.manifest`
 
 ### Already covered or strongly represented
@@ -599,10 +577,11 @@ Chezmoi:
 - `nvidia-drm.modeset=1` kernel parameter via `roles/nvidia`
 - fingerprint udev and PAM behavior via `roles/fingerprint`
 - `etc/pam.d/hyprlock` via `roles/fingerprint`
-- OpenFortiVPN service units and `/usr/local/bin/avular-vpn-dns` via `roles/openfortivpn`
 - `etc/modprobe.d/v4l2loopback.conf` via role-local `roles/v4l2loopback/files/`
-- `etc/modules-load.d/v4l2loopback.conf` via role-local `roles/v4l2loopback/files/`
-- `v4l2loopback-dkms` pending AUR package via manifest-backed `roles/packages`
+- The former role-local boot-time v4l2loopback module-load file is no longer
+  selected automatically. Existing target files are not removed.
+- `v4l2loopback-dkms` is selected from Arch Extra for an explicit capability,
+  subject to native kernel/headers and firmware preflight; qualification remains open.
 - `etc/systemd/logind.conf.d/10-goldendragon-lid.conf` via `roles/power_sleep`
 - `etc/systemd/sleep.conf.d/10-goldendragon-sleep.conf` via `roles/power_sleep`
 - `acpid.service` and `thermald.service` via `roles/power_sleep`
@@ -621,7 +600,6 @@ Chezmoi:
 
 - user `fprintd-watchdog` timer/service/binary
 - `~/.local/bin/battery-status` behavior created by legacy `setup.sh`
-- exact Waybar VPN marker lifecycle for `vpn-enabled`
 - secure-boot bringup path is still script-oriented and currently path-fragile
 - generic Bluetooth, CUPS, Docker, and non-TLP `power-profiles-daemon` service enablement from `system-services.sh` still needs explicit capability decisions
 
@@ -629,7 +607,6 @@ Chezmoi:
 
 - add fingerprint watchdog ownership to the new architecture
 - decide where `battery-status` lives in the new model
-- add explicit management or validation for the Waybar VPN marker
 - fix the secure-boot script entrypoint so it matches the actual repo path
 - decide whether generic desktop services become explicit role-owned capabilities for `goldendragon`
 
@@ -665,7 +642,6 @@ Roles currently applied to `microdragon`:
 - `base`
 - `packages`
 - `users`
-- `netbird`
 
 Chezmoi:
 
@@ -681,25 +657,19 @@ Chezmoi:
 
 ### Missing or only partially represented
 
-- NetBird parity verification on Debian beyond the new role contract
 - any host-specific user-state
-- legacy Debian setup mismatch has been superseded by the Ansible `netbird` role, but still needs real-host proof
 
 ### `microdragon` parity checklist
 
-- verify the new `netbird` role against real Debian behavior on `microdragon`
-- keep legacy setup's NetBird skip until the setup script is fully retired
 - decide whether `microdragon` should gain a `.traits` file and/or host dotfiles source
 
-## Cross-host implementation checklist
+## Historical cross-host implementation checklist
 
-This is the minimum shared backlog to achieve true 1:1 parity claims.
+This was a proposed backlog, not the current closure gate.
 
 - reconcile package truth between `scripts/install/deps.manifest.toml` and `infra/ansible/roles/packages/vars/main.yml`
 - expand chezmoi manifests beyond the current session slices for remaining host-specific user state outside zsh
-- stop legacy shell and Stow paths from writing concerns already claimed by Ansible or chezmoi
 - finish moving remaining role-owned file sources out of `hosts/<host>/etc/` and into role-local `files/` or `templates/`
-- decide which remaining `hosts/<host>/setup.sh` responsibilities are intentionally staying legacy and which must be ported now
 - port unmanaged host `/etc` overlays into explicit role ownership where parity is required
 - add parity-oriented validation that proves full host bringup through the new architecture, not only syntax and VM slice tests
 

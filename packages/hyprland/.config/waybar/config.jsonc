@@ -86,10 +86,9 @@
   "custom/session": {
     "format": "",
     "tooltip": true,
-    "tooltip-format": "Left: power menu | Middle: rerun autostart | Right: settings",
+    "tooltip-format": "Left: power menu | Right: settings",
     "on-click": "\"$HOME/.local/bin/power-menu\"",
-    "on-click-middle": "bash -lc '$HOME/dotfiles/scripts/theme-manager/restart-autostart'",
-    "on-click-right": "kitty --class=Dragon --title=Dragon -e dragon-cli-shell"
+    "on-click-right": "kitty --class=Dragon --title=Dragon -e dragon-cli"
   },
   "custom/keyboard": {
     "format": "{}",
@@ -97,8 +96,7 @@
     "exec": "\"$HOME/.local/bin/keyboard-layout\" status",
     "interval": 1,
     "tooltip": true,
-    "on-click": "\"$HOME/.local/bin/keyboard-layout\" switch",
-    "signal": 12
+    "on-click": "\"$HOME/.local/bin/keyboard-layout\" switch"
   },
   "custom/notifications": {
     "tooltip": true,
@@ -115,22 +113,6 @@
     },
     "escape": true
   },
-  "custom/vpn": {
-    "format": "{icon}",
-    "return-type": "json",
-    "exec": "bash -lc 'bash $HOME/dotfiles/scripts/utilities/openfortivpn-waybar status'",
-    "interval": 5,
-    "tooltip": true,
-    "format-icons": {
-      "connected": "",
-      "connecting": "",
-      "disconnected": "",
-      "error": ""
-    },
-    "on-click": "bash -lc 'bash $HOME/dotfiles/scripts/utilities/openfortivpn-waybar toggle'",
-    "on-click-middle": "bash -lc 'bash $HOME/dotfiles/scripts/utilities/openfortivpn-waybar connect'",
-    "on-click-right": "bash -lc 'bash $HOME/dotfiles/scripts/utilities/openfortivpn-waybar disconnect'"
-  },
   "cpu": {
     "interval": 5,
     "format": "󰍛",
@@ -139,8 +121,7 @@
   "clock": {
     "format": "{:%A %H:%M}",
     "format-alt": "{:%d %B W%V %Y}",
-    "tooltip": false,
-    "on-click-right": "~/.local/share/dragon/bin/dragon-cmd-tzupdate"
+    "tooltip": false
   },
   "battery": {
     "format": "{capacity}% {icon}",
@@ -215,8 +196,7 @@
     "modules": [
       "custom/expand-icon",
       "tray",
-      "wlr/taskbar",
-      "custom/vpn"
+      "wlr/taskbar"
     ]
   },
   "custom/expand-icon": {

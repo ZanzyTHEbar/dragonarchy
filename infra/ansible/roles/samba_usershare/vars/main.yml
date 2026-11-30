@@ -1,0 +1,11 @@
+---
+# Native providers from the canonical nemo_share manifest group, not unit probes
+# or runtime fallback names. The packages role alone installs these providers.
+samba_usershare_platforms:
+  arch:
+    packages: [nemo-share, samba]
+    unit: smb.service
+  debian:
+    packages: [cifs-utils, gvfs-backends, nemo-share, samba]
+    unit: smbd.service
+samba_usershare_platform: "{{ samba_usershare_platforms[host_platform_family] }}"

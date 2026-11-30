@@ -1,0 +1,22 @@
+---
+packages_bibata_version: '2.0.7'
+packages_bibata_url: https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata.tar.xz
+# Release API 160991862 lists the official asset (174410193) but has no digest.
+# Checksum provenance: archlinux/aur PKGBUILD 2.0.7-1 at
+# 5d418e2c328f988b0b5c4fc51e6ca9619bfda293 (bibata-cursor-theme-bin).
+packages_bibata_sha256: 172e33c4ae415278384dcecc7d1a9b7a024266bc944bc751fd86532be1cc6251
+packages_bibata_root: /usr/local/share/dragon-bibata/2.0.7
+# Actual upstream v2.0.7 Xcursor variants, including the retained normal six.
+packages_bibata_themes:
+  - Bibata-Modern-Amber
+  - Bibata-Modern-Classic
+  - Bibata-Modern-Ice
+  - Bibata-Original-Amber
+  - Bibata-Original-Classic
+  - Bibata-Original-Ice
+  - Bibata-Modern-Amber-Right
+  - Bibata-Modern-Classic-Right
+  - Bibata-Modern-Ice-Right
+  - Bibata-Original-Amber-Right
+  - Bibata-Original-Classic-Right
+  - Bibata-Original-Ice-Right

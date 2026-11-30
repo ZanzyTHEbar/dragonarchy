@@ -1,13 +1,10 @@
--- Existing installed owners only; no checkout commands or compatibility dispatch.
+-- The output owner pins the compositor's lifetime (including crashes), so no
+-- asynchronous shutdown command can arrive late and stop a replacement.
+for _, event in ipairs({"monitor.added", "monitor.removed"}) do
+    hl.on(event, function()
+        hl.exec_cmd('"$HOME/.local/bin/dragon-session-outputs" hotplug')
+    end)
+end
 hl.on("hyprland.start", function()
-    hl.exec_cmd('"$HOME/.local/bin/dragon-launcher-session"')
-    hl.exec_cmd('uwsm app -- "$HOME/.local/bin/theme-bg-apply"')
-    hl.exec_cmd("uwsm app -- waybar")
-    hl.exec_cmd("uwsm app -- fcitx5")
-    hl.exec_cmd("uwsm app -- swaync")
-    hl.exec_cmd("uwsm app -- swayosd-server")
-    hl.exec_cmd("/usr/bin/gnome-keyring-daemon --start --components=pkcs11,secrets,ssh")
-    hl.exec_cmd("nm-applet --indicator")
-    hl.exec_cmd("udiskie --tray --notify --automount")
-    hl.exec_cmd([[bash -lc 'if command -v wob >/dev/null 2>&1; then rm -f "/tmp/$HYPRLAND_INSTANCE_SIGNATURE.wob"; mkfifo -m 600 "/tmp/$HYPRLAND_INSTANCE_SIGNATURE.wob"; tail -f "/tmp/$HYPRLAND_INSTANCE_SIGNATURE.wob" | wob & disown; fi']])
+    hl.exec_cmd('"$HOME/.local/bin/dragon-desktop-session" start')
 end)

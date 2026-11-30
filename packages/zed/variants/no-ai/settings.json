@@ -1,0 +1,40 @@
+{
+  "disable_ai": true,
+  "show_edit_predictions": false,
+  "project_panel": { "dock": "left" },
+  "outline_panel": { "dock": "left" },
+  "collaboration_panel": { "dock": "left" },
+  "git_panel": { "dock": "left" },
+  "base_keymap": "VSCode",
+  "sticky_scroll": { "enabled": true },
+  "gutter": { "line_numbers": true },
+  "file_types": {
+    "json": ["*.json.liquid"],
+    "markdown": ["*.md.liquid", "*.rmd"],
+    "yaml": ["*.yaml.liquid"],
+    "liquid-javascript": ["*.js.liquid"],
+    "liquid-css": ["*.css.liquid"],
+    "rmd": ["*.Rmd"],
+    "liquid-scss": ["*.scss.liquid"]
+  },
+  "colorize_brackets": true,
+  "auto_indent_on_paste": true,
+  "linked_edits": true,
+  "vim_mode": true,
+  "autosave": { "after_delay": { "milliseconds": 1000 } },
+  "icon_theme": {
+    "mode": "dark",
+    "light": "Material Icon Theme",
+    "dark": "Material Icon Theme"
+  },
+  "telemetry": { "metrics": false, "diagnostics": false },
+  "ui_font_size": 16,
+  "buffer_font_size": 16,
+  "ui_font_family": "CaskaydiaMono Nerd Font",
+  "buffer_font_family": "CaskaydiaMono Nerd Font",
+  "terminal": {
+    "cursor_shape": "underline",
+    "font_family": "CaskaydiaMono Nerd Font"
+  },
+  "theme": { "mode": "dark", "light": "Nord Light", "dark": "Nord Dark" }
+}

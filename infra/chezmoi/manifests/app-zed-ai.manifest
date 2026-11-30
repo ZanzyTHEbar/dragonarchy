@@ -1,0 +1,2 @@
+# mode|source|dest
+required|packages/zed/variants/ai|dot_config/zed

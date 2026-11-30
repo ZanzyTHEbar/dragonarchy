@@ -1,0 +1,7 @@
+#!/bin/sh
+# Numeric feedback only. Renderer ownership belongs to the compositor.
+if [ "$#" -ne 1 ]; then
+    printf '%s\n' 'Usage: dragon-wob VALUE' >&2
+    exit 2
+fi
+exec "$HOME/.local/bin/dragon-session-outputs" wob-show "$1"

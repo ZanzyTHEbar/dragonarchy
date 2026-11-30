@@ -3,32 +3,51 @@
   ansible.builtin.assert:
     that:
       - resolved_enabled | bool
-      - "'resolved' in group_names"
+      - host_capabilities is defined
+      - "'resolved' in host_capabilities"
       - resolved_service_name is defined
-      - resolved_config_path is defined
-      - resolved_managed_paths_by_host is defined
-      - inventory_hostname in resolved_managed_paths_by_host
+      - resolved_managed_paths | type_debug == 'list'
+      - resolved_managed_paths | length > 0
     fail_msg: >-
       Host '{{ inventory_hostname }}' does not satisfy the resolved tranche-5 contract.
 
-- name: Set resolved managed paths
-  ansible.builtin.set_fact:
-    resolved_managed_paths: "{{ resolved_managed_paths_by_host[inventory_hostname] }}"
+- name: Validate declared resolved payload entries
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.src is defined
+      - item.src is string
+      - item.src is match('^/')
+      - item.dest is defined
+      - item.dest is string
+      - item.dest is match('^/etc/systemd/resolved[.]conf[.]d/[A-Za-z0-9][A-Za-z0-9_.-]*[.]conf$')
+      - item.mode is defined
+      - item.mode is string
+      - item.mode is match('^0[0-7]{3}$')
+    fail_msg: "Each resolved payload requires an absolute source, resolved drop-in destination and quoted mode."
+  loop: "{{ resolved_managed_paths }}"
 
-- name: Check resolved role-local payload sources
+- name: Reject duplicate resolved destinations
+  ansible.builtin.assert:
+    that:
+      - resolved_managed_paths | map(attribute='dest') | unique | list | length == resolved_managed_paths | length
+    fail_msg: "Resolved payload destinations must be unique."
+
+- name: Check declared resolved payload sources
   ansible.builtin.stat:
     path: "{{ item.src }}"
+    follow: true
   delegate_to: localhost
   become: false
   changed_when: false
   loop: "{{ resolved_managed_paths }}"
   register: resolved_source_files
 
-- name: Assert resolved role-local payload sources exist
+- name: Assert declared resolved payload sources are files
   ansible.builtin.assert:
     that:
-      - item.stat.exists
+      - item.stat.isreg | default(false)
     fail_msg: >-
-      Host '{{ inventory_hostname }}' is missing resolved role-local payload source
+      Host '{{ inventory_hostname }}' is missing resolved payload file
       '{{ item.item.src }}'.
   loop: "{{ resolved_source_files.results }}"

@@ -1,15 +1,41 @@
 """Validate manifests and plan native chezmoi source entries without mutation."""
 
 import fnmatch
+import hashlib
 import os
 from pathlib import Path
 import re
 import stat
+import struct
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def require_checkout_attrs(source, kind, label):
+    """Permit normalizable checkout POSIX ACLs, never propagate them."""
+    is_fd = isinstance(source, int)
+    attrs = os.listxattr(source) if is_fd else os.listxattr(source, follow_symlinks=False)
+    allowed = {'system.posix_acl_access'} if kind == 'regular' else (
+        {'system.posix_acl_access', 'system.posix_acl_default'} if kind == 'directory' else set())
+    require(set(attrs) <= allowed, f'Unsupported checkout ACL/xattrs: {label!r}')
+    if 'system.posix_acl_access' in attrs:
+        data = (os.getxattr(source, 'system.posix_acl_access') if is_fd else
+                os.getxattr(source, 'system.posix_acl_access', follow_symlinks=False))
+        require(len(data) >= 4 and (len(data) - 4) % 8 == 0
+                and struct.unpack_from('<I', data)[0] == 2,
+                f'Unsupported checkout ACL encoding: {label!r}')
+        entries = [struct.unpack_from('<HHI', data, offset) for offset in range(4, len(data), 8)]
+        group = [perm for tag, perm, _ in entries if tag == 4]
+        mask = [perm for tag, perm, _ in entries if tag == 16]
+        info = os.fstat(source) if is_fd else os.stat(source, follow_symlinks=False)
+        # st_mode's group bits describe the ACL mask, not necessarily the
+        # owning group. Dropping such an ACL must not grant that group access.
+        require(len(group) == len(mask) == 1 and mask[0] == (info.st_mode >> 3) & 7
+                and group[0] & mask[0] == mask[0],
+                f'Checkout ACL cannot be stripped without widening group access: {label!r}')
 
 
 def relative(value, kind):
@@ -41,12 +67,14 @@ def source_root(value):
 SCRIPT_PAYLOADS = frozenset({
     'scripts/theme-manager/screenshot',
     'scripts/theme-manager/screenrecord',
-    'scripts/theme-manager/toggle-idle',
-    'scripts/theme-manager/idle-status',
+    'scripts/theme-manager/font-menu',
+    'scripts/theme-manager/cursors/cursor-menu',
+    'scripts/hardware/thermal-profile-cycle',
+    'scripts/hardware/battery-monitor',
+    'scripts/hardware/power-saving-mode',
     'scripts/theme-manager/power-menu',
     'scripts/theme-manager/lib/live.py',
     'scripts/theme-manager/lib/wallpaper-utils.sh',
-    'scripts/theme-manager/wallpaper-run',
     'scripts/theme-manager/wallpaper-apply',
     'scripts/theme-manager/wayle-theme-apply',
     'scripts/theme-manager/theme-apply',
@@ -66,22 +94,107 @@ SCRIPT_PAYLOADS = frozenset({
     'scripts/theme-manager/generate-kitty-themes',
     'scripts/theme-manager/generate-gtk-themes',
     'scripts/theme-manager/generate-btop-themes',
-    'scripts/theme-manager/generate-swaync-themes',
     'scripts/theme-manager/generate-clipse-themes',
     'scripts/theme-manager/generate-walker-themes',
+    'scripts/theme-manager/generate-pleamar-themes',
     'scripts/theme-manager/keybindings-menu',
     'scripts/theme-manager/lib/theme-utils.sh',
     'scripts/walker/walker-clipboard',
-    'scripts/walker/restart-walker.sh',
-    'scripts/theme-manager/restart-walker-elephant',
     'scripts/utilities/clipboard-menu',
     'scripts/utilities/clipse-wrapper',
     'scripts/utilities/launch-clipse.sh',
     'scripts/utilities/keyboard-layout',
+    'scripts/utilities/web-apps',
+    'scripts/utilities/moonlight-media',
     'scripts/hardware/disk-usage',
     'scripts/hardware/thermals',
     'scripts/theme-manager/dynamic-monitors',
 })
+
+# Remote entrypoint import closure. Keep this explicit: unrelated local Python
+# files, including untracked files and symlinks, are never transport inputs.
+REMOTE_COMPONENTS = (
+    'infra/chezmoi/bin/chezmoi-sync',
+    'infra/chezmoi/lib/sync_manifest.py', 'infra/chezmoi/lib/sync_engine.py',
+    'infra/chezmoi/lib/host_selection.py', 'infra/chezmoi/lib/guarded_apply.py',
+    'infra/chezmoi/lib/fastfetch_publish.py',
+    'scripts/lib/target-tuple.py',
+)
+
+
+def bundle_paths(repo, manifests, entries):
+    paths = {str(path.relative_to(repo)) for path in manifests}
+    paths.update(str(path.relative_to(repo)) for path, _ in entries.values())
+    paths.update(REMOTE_COMPONENTS)
+    paths.add('infra/chezmoi/host-selection.json')
+    for path in tuple(paths):
+        parts = path.split('/')
+        paths.update('/'.join(parts[:index]) for index in range(1, len(parts)))
+    return paths
+
+
+def capture_bundle_inventory(repo, expected):
+    """Inspect exactly the allowlisted names without following bundle links."""
+    found = set()
+    records = []
+
+    def signature(info):
+        return tuple(getattr(info, 'st_' + field) for field in
+                     ('dev', 'ino', 'mode', 'uid', 'gid', 'nlink', 'size', 'mtime_ns', 'ctime_ns'))
+
+    def walk(fd, prefix=''):
+        with os.scandir(fd) as scan:
+            names = sorted((item.name for item in scan), key=os.fsencode)
+        for name in names:
+            rel = prefix + '/' + name if prefix else name
+            require(rel in expected, 'Unknown bundle artifact; retain and inspect')
+            before = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            item = {'path': rel, 'mode': stat.S_IMODE(before.st_mode)}
+            if stat.S_ISLNK(before.st_mode):
+                require(not os.listxattr(repo / rel, follow_symlinks=False),
+                        'Bundle symlink ACLs/xattrs unsupported')
+                item.update(kind='symlink', link=os.readlink(name, dir_fd=fd))
+            else:
+                require(stat.S_ISDIR(before.st_mode) or stat.S_ISREG(before.st_mode),
+                        'Unsupported bundle artifact')
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME
+                if stat.S_ISDIR(before.st_mode):
+                    flags |= os.O_DIRECTORY
+                child = os.open(name, flags, dir_fd=fd)
+                try:
+                    require(signature(before) == signature(os.fstat(child)) and not os.listxattr(child),
+                            'Bundle artifact metadata changed or is unsupported')
+                    if stat.S_ISDIR(before.st_mode):
+                        item['kind'] = 'directory'
+                    else:
+                        require(stat.S_ISREG(before.st_mode), 'Unsupported bundle artifact')
+                        checksum = hashlib.sha256()
+                        while block := os.read(child, 1024 * 1024):
+                            checksum.update(block)
+                        item.update(kind='regular', sha256=checksum.hexdigest())
+                    found.add(rel)
+                    records.append(item)
+                    if stat.S_ISDIR(before.st_mode):
+                        walk(child, rel)
+                    require(signature(before) == signature(os.fstat(child)),
+                            'Bundle artifact changed during inspection')
+                finally:
+                    os.close(child)
+                require(signature(before) == signature(os.stat(name, dir_fd=fd, follow_symlinks=False)),
+                        'Bundle artifact changed during inspection')
+                continue
+            require(signature(before) == signature(os.stat(name, dir_fd=fd, follow_symlinks=False)),
+                    'Bundle link changed during inspection')
+            found.add(rel)
+            records.append(item)
+
+    root = os.open(repo, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        walk(root)
+    finally:
+        os.close(root)
+    require(found == expected, 'Missing bundle artifact')
+    return records
 
 
 def allowed_source(source, host):
@@ -90,7 +203,34 @@ def allowed_source(source, host):
         for size in (16, 24, 32, 48, 64, 96, 128, 192, 256, 512)
     }
     return (source.startswith(('packages/', f'hosts/{host}/dotfiles/')) or
-            source in SCRIPT_PAYLOADS or source in dragon_icons)
+            source in SCRIPT_PAYLOADS or source in dragon_icons or source in {
+                'infra/chezmoi/app-state/opencode-enabled',
+                'infra/chezmoi/app-state/opencode-disabled',
+            })
+
+
+def manifest_records(manifest, host):
+    yield from parse_manifest_records(manifest.read_bytes(), manifest, host)
+
+
+def parse_manifest_records(data, manifest, host):
+    # Only literal LF separates records; do not translate or consume CR.
+    for number, line in enumerate(data.decode('utf-8', 'surrogateescape').split('\n'), 1):
+        require('\r' not in line, f'Manifest record contains CR at {manifest}:{number}')
+        if not line or line.startswith('#'):
+            continue
+        fields = line.split('|')
+        require(len(fields) == 3, f'Malformed manifest record at {manifest}:{number}')
+        mode, source, target = (field.replace('__HOST__', host) for field in fields)
+        relative(target, 'destination')
+        if mode == 'exclude':
+            require(not source, f'Exclude source field must be empty at {manifest}:{number}')
+        else:
+            require(mode in ('required', 'optional'), f'Unknown manifest mode: {mode}')
+            relative(source, 'source')
+            require(allowed_source(source, host),
+                    f'Manifest source is outside the allowed roots: {source}')
+        yield mode, source, target
 
 
 def destination(root, rel):
@@ -135,7 +275,10 @@ def direct(name):
 def prefix(path, entry_kind):
     if entry_kind == 'symlink':
         return 'symlink_'
-    info = path.stat()
+    return regular_or_directory_prefix(path.stat(), entry_kind)
+
+
+def regular_or_directory_prefix(info, entry_kind):
     result = 'private_' if info.st_mode & 0o077 == 0 else ''
     if info.st_mode & 0o222 == 0:
         result += 'readonly_'
@@ -177,12 +320,13 @@ ASSIGNMENT = re.compile(
 JSON_SECRET = re.compile(r'"(' + SECRET_KEY + r')"\s*:\s*"[^${"]+"', re.I | re.ASCII)
 
 
-def safe_entry(path, entry_kind, target, root):
+def safe_entry(path, entry_kind, target, root, *, content=None):
     name = path.name.lower()
     unsafe = any(fnmatch.fnmatchcase(name, pattern) for pattern in UNSAFE_NAMES)
     unsafe |= entry_kind == 'directory' and name in UNSAFE_DIRS
     if entry_kind == 'regular':
-        content = path.read_bytes()
+        if content is None:
+            content = path.read_bytes()
         text = content.decode('latin1')
         unsafe |= bool(PRIVATE_KEY.search(content) or JSON_SECRET.search(text))
         unsafe |= any(ASSIGNMENT.search(line) and not re.search(r'^[^:=]*[:=]\s*\$\{\{', line)
@@ -199,23 +343,11 @@ def plan(repo, manifests, host, root):
     records = []
     excludes = set()
     for manifest in manifests:
-        for number, line in enumerate(manifest.read_bytes().decode('utf-8', 'surrogateescape').split('\n'), 1):
-            require('\r' not in line, f'Manifest record contains CR at {manifest}:{number}')
-            if not line or line.startswith('#'):
-                continue
-            fields = line.split('|')
-            require(len(fields) == 3, f'Malformed manifest record at {manifest}:{number}')
-            mode, source, target = (field.replace('__HOST__', host) for field in fields)
-            relative(target, 'destination')
+        for mode, source, target in manifest_records(manifest, host):
             destination(root, target)
             if mode == 'exclude':
-                require(not source, f'Exclude source field must be empty at {manifest}:{number}')
                 excludes.add(normalized(target))
                 continue
-            require(mode in ('required', 'optional'), f'Unknown manifest mode: {mode}')
-            relative(source, 'source')
-            require(allowed_source(source, host),
-                    f'Manifest source is outside the allowed roots: {source}')
             path = repo / source
             directory_chain(path, 'Source path')
             exists = path.exists() or path.is_symlink()
@@ -240,22 +372,24 @@ def plan(repo, manifests, host, root):
 
     entries = {}
 
-    def walk(path, target, logical, include=True):
+    def walk(path, target, logical):
         entry_kind = kind(path)
         destination(root, target)
         if normalized(target) in excludes:
             return
         safe_entry(path, entry_kind, target, root)
-        if include:
-            require(target not in entries, f'Duplicate rendered destination: {target}')
-            entries[target] = (path, entry_kind)
+        require(target not in entries, f'Duplicate rendered destination: {target}')
+        entries[target] = (path, entry_kind)
         if entry_kind == 'directory':
             require(os.access(path, os.R_OK | os.X_OK), f'Directory is not readable/searchable: {path}')
             for child in sorted(path.iterdir()):
-                child_kind = kind(child)
                 child_logical = logical + '/' + child.name
+                # A selected host file replaces this exact package mapping.
+                if child_logical in overrides:
+                    continue
+                child_kind = kind(child)
                 walk(child, target + '/' + prefix(child, child_kind) + encode(child.name),
-                     child_logical, include and child_logical not in overrides)
+                     child_logical)
 
     for _, source, target, entry_kind in records:
         if entry_kind is None:

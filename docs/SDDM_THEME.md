@@ -1,111 +1,63 @@
-# SDDM Theme Management
+# SDDM theme selection
 
-## Overview
+The managed Ansible SDDM role is the only system publisher. The six bundled
+themes are `catppuccin-mocha-sky-sddm`, `chili`, `darkevil`, `flateos`,
+`sugar-dark`, and `sugar-light`.
 
-SDDM themes are managed through a set of scripts that handle installation, selection, and integration with the main theme-switching workflow.
+To use a controller choice, explicitly set the non-secret inventory policy
+`sddm_controller_selection_required: true` for that host. Without that
+opt-in the role uses `sddm_theme` from inventory or its default and does not
+read controller selection state. The selector refuses a host without the opt-in.
 
-## Available Themes
+On the controller, export the same state location for selection **and** every
+subsequent convergence, then choose for an explicit inventory file and host:
 
-Located in `packages/sddm/usr/share/sddm/themes/`:
-
-- **catppuccin-mocha-sky-sddm** (default)
-- **chili**
-- **darkevil**
-- **flateos**
-- **sugar-dark**
-- **sugar-light**
-
-## Installation
-
-### During Setup (`./install.sh`)
-
-SDDM themes are automatically set up during installation when:
-- SDDM is detected on the system
-- The `--no-theme` flag is **not** used
-
-Three modes of theme selection:
-
-1. **CLI argument**: Specify a theme directly
-   ```bash
-   ./install.sh --sddm-theme sugar-dark
-   ```
-
-2. **Interactive selection**: When running interactively with `gum` installed, you'll be prompted to choose a theme
-   ```bash
-   ./install.sh  # Presents a gum chooser menu
-   ```
-
-3. **Automatic default**: If no theme is specified and no theme is already configured, falls back to `catppuccin-mocha-sky-sddm`
-
-Theme validation occurs before applying — if the specified theme doesn't exist, the installer logs available themes and falls back to the default.
-
-### Manual Theme Management
-
-```bash
-# Refresh/update themes from dotfiles to system directory
-./scripts/theme-manager/refresh-sddm
-
-# Change theme interactively (gum chooser)
-./scripts/theme-manager/sddm-menu
-
-# Set a specific theme
-./scripts/theme-manager/sddm-set <theme-name>
-
-# Set theme and restart SDDM immediately
-./scripts/theme-manager/sddm-set <theme-name> --restart
+```sh
+export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+export DRAGONARCHY_SDDM_STATE_HOME="$XDG_STATE_HOME"
+python3 -B scripts/sddm-selection select --inventory /absolute/path/to/hosts.yml --host firedragon
+# Or choose directly:
+python3 -B scripts/sddm-selection select --inventory /absolute/path/to/hosts.yml --host firedragon --theme sugar-dark
 ```
 
-## Theme-Set Integration
+The first command opens a terminal picker. Selection records desired state on
+the controller only and does not run provisioning. It resolves the explicit
+static YAML/JSON inventory with `ansible-inventory`; inventory and local vars
+plugins are controller code and must be trusted. Converge the same
+inventory and host through `./install --host ... --user ...` to apply it. An
+SDDM restart ends current login sessions. `install --update` does not run the
+SDDM role. Neither the installed desktop `dragon-cli` nor desktop theme
+switching writes SDDM configuration.
 
-When you switch your desktop theme using `theme-set`, SDDM is automatically updated:
+The selection is stored outside the checkout under
+`$XDG_STATE_HOME/dragonarchy-sddm-selection`, or under
+`$HOME/.local/state/dragonarchy-sddm-selection` when XDG is unset. The second
+environment variable is an explicit expected location; a mismatch, missing
+declaration, missing selected state, changed controller UID, or changed
+inventory identity fails rather than silently using the default theme. A
+different location intentionally configured in both environment variables is
+not automatically migrated; back up and manage state explicitly. Selection
+binds to the real inventory file identity and host and does not edit YAML.
+Controller state must not be placed inside a Git repository. Root, inventory
+and host owners are built as private, uniquely named candidates and published
+only when complete. Interrupted or losing candidates and unreferenced choice
+records are preserved, not adopted or removed. A retry creates a new candidate
+or choice; reads do not create state and a missing published choice is an
+error. A missing current pointer cannot distinguish an interrupted first
+selection from later deletion of that pointer; orphan records are never used
+to infer a selection. Foreign or incomplete final state is refused.
 
-1. **Exact match**: If an SDDM theme matches the desktop theme name exactly, it's applied
-2. **Fuzzy match**: If the SDDM theme name contains the desktop theme slug (or vice versa), it's applied as a best-effort match
-3. **No match**: SDDM theme remains unchanged
+This relies on a trusted controller UID, cooperating writers, stable
+parents and mounts, and filesystem support for durable fsync, hard links to
+symlinks and Linux `renameat2(RENAME_NOREPLACE)`. It does not protect against
+hostile same-UID or root processes, mount races or storage failure. There is no
+protection against bind-mounted aliases of a repository. There is no automatic
+migration of earlier state layouts. Orphans consume space and
+require explicit evidence-preserving administration.
 
-This means running `theme-set catppuccin-mocha-sky` will automatically apply `catppuccin-mocha-sky-sddm` if it exists.
-
-## How It Works
-
-1. **`refresh-sddm`**: Copies theme files from `packages/sddm/usr/share/sddm/themes/` to `/usr/share/sddm/themes/` using rsync
-2. **`sddm-set`**: Validates the theme exists (checks for `Main.qml`), then writes the theme selection to `/etc/sddm.conf.d/10-theme.conf`
-3. **`sddm-menu`**: Lists available themes via `gum choose` and delegates to `sddm-set`
-4. **`theme-set`**: After switching desktop theme, attempts to match and apply a corresponding SDDM theme
-
-## Testing
-
-```bash
-# 1. Verify themes are copied to system
-ls -la /usr/share/sddm/themes/
-
-# 2. Verify theme configuration
-cat /etc/sddm.conf.d/10-theme.conf
-# Should show:
-# [Theme]
-# Current=<your-theme-name>
-
-# 3. Preview SDDM (without ending session)
-sddm-greeter --test-mode
-
-# 4. Restart SDDM to apply (WARNING: ends current session)
-sudo systemctl restart sddm
-```
-
-## Files
-
-| File | Purpose |
-|------|---------|
-| `scripts/theme-manager/refresh-sddm` | Copy themes to `/usr/share/sddm/themes/` |
-| `scripts/theme-manager/sddm-set` | Set theme + validate + write config |
-| `scripts/theme-manager/sddm-menu` | Interactive theme chooser |
-| `scripts/theme-manager/theme-set` | Main theme switcher (includes SDDM integration) |
-| `scripts/install/stow-system.sh` | Stows SDDM system files |
-| `install.sh` | Main installer (SDDM setup with `--sddm-theme` option) |
-| `packages/sddm/` | SDDM theme source files |
-
-## Notes
-
-- The SDDM setup respects the `--no-theme` flag — if used, SDDM setup is skipped
-- SDDM setup only runs if SDDM is actually installed on the system
-- In the Ansible control plane, SDDM theme ownership belongs to `infra/ansible/roles/sddm`; host `setup.sh` paths are legacy/manual only
-- Theme changes apply on next login unless `--restart` is passed to `sddm-set`
+The `sddm_theme` inventory variable remains supported directly. Resolve a
+conflict between that declaration and a controller choice explicitly before
+converging; neither silently wins. Disabling the explicit opt-in deliberately
+stops consuming controller choices. See the [role contract](../infra/ansible/roles/sddm/README.md)
+for check-mode limitations, restart and recovery boundaries, and qualification
+gaps. This source is not yet approved for production activation.

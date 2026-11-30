@@ -8,4 +8,3 @@
       host_desktop_stack: "{{ host_desktop_stack }}"
       host_gpu_stack: "{{ host_gpu_stack }}"
       host_capabilities: "{{ host_capabilities }}"
-      legacy_host_directory: "{{ legacy_host_directory }}"

@@ -1,0 +1,2022 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -13,6 +13,7 @@
+ libc = "0.2"
+ kdl = "6"
+ rhai = "1"
++ring = { version = "=0.17.14", default-features = false }
+ ureq = { version = "3", default-features = false, features = ["rustls"] }
+ wayland-client = "0.31"
+ 
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1054,6 +1054,7 @@
+  "kdl",
+  "libc",
+  "rhai",
++ "ring",
+  "rune",
+  "rune-kit",
+  "rune-theme-opencode",
+--- a/src/bus.rs
++++ b/src/bus.rs
+@@ -6,8 +6,7 @@
+ //! come back on a channel and go out as signals from a thread of their own.
+ 
+ use std::collections::HashMap;
+-use std::sync::Arc;
+-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
++use std::sync::{Arc, Mutex};
+ use std::sync::mpsc::Receiver;
+ use std::time::Duration;
+ 
+@@ -18,7 +18,7 @@
+ 
+ use crate::card::{Note, Timeout};
+ use crate::icons::Source;
+-use crate::cards::{Out, Reason, Ui};
++use crate::cards::{History, Out, Reason, Ui};
+ use crate::settings::Daemon;
+ 
+ const NAME: &str = "org.freedesktop.Notifications";
+@@ -30,7 +30,7 @@
+ 
+ struct Server {
+     ui: OverlayHandle<Ui>,
+-    next: AtomicU32,
++    history: Arc<Mutex<History>>,
+ }
+ 
+ fn hint<T: TryFrom<OwnedValue>>(hints: &HashMap<String, OwnedValue>, key: &str) -> Option<T> {
+@@ -159,8 +159,10 @@
+         actions: Vec<String>,
+         hints: HashMap<String, OwnedValue>,
+         expire_timeout: i32,
+-    ) -> u32 {
+-        let id = if replaces_id != 0 { replaces_id } else { self.next.fetch_add(1, Ordering::Relaxed) };
++    ) -> zbus::fdo::Result<u32> {
++        // Capture consent and its generation before queuing; clear/stop/start invalidate old work.
++        let generation = self.history.lock().ok().and_then(|history| if history.enabled { history.generation } else { None });
++        let id = replaces_id;
+         let app = Some(app_name)
+             .filter(|a| !a.is_empty())
+             .or_else(|| hint::<String>(&hints, "desktop-entry"))
+@@ -208,8 +210,11 @@
+             t if t > 0 => Timeout::After(Duration::from_millis(t as u64)),
+             _ => Timeout::Default,
+         };
+-        self.ui.update(move |s, _| s.upsert(n));
+-        id
++        let retain = !hint::<bool>(&hints, "transient").unwrap_or(false);
++        let (tx, rx) = std::sync::mpsc::channel();
++        self.ui.update(move |s, _| { let _ = tx.send(s.upsert_notification(n, generation, retain)); });
++        rx.recv_timeout(Duration::from_secs(3))
++            .map_err(|_| zbus::fdo::Error::Failed("notification queue did not answer".into()))?
+     }
+ 
+     fn close_notification(&self, id: u32) {
+@@ -225,6 +230,6 @@
+     ui: OverlayHandle<Ui>,
+     settings: AppHandle<crate::settings::Ui>,
+-    dnd: Arc<AtomicBool>,
++    history: Arc<Mutex<History>>,
+ }
+ 
+ impl Control {
+@@ -240,10 +246,31 @@
+ 
+ #[zbus::interface(name = "app.hokum.Daemon")]
+ impl Control {
++    /// History availability, unread count, and do-not-disturb; never notification content.
++    fn status(&self) -> zbus::fdo::Result<(u64, bool, u32, bool)> {
++        self.history.lock().map(|h| h.status())
++            .map_err(|_| zbus::fdo::Error::Failed("history unavailable".into()))
++    }
++
++    #[zbus(signal)]
++    async fn status_changed(emitter: &zbus::object_server::SignalEmitter<'_>, version: u64, history_enabled: bool, unread: u32, dnd: bool) -> zbus::Result<()>;
++
++    /// Toggle the native, private history surface; never starts another owner.
++    fn toggle_center(&self, token: String) -> zbus::fdo::Result<bool> {
++        // A fresh logind query is required even when the event watcher says unlocked.
++        let safe = crate::privacy::unlocked();
++        let (tx, rx) = std::sync::mpsc::channel();
++        self.settings.update(move |s, t| {
++            t.instant();
++            let _ = tx.send(s.toggle_center(token, safe));
++        });
++        rx.recv_timeout(Duration::from_secs(3))
++            .map_err(|_| zbus::fdo::Error::Failed("center queue did not answer".into()))?
++    }
++
+     /// Re-read config.kdl, its theme and the script, and restyle live.
+-    fn reload(&self) {
++    fn reload(&self) -> zbus::fdo::Result<()> {
+-        let config = crate::watch::load();
+-        self.ui.update(move |s, _| s.configure(config));
++        self.apply_config(crate::watch::load()).map(|_| ())
+     }
+ 
+     /// Close the newest card, or every card with `all`. Returns how many closed.
+@@ -273,10 +294,9 @@
+-        e.save().map_err(|err| failed(format!("couldn't save config.kdl: {err}")))?;
++        if let Err(error) = e.save() {
++            return Err(self.edit_failure(format!("couldn't save config.kdl: {error}")));
++        }
+         let config = crate::watch::load();
+-        let now = config.loaded.behaviour.do_not_disturb;
+-        // The overlay applies it a moment later; the property answers right away.
+-        self.dnd.store(now, Ordering::Relaxed);
+-        let c = config.clone();
+-        self.ui.update(move |s, _| s.configure(c));
+-        self.settings.update(move |s, _| s.configure(config));
+-        Ok(now)
++        match self.apply_config(config) {
++            Ok(now) => Ok(now),
++            Err(error) => Err(self.edit_failure(format!("do-not-disturb saved, but apply failed: {error}"))),
++        }
+     }
+@@ -296,7 +336,7 @@
+ impl Window {
+     /// Show the settings window, focused with the launcher's activation token when there is one.
+     fn activate(&self, token: String) {
+-        if token.is_empty() { self.settings.open() } else { self.settings.activate(token) }
++        crate::settings::open_window(&self.settings, Some(token));
+     }
+ }
+ 
+@@ -380,14 +420,13 @@
+ pub fn serve(
+     overlay: OverlayHandle<Ui>,
+     settings: AppHandle<crate::settings::Ui>,
++    history: Arc<Mutex<History>>,
+     out: Receiver<Out>,
+     replace: bool,
+-    dnd: bool,
+ ) -> zbus::Result<(Connection, Daemon)> {
+-    let dnd = Arc::new(AtomicBool::new(dnd));
+-    let control = Control { ui: overlay.clone(), settings: settings.clone(), dnd: dnd.clone() };
++    let control = Control { ui: overlay.clone(), settings: settings.clone(), history: history.clone() };
+     let conn = zbus::blocking::connection::Builder::session()?
+-        .serve_at(PATH, Server { ui: overlay.clone(), next: AtomicU32::new(1) })?
++        .serve_at(PATH, Server { ui: overlay.clone(), history })?
+         .serve_at(DAEMON_PATH, control)?
+         .serve_at(SETTINGS_PATH, Window { settings: settings.clone() })?
+         .build()?;
+@@ -419,6 +460,8 @@
+                     let body = (DAEMON_IFACE, changed, Vec::<&str>::new());
+                     emit.emit_signal(None::<&str>, DAEMON_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", &body)
+                 }
++                Out::Status(version, enabled, unread, dnd) => emit.emit_signal(
++                    None::<&str>, DAEMON_PATH, DAEMON_IFACE, "StatusChanged", &(version, enabled, unread, dnd)),
+             };
+         }
+     });
+--- a/src/card.rs
++++ b/src/card.rs
+@@ -22,6 +22,8 @@
+ 
+ pub struct Note {
+     pub id: u32,
++    /// UI input provenance, never reused by the live overlay.
++    pub input_revision: u64,
+     /// The card this note draws into. A note that replaces another keeps its card, so the
+     /// update lands in place instead of one card leaving and another arriving.
+     pub slot: u32,
+@@ -64,6 +66,7 @@
+     pub fn new(id: u32, app: impl Into<String>, summary: impl Into<String>, body: impl Into<String>) -> Note {
+         Note {
+             id,
++            input_revision: 0,
+             slot: id,
+             app: app.into(),
+             context: None,
+@@ -110,6 +113,7 @@
+ 
+ /// What a card's handlers do in whichever state draws it.
+ pub trait Cards: 'static {
++    fn current(&self, _id: u32, _revision: u64) -> bool { true }
+     fn dismiss(&mut self, id: u32);
+     fn invoke(&mut self, id: u32, key: &str);
+     /// A click on the card itself.
+@@ -176,10 +180,11 @@
+     let accent = t.accent.resolve(k, tint);
+     let cx = Ctx { n, t, k, accent };
+     let id = n.id;
++    let revision = n.input_revision;
+     let slot = n.slot;
+     let [pl, pt, pr, pb] = t.padding;
+     let mut root = col()
+-        .key(format!("note-{slot}"))
++        .key(format!("surface-{revision}"))
+         .role("status")
+         .label(n.summary.clone())
+         .w_full()
+@@ -193,7 +198,7 @@
+         .cursor(Cursor::Pointer)
+         // The overlay takes the pointer only over cards; everywhere else clicks pass through.
+         .hit()
+-        .on_press(move |s: &mut S| s.activate(id));
++        .on_press(move |s: &mut S| if s.current(id, revision) { s.activate(id) });
+     root = match &t.fill {
+         Fill::Solid(c) => root.fill(cx.paint(c)),
+         Fill::Gradient(a, b) => root.gradient(cx.paint(a), cx.paint(b)),
+@@ -229,7 +234,10 @@
+         Enter::Scale => (Transition::scale(0.9), Transition::scale(0.95)),
+         Enter::Drop => (Transition::offset(0.0, -24.0).combined(Transition::opacity()), Transition::offset(0.0, -12.0).combined(Transition::opacity())),
+     };
+-    root.transition(Transition::asymmetric(enter, exit)).motion(Spring::new(t.motion.0, t.motion.1))
++    // Keep card entrance/exit. Replacement content, hit areas
++    // and size land together; an old press path cannot resolve into a new card.
++    col().key(format!("note-{slot}")).w_full().instant_changes().child(root)
++        .transition(Transition::asymmetric(enter, exit)).motion(Spring::new(t.motion.0, t.motion.1))
+ }
+ 
+ /// Notes that show off every part of a card, for previews and snapshots.
+--- a/src/cards.rs
++++ b/src/cards.rs
+@@ -3,6 +3,7 @@
+ //! the last card has left.
+ 
+ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
++use std::sync::{Arc, Mutex};
+ use std::time::{Duration, Instant};
+ 
+ use rune::{Align, AppHandle, AppSpec, Cursor, Cx, El, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, ScreenEdge, Transition, Tx, col, el, row, text};
+@@ -20,6 +21,68 @@
+ const HEIGHT: f32 = 820.0;
+ /// Long enough for the last card's exit to finish before the overlay hides.
+ const HIDE_AFTER: Duration = Duration::from_millis(900);
++/// Bound both the number and text size of retained notifications.
++const HISTORY_LIMIT: usize = 100;
++const HISTORY_TEXT_LIMIT: usize = 280;
++
++#[derive(Clone)]
++pub(crate) struct HistoryEntry {
++    pub id: u32,
++    pub revision: u64,
++    pub app: String,
++    pub summary: String,
++    pub body: String,
++    pub unread: bool,
++}
++
++pub(crate) struct History {
++    pub enabled: bool,
++    pub entries: Vec<HistoryEntry>,
++    pub next_revision: Option<u64>,
++    pub generation: Option<u64>,
++    pub version: u64,
++    pub dnd: bool,
++    published: (bool, u32, bool),
++    out: Sender<Out>,
++}
++
++impl History {
++    pub(crate) fn status(&self) -> (u64, bool, u32, bool) {
++        (self.version, self.enabled, self.entries.iter().filter(|e| e.unread).count() as u32, self.dnd)
++    }
++
++    /// Publish only aggregates, after the mutation, from either UI owner.
++    pub(crate) fn publish(&mut self) {
++        let (_, enabled, unread, dnd) = self.status();
++        if self.published != (enabled, unread, dnd) {
++            let Some(version) = self.version.checked_add(1) else {
++                // Never reuse an event revision. Owner loss tells watchers it is unavailable.
++                std::process::exit(1);
++            };
++            self.version = version;
++            self.published = (enabled, unread, dnd);
++            let _ = self.out.send(Out::Status(version, enabled, unread, dnd));
++        }
++    }
++
++    pub(crate) fn clear(&mut self) {
++        self.entries.clear();
++        self.generation = self.generation.and_then(|generation| generation.checked_add(1));
++        if self.generation.is_none() { self.enabled = false; }
++    }
++
++    pub(crate) fn start(&mut self) {
++        if !self.enabled && self.next_revision.is_some() && self.generation.is_some() {
++            self.clear();
++            self.enabled = self.generation.is_some();
++        }
++    }
++
++    pub(crate) fn stop(&mut self) {
++        self.enabled = false;
++        self.clear();
++    }
++}
+ 
+ /// Why a notification closed (the spec's reasons).
+ #[derive(Clone, Copy, Debug, PartialEq)]
+@@ -36,15 +99,21 @@
+     Action(u32, String, Option<String>),
+     /// Do not disturb turned on or off.
+     Dnd(bool),
++    /// Versioned aggregate snapshot; never notification text, identity or actions.
++    Status(u64, bool, u32, bool),
+ }
+ 
+ pub struct Ui {
+     /// Newest first.
+     notes: Vec<Note>,
++    pub(crate) history: Arc<Mutex<History>>,
++    next_notification: Option<u32>,
++    next_input: Option<u64>,
+     paused: bool,
+     pub settings: Behaviour,
+     pub theme: Theme,
+     script: Option<Script>,
++    history_safe: bool,
+     /// Decodes icons and pictures; made with the overlay's waker at startup.
+     cache: Option<rune::ImageCache>,
+     /// The desktop's colour scheme (`Appearance::System`).
+@@ -63,10 +132,18 @@
+     pub fn new(config: Config, out: Sender<Out>, timer: Sender<Option<Instant>>) -> Ui {
+         let mut ui = Ui {
+             notes: Vec::new(),
++            history: Arc::new(Mutex::new(History {
++                enabled: false, entries: Vec::new(), next_revision: Some(1), generation: Some(0),
++                version: 0, dnd: config.loaded.behaviour.do_not_disturb,
++                published: (false, 0, config.loaded.behaviour.do_not_disturb), out: out.clone(),
++            })),
++            next_notification: Some(1),
++            next_input: Some(1),
+             paused: false,
+             settings: config.loaded.behaviour.clone(),
+             theme: config.loaded.theme.clone(),
+             script: None,
++            history_safe: true,
+             cache: None,
+             system_dark: true,
+             out,
+@@ -91,10 +168,6 @@
+         if config.loaded.ok() || self.theme.rules.is_empty() && self.theme.templates.is_empty() {
+             self.theme = config.loaded.theme.clone();
+         }
+-        self.script = config.script.as_deref().and_then(|src| match Script::compile(src) {
+-            Ok(s) => Some(s),
+-            Err(e) => {
+-                eprintln!("hokum: script.rhai: {e}");
+-                None
+-            }
+-        });
++        self.history_safe = true;
++        self.script = compiled_script;
++        gate.1 = true;
+@@ -120,22 +200,88 @@
+         if !settings.pause_on_hover {
+             self.hover(false);
+         }
+-        if settings.do_not_disturb != self.settings.do_not_disturb {
+-            let _ = self.out.send(Out::Dnd(settings.do_not_disturb));
+-        }
++        let changed = settings.do_not_disturb != self.settings.do_not_disturb;
+         self.settings = settings;
++        if let Ok(mut history) = self.history.lock() {
++            history.dnd = self.settings.do_not_disturb;
++            history.publish();
++        }
++        if changed { let _ = self.out.send(Out::Dnd(self.settings.do_not_disturb)); }
+     }
+ 
+     /// Shows `n`, replacing the card with the same id or stack tag in place.
+-    pub fn upsert(&mut self, mut n: Note) {
++    pub fn upsert(&mut self, n: Note) {
++        self.upsert_inner(n, None);
++    }
++
++    /// A bus notification can enter history; internal welcome/update cards cannot.
++    pub fn upsert_notification(&mut self, mut n: Note, generation: Option<u64>, retain: bool) -> zbus::fdo::Result<u32> {
++        self.expire(Instant::now());
++        // Allocate and replace on the same UI queue as close/expiry. IDs never wrap or
++        // alias internal cards; replacing an already closed ID creates a fresh ID.
++        if n.id == 0 || n.id >= crate::welcome::ID.min(crate::update::ID) || !self.showing(n.id) {
++            let id = self.next_notification.filter(|id| *id < crate::update::ID.min(crate::welcome::ID))
++                .ok_or_else(|| zbus::fdo::Error::Failed("notification IDs exhausted; restart Hokum".into()))?;
++            self.next_notification = id.checked_add(1);
++            n.id = id;
++            n.slot = id;
++        }
++        let id = n.id;
++        self.upsert_inner(n, generation.map(|generation| (generation, retain)));
++        Ok(id)
++    }
++
++    fn replacement_index(&self, n: &Note) -> Option<usize> {
++        self.notes.iter().position(|o| o.id == n.id).or_else(|| {
++            self.notes.iter().position(|o| n.tag.is_some() && o.tag == n.tag && o.app == n.app)
++        })
++    }
++
++    fn retain_notification(&self, n: &Note, generation: u64, retain: bool, replace_tag: bool) {
++        // Suppression does not replace a different live tagged card. Invalidate
++        // precisely the identity actually replaced, not a merely matching tag.
++        let old = if replace_tag { self.replacement_index(n).map(|i| self.notes[i].id) } else { None };
++        if let Ok(mut history) = self.history.lock() && history.enabled && history.generation == Some(generation) {
++            history.entries.retain(|entry| entry.id != n.id && Some(entry.id) != old);
++            if retain { crate::managed_theme::retain_if_safe(|| {
++                if let Some((revision, next)) = history.next_revision.and_then(|r| r.checked_add(1).map(|next| (r, next))) {
++                    history.next_revision = Some(next);
++                    let text = |s: &str| s.chars().take(HISTORY_TEXT_LIMIT).collect();
++                    history.entries.insert(0, HistoryEntry {
++                        id: n.id, revision, app: text(&n.app), summary: text(&n.summary),
++                        body: text(&n.body), unread: true,
++                    });
++                    history.entries.truncate(HISTORY_LIMIT);
++                } else {
++                    history.stop();
++                    history.next_revision = None;
++                }
++            }); }
++            history.publish();
++        }
++        if let Some(window) = &self.window { window.update(|_, tx| tx.instant()); }
++    }
++
++    fn upsert_inner(&mut self, mut n: Note, mut retention: Option<(u64, bool)>) {
++        if !self.history_safe {
++            retention = retention.map(|(generation, _)| (generation, false));
++        }
+         if let Some(script) = &self.script {
+             match script.apply(&mut n) {
+                 Ok(true) => {}
+                 Ok(false) => {
+-                    let _ = self.out.send(Out::Closed(n.id, Reason::Expired));
++                    if let Some((generation, _)) = retention { self.retain_notification(&n, generation, false, false); }
++                    self.reject(n.id);
+                     return;
+                 }
+-                Err(e) => eprintln!("hokum: script.rhai: {e}"),
++                Err(e) => {
++                    eprintln!("hokum: script.rhai: {e}");
++                    self.history_safe = false;
++                    let _ = crate::managed_theme::begin_load();
++                    // Upstream still displays the unmodified card on script error,
++                    // but a failed privacy filter must never add it to history.
++                    retention = retention.map(|(generation, _)| (generation, false));
++                }
+             }
+         }
+         if n.id != crate::welcome::ID && n.id != crate::update::ID {
+@@ -143,19 +287,30 @@
+         }
+         let routing = self.theme.routing(&n);
+         if routing.hide {
+-            let _ = self.out.send(Out::Closed(n.id, Reason::Expired));
++            if let Some((generation, _)) = retention { self.retain_notification(&n, generation, false, false); }
++            self.reject(n.id);
+             return;
+         }
++        let suppressed = self.settings.do_not_disturb && n.urgency < 2 && !routing.interrupt;
++        if let Some((generation, retain)) = retention {
++            self.retain_notification(&n, generation, retain, !suppressed);
++        }
+         if let Some(t) = routing.timeout {
+             n.timeout = t;
+         }
+         if let Some(cache) = &self.cache {
+             n.decode(cache);
+         }
+-        if self.settings.do_not_disturb && n.urgency < 2 && !routing.interrupt {
+-            let _ = self.out.send(Out::Closed(n.id, Reason::Expired));
++        if suppressed {
++            self.reject(n.id);
+             return;
+         }
++        let Some(revision) = self.next_input else {
++            self.reject(n.id);
++            return;
++        };
++        self.next_input = revision.checked_add(1);
++        n.input_revision = revision;
+         let base = self.settings.stay();
+         let timeout = match n.timeout {
+             Timeout::Never => None,
+@@ -171,8 +326,7 @@
+             (true, Some(t)) => n.left = Some(t),
+             (false, Some(t)) => n.deadline = Some(Instant::now() + t),
+         }
+-        let same = |o: &Note| o.id == n.id || (n.tag.is_some() && o.tag == n.tag && o.app == n.app);
+-        if let Some(i) = self.notes.iter().position(same) {
++        if let Some(i) = self.replacement_index(&n) {
+             let old = self.notes[i].id;
+             n.slot = self.notes[i].slot;
+             if old != n.id {
+@@ -199,6 +353,15 @@
+         self.notes.iter().any(|n| n.id == id)
+     }
+ 
++    /// A rejected update closes its own ID, but not a different same-tag card.
++    fn reject(&mut self, id: u32) {
++        if self.showing(id) {
++            self.close(id, Reason::Expired);
++        } else {
++            let _ = self.out.send(Out::Closed(id, Reason::Expired));
++        }
++    }
++
+     pub fn close(&mut self, id: u32, reason: Reason) {
+         let before = self.notes.len();
+         self.notes.retain(|n| n.id != id);
+@@ -234,6 +397,7 @@
+ 
+     /// `hokum invoke`: does what clicking the newest card does. False without a card.
+     pub fn activate_newest(&mut self, token: Option<String>) -> bool {
++        self.expire(Instant::now());
+         let Some(id) = self.notes.first().map(|n| n.id) else { return false };
+         self.activate_with(id, token);
+         true
+@@ -245,13 +409,14 @@
+     }
+ 
+     fn invoke_with(&mut self, id: u32, key: &str, token: Option<String>) {
+-        let note = self.notes.iter().find(|n| n.id == id);
+-        let resident = note.is_some_and(|n| n.resident);
++        let Some(note) = self.notes.iter().find(|n| n.id == id) else { return };
++        if note.deadline.is_some_and(|d| d <= Instant::now()) { return; }
++        if key != "default" && !note.actions.iter().any(|(k, _)| k == key) { return; }
++        if key == "default" && !note.has_default && note.command(key).is_none() { return; }
++        let resident = note.resident;
+         if id == crate::welcome::ID {
+-            match (&self.window, token) {
+-                (Some(w), Some(t)) => w.activate(t),
+-                (Some(w), None) => w.open(),
+-                (None, _) => {}
++            if let Some(window) = &self.window {
++                crate::settings::open_window(window, token);
+             }
+             self.dismiss(id);
+             return;
+@@ -262,7 +427,7 @@
+             }
+             return;
+         }
+-        if let Some(argv) = note.and_then(|n| n.command(key)) {
++        if let Some(argv) = note.command(key) {
+             run(argv, token.as_deref());
+         }
+         let _ = self.out.send(Out::Action(id, key.to_owned(), token));
+@@ -297,19 +462,26 @@
+ }
+ 
+ impl Cards for Ui {
++    fn current(&self, id: u32, revision: u64) -> bool {
++        self.notes.iter().any(|n| n.id == id && n.input_revision == revision
++            && !n.deadline.is_some_and(|d| d <= Instant::now()))
++    }
++
+     fn dismiss(&mut self, id: u32) {
+         self.close(id, Reason::Dismissed);
+     }
+ 
+     fn invoke(&mut self, id: u32, key: &str) {
+-        let desktop = self.notes.iter().find(|n| n.id == id).and_then(|n| n.desktop.as_deref());
+-        let token = rune::press_activation_token(desktop);
++        let Some(note) = self.notes.iter().find(|n| n.id == id) else { return };
++        if note.deadline.is_some_and(|d| d <= Instant::now()) { return; }
++        let token = rune::press_activation_token(note.desktop.as_deref());
+         self.invoke_with(id, key, token);
+     }
+ 
+     fn activate(&mut self, id: u32) {
+-        let desktop = self.notes.iter().find(|n| n.id == id).and_then(|n| n.desktop.as_deref());
+-        let token = rune::press_activation_token(desktop);
++        let Some(note) = self.notes.iter().find(|n| n.id == id) else { return };
++        if note.deadline.is_some_and(|d| d <= Instant::now()) { return; }
++        let token = rune::press_activation_token(note.desktop.as_deref());
+         self.activate_with(id, token);
+     }
+ 
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -26,6 +26,9 @@
+ mod config;
+ mod desktop;
+ mod icons;
++mod managed_theme;
++mod notifications;
++mod privacy;
+ mod script;
+ mod settings;
+ mod style;
+@@ -38,7 +40,7 @@
+ use std::sync::mpsc;
+ use std::time::{Duration, Instant};
+ 
+-const HELP: &str = "usage: hokum [service [--replace] | check [path] | dismiss | invoke | dnd | update] [--version] [--help]
++const HELP: &str = "usage: hokum [service [--replace] | check [path] | dismiss | invoke | dnd | notifications | update] [--version] [--help]
+   hokum                  show the settings window (starts Hokum if needed)
+   hokum service          run Hokum in the background (what hokum.service starts)
+     --replace            take org.freedesktop.Notifications from another daemon
+@@ -52,6 +54,8 @@
+                          saved to config.kdl like the settings window's switch
+     --json               print {\"dnd\":true} instead
+     --watch              keep printing it whenever it changes (for bars)
++  hokum notifications status|watch|toggle|dnd [on|off|toggle]
++                         Dragonarchy notification integration; does not activate a daemon
+   hokum update           check for a new build on this build's channel now
+     --install            and install it, as clicking the update card does
+   dismiss and invoke exit 1 when there are no notifications
+@@ -74,6 +78,9 @@
+     if argv.first().is_some_and(|a| a == "update") {
+         std::process::exit(update::cli(&argv));
+     }
++    if argv.first().is_some_and(|a| a == "notifications") {
++        std::process::exit(notifications::control(&argv[1..]));
++    }
+     if argv.first().is_some_and(|a| matches!(a.as_str(), "dismiss" | "invoke" | "dnd")) {
+         std::process::exit(bus::control(&argv));
+     }
+@@ -139,12 +147,20 @@
+     let config = watch::load();
++    if let Err(error) = config.validate() {
++        refuse(open, &format!("configuration unavailable: {error}"), 78);
++    }
+     let (out_tx, out_rx) = mpsc::channel();
+     let (timer_tx, timer_rx) = mpsc::channel();
+-    let mut app = rune::App::new(settings::spec()).window_options(settings::window()).keep_running().args(Vec::new());
++    let mut app = rune::App::new(settings::spec()).window_options(settings::window()).keep_running()
++        .on_close(|s, tx| { s.leave_history(); tx.instant(); })
++        .on_focus(|s, focused, tx| { s.focus(focused); tx.instant(); }).args(Vec::new());
+     if !open {
+         app = app.windowless();
+     }
+-    let overlay = app.overlay(cards::overlay(&config), cards::Ui::new(config.clone(), out_tx, timer_tx));
++    let cards = cards::Ui::new(config.clone(), out_tx, timer_tx);
++    let history = cards.history.clone();
++    let overlay = app.overlay(cards::overlay(&config), cards);
+     let window = app.handle();
++    let privacy = privacy::spawn(window.clone());
+     cards::timers(timer_rx, overlay.clone());
+     watch::spawn(overlay.clone(), window.clone());
+     {
+@@ -163,7 +175,6 @@
+     }
+     update::spawn(overlay.clone());
+-    let dnd = config.loaded.behaviour.do_not_disturb;
+-    let (bus, daemon) = match bus::serve(overlay.clone(), window.clone(), out_rx, replace, dnd) {
++    let (bus, daemon) = match bus::serve(overlay.clone(), window.clone(), history.clone(), out_rx, replace) {
+         Ok(served) => served,
+         Err(e) => {
+             eprintln!("hokum: no session bus: {e}");
+@@ -187,6 +199,9 @@
+         ui.configure(config);
+         ui.daemon = daemon;
+         ui.overlay = Some(overlay);
++        ui.history = Some(history);
++        ui.privacy = Some(privacy);
+         ui.bus = Some(bus);
+         ui.handle = Some(window);
++        ui.reload();
+         ui
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -4,6 +4,8 @@
+ //! updates the window. The preview draws the same cards with the same code.
+ 
+ use std::collections::HashMap;
++use std::sync::{Arc, Mutex};
++use std::sync::atomic::{AtomicBool, Ordering};
+ 
+ use rune::{AppSpec, Color, Cursor, Cx, El, Image, OverlayHandle, ScrollSpec, Tx, WindowOptions, col, el, row, text};
+ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Sidebar, SidebarRow, Switch};
+@@ -35,10 +37,38 @@
+     Broken(String),
+ }
+ 
++/// Control identity contains no notification text. Revisions are never reused;
++/// next_revision also distinguishes an arrival subsequently removed before redraw.
++#[derive(Clone, Debug, PartialEq, Eq)]
++struct HistorySnapshot {
++    presentation: Option<u64>,
++    generation: Option<u64>,
++    next_revision: Option<u64>,
++    enabled: bool,
++    entries: Vec<(u64, bool)>,
++}
++
++impl HistorySnapshot {
++    fn new(history: &crate::cards::History, presentation: Option<u64>) -> Self {
++        Self {
++            presentation,
++            generation: history.generation,
++            next_revision: history.next_revision,
++            enabled: history.enabled,
++            entries: history.entries.iter().map(|e| (e.revision, e.unread)).collect(),
++        }
++    }
++}
++
+ pub struct Ui {
+     loaded: Loaded,
+     pub daemon: Daemon,
+     pub overlay: Option<OverlayHandle<crate::cards::Ui>>,
++    pub(crate) history: Option<Arc<Mutex<crate::cards::History>>>,
++    pub(crate) privacy: Option<Arc<AtomicBool>>,
++    center: bool,
++    focused: bool,
++    presentation: Option<u64>,
+     pub bus: Option<Connection>,
+     pub handle: Option<rune::AppHandle<Ui>>,
+     sent: u32,
+@@ -64,7 +94,85 @@
+     fn hover(&mut self, _: bool) {}
+ }
+ 
++pub(crate) fn open_window(window: &rune::AppHandle<Ui>, token: Option<String>) {
++    let target = window.clone();
++    window.update(move |s, tx| {
++        let focused = s.focused;
++        s.leave_history();
++        s.focused = focused;
++        tx.instant();
++        match token {
++            Some(token) if !token.is_empty() => target.activate(token),
++            _ => target.open(),
++        }
++    });
++}
++
+ impl Ui {
++    pub(crate) fn leave_history(&mut self) {
++        self.presentation = self.presentation.and_then(|p| p.checked_add(1));
++        self.center = false;
++        self.focused = false;
++        if self.page == Page::History {
++            self.page = Page::Appearance;
++        }
++    }
++
++    pub(crate) fn focus(&mut self, focused: bool) {
++        let was_focused = self.focused;
++        self.focused = focused;
++        if was_focused && !focused && self.page == Page::History {
++            self.leave_history();
++            if let Some(window) = &self.handle { window.close(); }
++        }
++    }
++
++    pub(crate) fn redact(&mut self) {
++        if self.page == Page::History {
++            self.leave_history();
++            if let Some(window) = &self.handle { window.close(); }
++        }
++    }
++
++    fn private_history(&self) -> bool {
++        self.presentation.is_some() && self.focused
++            && self.privacy.as_ref().is_some_and(|p| p.load(Ordering::Acquire))
++    }
++
++    pub(crate) fn toggle_center(&mut self, token: String, safe: bool) -> zbus::fdo::Result<bool> {
++        let window = self.handle.as_ref()
++            .ok_or_else(|| zbus::fdo::Error::Failed("native history window unavailable".into()))?.clone();
++        if self.center {
++            self.leave_history();
++            window.close();
++            return Ok(false);
++        }
++        if !safe || !self.privacy.as_ref().is_some_and(|p| p.load(Ordering::Acquire)) {
++            return Err(zbus::fdo::Error::Failed("history requires an active, unlocked local logind session".into()));
++        }
++        self.presentation = self.presentation.and_then(|p| p.checked_add(1));
++        if self.presentation.is_none() {
++            return Err(zbus::fdo::Error::Failed("history presentation exhausted; restart Hokum".into()));
++        }
++        self.center = true;
++        self.page = Page::History;
++        // A closed window is already unfocused and starts redacted. If settings
++        // already has native focus, switching its content need not wait for a
++        // second focus event the compositor will not send.
++        if token.is_empty() { window.open(); } else { window.activate(token); }
++        Ok(true)
++    }
++
++    fn history_edit(&mut self, expected: &HistorySnapshot, edit: impl FnOnce(&mut crate::cards::History)) {
++        // A model update or focus reset can precede Rune's next reconciliation.
++        if self.page != Page::History || !self.private_history() { return; }
++        if let Some(history) = &self.history && let Ok(mut history) = history.lock()
++            && HistorySnapshot::new(&history, self.presentation) == *expected {
++            edit(&mut history);
++            history.publish();
++        }
++    }
++
+     /// Changes config.kdl, then reloads everything from it.
+     fn edit(&mut self, f: impl FnOnce(&mut Edit, &Loaded)) {
+         let mut e = match Edit::open() {
+@@ -89,23 +197,36 @@
+     /// The config, its theme and the script from files (at startup, and whenever they change).
+     pub fn configure(&mut self, config: Config) {
+-        self.loaded = config.loaded;
+-        self.copied = false;
+-        self.script = match config.script.as_deref().map(crate::script::Script::compile) {
+-            None => ScriptStatus::None,
+-            Some(Ok(_)) => ScriptStatus::Loaded,
+-            Some(Err(e)) => ScriptStatus::Broken(e),
+-        };
+-        self.gallery = crate::theme::available()
++        if !crate::managed_theme::current_load(config.revision) { return; }
++        if let Err(error) = config.validate() {
++            if let Some(_gate) = crate::managed_theme::lock_current_load(config.revision) {
++                self.error = Some(format!("Configuration unavailable: {error}"));
++            }
++            return;
++        }
++        let gallery = crate::theme::available()
+             .into_iter()
+-            .filter_map(|(id, name)| crate::theme::resolve(&id).ok().map(|t| (id, name, t)))
++            .filter_map(|(id, name)| match crate::theme::resolve(&id) {
++                Ok(t) => Some((id, name, t)),
++                Err(problems) => { for p in problems.iter().filter(|p| p.is_managed()) { eprintln!("hokum: gallery: {p}"); } None }
++            })
+             .collect();
+-        let (ruled, _) = crate::config::app_rules(&self.loaded.own);
++        let (ruled, _) = crate::config::app_rules(&config.loaded.own);
+         let mut apps = crate::apps::seen();
+         for (app, _) in ruled {
+             if !apps.iter().any(|a| a.eq_ignore_ascii_case(&app)) {
+                 apps.push(app);
+             }
+         }
+-        self.apps = apps;
++        {
++            let Some(_gate) = crate::managed_theme::lock_current_load(config.revision) else { return };
++            if self.error.as_deref().is_some_and(|e| e.starts_with("Configuration unavailable: ")) {
++                self.error = None;
++            }
++            self.loaded = config.loaded;
++            self.copied = false;
++            self.script = if config.script.is_some() { ScriptStatus::Loaded } else { ScriptStatus::None };
++            self.gallery = gallery;
++            self.apps = apps;
++        }
+         self.decode_icons();
+     }
+@@ -675,6 +784,7 @@
+     Behaviour,
+     Apps,
+     App(String),
++    History,
+ }
+ 
+ static APPEARANCE_ICON: rune::Icon = rune::Icon {
+@@ -713,6 +823,7 @@
+         .child(item("nav-appearance", "Appearance", &APPEARANCE_ICON, Page::Appearance, s.page == Page::Appearance))
+         .child(item("nav-behaviour", "Behaviour", &BEHAVIOUR_ICON, Page::Behaviour, s.page == Page::Behaviour))
+         .child(item("nav-apps", "Applications", &APPS_ICON, Page::Apps, matches!(s.page, Page::Apps | Page::App(_))))
++        .child(item("nav-history", "History", &BEHAVIOUR_ICON, Page::History, s.page == Page::History))
+         .build(k);
+     row()
+         .key("nav")
+@@ -723,6 +834,54 @@
+         .child(el().key("edge").w(1.0).h_full().fill(c.border_muted))
+ }
+ 
++fn history_page(s: &Ui, k: &Kit) -> Vec<El> {
++    let title = text("Notification history").key("title").font(rune::TextStyle { size: 20.0, ..k.ty.ui_medium }.lh(24.0)).color(k.c.text_base);
++    if !s.private_history() {
++        return vec![title, text("History is hidden until this window has focus in an unlocked session.")
++            .key("redacted").font(k.ty.ui).color(k.c.text_muted).wrap().w_full()];
++    }
++    let Some((snapshot, exhausted, entries)) = s.history.as_ref().and_then(|h| h.lock().ok().map(|h| (HistorySnapshot::new(&h, s.presentation), h.next_revision.is_none() || h.generation.is_none(), h.entries.clone()))) else {
++        return vec![title, text("History is unavailable.").key("unavailable").font(k.ty.ui).color(k.c.text_muted)];
++    };
++    let description = text("Off at each launch. Keep up to 100 notifications in memory until Hokum exits. Transient and filtered notifications are not kept. App names may still be saved by Hokum's settings.")
++        .key("description").font(k.ty.small).color(k.c.text_muted).wrap().w_full();
++    if exhausted {
++        return vec![title, description, text("History is unavailable until Hokum restarts.").key("exhausted").font(k.ty.ui).color(k.c.text_muted)];
++    }
++    // Rune captures a node path on pointer-down and resolves it again on release.
++    // Different snapshots must therefore have different ancestor paths, not just
++    // different callback captures. Keep the exact identity, without hashing it.
++    let controls_key = format!("history-controls-{snapshot:?}");
++    if !snapshot.enabled {
++        return vec![title, description, col().key(controls_key).child(
++            Button::new("Start keeping notifications").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular)
++                .on_press(move |s: &mut Ui| s.history_edit(&snapshot, |h| h.start())).build(k).key("start-history"))];
++    }
++    let read = snapshot.clone();
++    let clear = snapshot.clone();
++    let controls = row().key(controls_key).w_full().gap(8.0).flex_wrap()
++        .child(Button::new("Mark listed read").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular)
++            .on_press(move |s: &mut Ui| s.history_edit(&read, |h| {
++                for entry in &mut h.entries { entry.unread = false; }
++            })).build(k).key("mark-history"))
++        .child(Button::new("Clear history").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular)
++            .on_press(move |s: &mut Ui| s.history_edit(&clear, |h| h.clear())).build(k).key("clear-history"))
++        .child(Button::new("Stop and clear").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular)
++            .on_press(move |s: &mut Ui| s.history_edit(&snapshot, |h| h.stop())).build(k).key("stop-history"));
++    let rows = if entries.is_empty() {
++        vec![text("No notifications kept yet.").key("empty").font(k.ty.small).color(k.c.text_muted).px(12.0).py(12.0)]
++    } else {
++        entries.into_iter().map(|entry| {
++            col().key(format!("history-{}", entry.revision)).w_full().px(12.0).py(10.0).gap(4.0)
++                .child(text(if entry.unread { format!("{} · Unread", entry.app) } else { entry.app })
++                    .key("app").font(k.ty.small_medium).color(k.c.text_muted).wrap().w_full())
++                .child(text(entry.summary).key("summary").font(k.ty.ui_medium).color(k.c.text_base).wrap().w_full())
++                .child(text(entry.body).key("body").font(k.ty.ui).color(k.c.text_base).wrap().w_full())
++        }).collect()
++    };
++    vec![title, description, controls, section(k, "history", None, rows)]
++}
++
+ fn content(s: &Ui, k: &Kit) -> El {
+     let c = &k.c;
+     let mut header = col().key("header").w_full().px(24.0).pt(20.0).pb(14.0).gap(8.0).child(status(k, s));
+@@ -737,6 +896,7 @@
+         Page::Appearance => ("appearance", vec![page_title("Appearance"), themes(s, k), own_theme(s, k), files(s, k)]),
+         Page::Behaviour => ("behaviour", vec![page_title("Behaviour"), behaviour(s, k)]),
+         Page::Apps => ("apps", vec![page_title("Applications"), apps(s, k)]),
++        Page::History => ("history", history_page(s, k)),
+         Page::App(app) => {
+             let back = Button::new("Applications")
+                 .icon(&BACK)
+@@ -751,6 +911,9 @@
+         }
+     };
+     let page = col().key(format!("page-{key}")).w_full().px(24.0).pt(20.0).pb(32.0).gap(20.0).children(body);
++    // Replace history text and its snapshot-bound controls together, without
++    // overlapping old/new content or retaining old control exit geometry.
++    let page = if s.page == Page::History { page.instant_changes() } else { page };
+     col()
+         .key("content")
+         .w(CONTENT)
+@@ -788,7 +951,27 @@
+ 
+ fn view(s: &Ui, cx: &mut Cx<Ui>) -> El {
+     let (window, preview_kit) = kit(s, cx);
+-    row().key("window").w_full().h_full().fill(window.c.page).child(nav(s, window)).child(content(s, window)).child(preview(s, preview_kit, window))
++    if s.center {
++        let close = Button::new("Close").variant(ButtonVariant::Ghost)
++            .on_press(|s: &mut Ui| {
++                s.leave_history();
++                if let Some(w) = &s.handle { w.close(); }
++            }).build(window).key("close-center");
++        return col().key("notification-center").w_full().h_full().fill(window.c.page)
++            .instant_changes()
++            .child(row().key("center-toolbar").w_full().px(24.0).py(12.0).justify_end().child(close))
++            .child(col().key("center-scroll").w_full().grow(1.0).h(0.0)
++                .scroll(ScrollSpec { stick_bottom: false })
++                .child(col().key("history-page").w_full().padding(24.0).gap(20.0)
++                    .children(history_page(s, window))));
++    }
++    // Redaction and settings/history switches never crossfade retained text.
++    if s.page == Page::History && !s.private_history() {
++        return col().key("history-redacted").w_full().h_full().fill(window.c.page)
++            .instant_changes().padding(24.0).children(history_page(s, window));
++    }
++    row().key("window").w_full().h_full().fill(window.c.page).instant_changes()
++        .child(nav(s, window)).child(content(s, window)).child(preview(s, preview_kit, window))
+ }
+ 
+ fn tile_note() -> Note {
+@@ -803,6 +986,11 @@
+         loaded: crate::config::load(),
+         daemon: Daemon::Checking,
+         overlay: None,
++        history: None,
++        privacy: None,
++        center: false,
++        focused: false,
++        presentation: Some(0),
+         bus: None,
+         handle: None,
+         sent: 0,
+--- a/src/template.rs
++++ b/src/template.rs
+@@ -188,6 +188,7 @@
+     let k = cx.k;
+     let t = cx.t;
+     let id = cx.n.id;
++    let revision = cx.n.input_revision;
+     match n {
+         Node::Box { row: is_row, props, children } => {
+             let base = if *is_row { row().center_y() } else { col() };
+@@ -275,7 +276,8 @@
+                     .hover(k.c.hover)
+                     .press(k.c.pressed)
+                     .cursor(Cursor::Pointer)
+-                    .on_press(move |s: &mut S| s.invoke(id, &key))
++                    .focusable(true)
++                    .on_press(move |s: &mut S| if s.current(id, revision) { s.invoke(id, &key) })
+                     .child(text(label.clone()).key("label").font(style).color(cx.ink(if primary { &t.text } else { &t.muted })));
+                 if primary {
+                     // Rune blends in linear light; `Kit::alpha` re-solves the opacity so it looks
+@@ -306,7 +308,8 @@
+                     .hover(k.c.hover)
+                     .press(k.c.pressed)
+                     .cursor(Cursor::Pointer)
+-                    .on_press(move |s: &mut S| s.dismiss(id))
++                    .focusable(true)
++                    .on_press(move |s: &mut S| if s.current(id, revision) { s.dismiss(id) })
+                     .child(icon(k.glyph.close, glyph).color(cx.ink(color))),
+             ]
+         }
+--- a/src/watch.rs
++++ b/src/watch.rs
+@@ -15,10 +15,30 @@
+     pub loaded: Loaded,
+     /// The script's source, if there is one.
+     pub script: Option<String>,
++    pub script_error: Option<String>,
++    pub revision: Option<u64>,
+ }
+ 
++impl Config {
++    pub fn validate(&self) -> Result<Option<crate::script::Script>, String> {
++        if let Some(problem) = self.loaded.problems.first() {
++            return Err(format!("config.kdl: {problem}"));
++        }
++        if let Some(error) = &self.script_error {
++            return Err(format!("script.rhai could not be read: {error}"));
++        }
++        self.script.as_deref().map(crate::script::Script::compile).transpose()
++            .map_err(|error| format!("script.rhai: {error}"))
++    }
++}
++
+ pub fn load() -> Config {
+-    Config { loaded: crate::config::load(), script: std::fs::read_to_string(crate::script::path()).ok() }
++    let revision = crate::managed_theme::begin_load();
++    let (script, script_error) = match crate::managed_theme::script(&crate::script::path()) {
++        Ok(source) => (source, None),
++        Err(error) => (None, Some(error.to_string())),
++    };
++    Config { loaded: crate::config::load(), script, script_error, revision }
+ }
+ 
+ fn stamp(p: &PathBuf) -> Option<SystemTime> {
+--- /dev/null
++++ b/src/notifications.rs
+@@ -0,0 +1,249 @@
++//! Fixed Dragonarchy bar/control API. Only aggregate state crosses the bus.
++//! Calls address the current unique notification owner without D-Bus activation.
++
++use std::io::Write;
++
++use zbus::blocking::{Connection, MessageIterator, fdo::DBusProxy};
++use zbus::{MatchRule, message::Type, names::BusName};
++
++const NAME: &str = "org.freedesktop.Notifications";
++const PATH: &str = "/app/hokum/Daemon";
++const IFACE: &str = "app.hokum.Daemon";
++type Status = (u64, bool, u32, bool);
++
++fn owner(conn: &Connection) -> zbus::Result<String> {
++    Ok(DBusProxy::new(conn)?.get_name_owner(BusName::try_from(NAME)?)?.to_string())
++}
++
++fn status(conn: &Connection, unique: &str) -> zbus::Result<Status> {
++    let reply = conn.call_method(Some(unique), PATH, Some(IFACE), "Status", &())?;
++    let state = reply.body().deserialize()?;
++    if owner(conn)? != unique {
++        return Err(zbus::Error::Failure("notification owner changed".into()));
++    }
++    Ok(state)
++}
++
++fn print(state: Option<Status>) -> std::io::Result<()> {
++    let output = match state {
++        Some((_, enabled, unread, dnd)) => serde_json::json!({
++            "available": true, "history_enabled": enabled,
++            "unread": if enabled { Some(unread) } else { None }, "dnd": dnd,
++        }),
++        None => serde_json::json!({
++            "available": false, "history_enabled": null, "unread": null, "dnd": null,
++        }),
++    };
++    let mut out = std::io::stdout().lock();
++    writeln!(out, "{output}")?;
++    out.flush()
++}
++
++fn watch(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
++    // Keep synchronous queries off the signal connection: a full signal queue
++    // must not prevent that same connection from receiving its method replies.
++    let query = Connection::session()?;
++    // Subscribe before sampling. Versioned payloads let the initial snapshot
++    // supersede events already queued; no one-second sampler or content channel.
++    let mut messages = MessageIterator::from(conn);
++    let bus = DBusProxy::new(conn)?;
++    bus.add_match_rule(MatchRule::builder().msg_type(Type::Signal)
++        .sender("org.freedesktop.DBus")?.interface("org.freedesktop.DBus")?
++        .member("NameOwnerChanged")?.add_arg(NAME)?.build())?;
++    bus.add_match_rule(MatchRule::builder().msg_type(Type::Signal)
++        .path(PATH)?.interface(IFACE)?.member("StatusChanged")?.build())?;
++    let sample = || -> zbus::Result<(Option<String>, Option<Status>)> {
++        if !DBusProxy::new(&query)?.name_has_owner(BusName::try_from(NAME)?)? {
++            return Ok((None, None));
++        }
++        let unique = owner(&query)?;
++        let state = status(&query, &unique)?;
++        Ok((Some(unique), Some(state)))
++    };
++    let (mut unique, mut last) = sample()?;
++    print(last)?;
++    for message in &mut messages {
++        let message = message?;
++        let header = message.header();
++        if header.message_type() != Type::Signal { continue; }
++        if owner_change(&message)?.is_some() {
++            // Resolve now, not from an obsolete queued owner-change payload.
++            (unique, last) = sample()?;
++            print(last)?;
++        } else if header.path().is_some_and(|p| p.as_str() == PATH)
++            && header.interface().is_some_and(|i| i.as_str() == IFACE)
++            && header.member().is_some_and(|m| m.as_str() == "StatusChanged")
++            && header.sender().is_some_and(|s| Some(s.as_str()) == unique.as_deref())
++        {
++            let state: Status = message.body().deserialize()?;
++            if owner(&query).ok().as_deref() != unique.as_deref() {
++                (unique, last) = sample()?;
++                print(last)?;
++            } else if last.is_none_or(|s| state.0 > s.0 || state == s) { // Repeat exact heartbeats, never older versions.
++                print(Some(state))?;
++                last = Some(state);
++            }
++        }
++    }
++    Err("session bus stream ended".into())
++}
++
++fn owner_change(message: &zbus::Message) -> zbus::Result<Option<(String, String)>> {
++    let header = message.header();
++    if header.message_type() != Type::Signal
++        || !header.sender().is_some_and(|s| s.as_str() == "org.freedesktop.DBus")
++        || !header.interface().is_some_and(|i| i.as_str() == "org.freedesktop.DBus")
++        || !header.member().is_some_and(|m| m.as_str() == "NameOwnerChanged")
++    {
++        return Ok(None);
++    }
++    let (name, old, new): (String, String, String) = message.body().deserialize()?;
++    Ok((name == NAME).then_some((old, new)))
++}
++
++fn owned_control(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
++    let [operation, pid, child_fd, compositor_fd] = args else {
++        return Err("expected PID and inherited child/compositor pidfds".into());
++    };
++    let pid: u32 = pid.parse()?;
++    let child_fd: libc::c_int = child_fd.parse()?;
++    let compositor_fd: libc::c_int = compositor_fd.parse()?;
++    if pid <= 1 || child_fd <= 2 || compositor_fd <= 2 || child_fd == compositor_fd {
++        return Err("invalid Hokum process binding".into());
++    }
++    let conn = Connection::session()?;
++    let dbus = DBusProxy::new(&conn)?;
++    let mut watch = None;
++    if operation == "watch-owned" {
++        watch = Some(MessageIterator::from(&conn));
++        dbus.add_match_rule(MatchRule::builder().msg_type(Type::Signal)
++            .sender("org.freedesktop.DBus")?.interface("org.freedesktop.DBus")?
++            .member("NameOwnerChanged")?.add_arg(NAME)?.build())?;
++    }
++    while !dbus.name_has_owner(BusName::try_from(NAME)?)? {
++        let Some(messages) = &mut watch else { return Ok(false) };
++        loop {
++            let message = messages.next().ok_or("Hokum session bus disconnected")??;
++            if owner_change(&message)?.is_some() { break; }
++        }
++    }
++    let unique = dbus.get_name_owner(BusName::try_from(NAME)?)?;
++    if dbus.get_connection_unix_process_id(BusName::try_from(unique.as_str())?)? != pid {
++        return Err("notification owner is not the admitted Hokum process".into());
++    }
++    let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{child_fd}"))?;
++    if !info.lines().any(|line| line.strip_prefix("Pid:").is_some_and(|value| value.trim().parse() == Ok(pid))) {
++        return Err("Hokum pidfd no longer names the admitted process".into());
++    }
++    let mut pins = [child_fd, compositor_fd].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
++    // SAFETY: `pins` is a writable array of two initialized pollfd records.
++    if unsafe { libc::poll(pins.as_mut_ptr(), pins.len() as libc::nfds_t, 0) } != 0 {
++        return Err("Hokum process or compositor liveness was lost".into());
++    }
++    if operation == "reload-owned" {
++        // One connection pins the bus generation, and the unique destination
++        // cannot activate or redirect Reload if the admitted daemon exits.
++        let _: () = conn.call_method(Some(unique.as_str()), PATH, Some(IFACE), "Reload", &())?
++            .body().deserialize()?;
++    }
++    if let Some(messages) = watch {
++        let mut out = std::io::stdout().lock();
++        out.write_all(b"ready\n")?;
++        out.flush()?;
++        for message in messages {
++            if owner_change(&message?)?.is_some_and(|(old, new)| old == unique.as_str() && old != new) {
++                return Err("Hokum lost the notification name".into());
++            }
++        }
++        return Err("Hokum session bus disconnected".into());
++    }
++    Ok(true)
++}
++
++pub fn control(args: &[String]) -> i32 {
++    let operation = args.first().map(String::as_str).unwrap_or("");
++    if matches!(operation, "check-owned" | "reload-owned" | "watch-owned") {
++        return match owned_control(args) {
++            Ok(true) => 0,
++            Ok(false) => 3,
++            Err(error) => {
++                eprintln!("dragon-notifications: {error}");
++                if operation == "reload-owned" {
++                    eprintln!("dragon-notifications: reload was not acknowledged; inspect state before retrying");
++                }
++                1
++            }
++        };
++    }
++    let valid = match operation {
++        "status" | "watch" | "toggle" => args.len() == 1,
++        "dnd" => args.len() == 1 || (args.len() == 2 && matches!(args[1].as_str(), "on" | "off" | "toggle")),
++        _ => false,
++    };
++    if !valid {
++        eprintln!("usage: hokum notifications status|watch|toggle|dnd [on|off|toggle]");
++        return 2;
++    }
++    // Retry only failed subscriptions or snapshots; a healthy watch remains
++    // event-driven, including when the notification name has no owner.
++    if operation == "watch" {
++        let mut delay = std::time::Duration::from_secs(1);
++        loop {
++            let started = std::time::Instant::now();
++            let result = (|| -> Result<(), Box<dyn std::error::Error>> {
++                let conn = Connection::session()?;
++                watch(&conn)
++            })();
++            match result {
++                Ok(()) => return 0,
++                Err(error) => {
++                    if error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe) {
++                        return 1;
++                    }
++                    if print(None).is_err() { return 1; }
++                    eprintln!("dragon-notifications: watch: {error}");
++                    if started.elapsed() >= std::time::Duration::from_secs(30) {
++                        delay = std::time::Duration::from_secs(1);
++                    }
++                    std::thread::sleep(delay);
++                    delay = (delay * 2).min(std::time::Duration::from_secs(30));
++                }
++            }
++        }
++    }
++    let run = || -> Result<(), Box<dyn std::error::Error>> {
++        let conn = Connection::session()?;
++        let unique = owner(&conn)?;
++        let before = status(&conn, &unique)?;
++        match operation {
++            "status" => { print(Some(before))?; }
++            "toggle" => {
++                let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
++                let _: bool = conn.call_method(Some(unique.as_str()), PATH, Some(IFACE), "ToggleCenter", &(token,))?
++                    .body().deserialize()?;
++            }
++            "dnd" => {
++                if let Some(want) = args.get(1) {
++                    let on = match want.as_str() { "on" => true, "off" => false, _ => !before.3 };
++                    let _: bool = conn.call_method(Some(unique.as_str()), PATH, Some(IFACE), "SetDoNotDisturb", &(on,))?
++                        .body().deserialize()?;
++                }
++                print(Some(status(&conn, &unique)?))?;
++            }
++            _ => unreachable!(),
++        }
++        if owner(&conn)? != unique { return Err("notification owner changed".into()); }
++        Ok(())
++    };
++    match run() {
++        Ok(()) => 0,
++        Err(error) => {
++            if matches!(operation, "status" | "watch" | "dnd") { let _ = print(None); }
++            eprintln!("dragon-notifications: {error}");
++            if operation == "toggle" || (operation == "dnd" && args.len() == 2) {
++                eprintln!("dragon-notifications: a requested change may have taken effect; inspect state before retrying");
++            }
++            1
++        }
++    }
++}
+--- /dev/null
++++ b/src/privacy.rs
+@@ -0,0 +1,112 @@
++//! History is displayed only in the same user's active, unlocked local Wayland
++//! logind session. Missing authority fails closed; lock/focus loss never clears data.
++
++use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
++
++use rune::AppHandle;
++use zbus::blocking::{Connection, MessageIterator, Proxy, fdo::DBusProxy};
++use zbus::{MatchRule, message::Type, names::BusName, zvariant::OwnedObjectPath};
++
++const LOGIN: &str = "org.freedesktop.login1";
++const SESSION: &str = "org.freedesktop.login1.Session";
++
++fn session(conn: &Connection) -> zbus::Result<(String, OwnedObjectPath)> {
++    let id = std::env::var("XDG_SESSION_ID")
++        .map_err(|_| zbus::Error::Failure("XDG_SESSION_ID is required for history".into()))?;
++    let owner = DBusProxy::new(conn)?.get_name_owner(BusName::try_from(LOGIN)?)?.to_string();
++    let manager = Proxy::new(conn, owner.as_str(), "/org/freedesktop/login1", "org.freedesktop.login1.Manager")?;
++    let path: OwnedObjectPath = manager.call("GetSession", &(id,))?;
++    drop(manager);
++    Ok((owner, path))
++}
++
++fn state(conn: &Connection, owner: &str, path: &str) -> zbus::Result<(bool, bool)> {
++    let proxy = Proxy::new(conn, owner, path, SESSION)?;
++    let (uid, _): (u32, OwnedObjectPath) = proxy.get_property("User")?;
++    // SAFETY: getuid takes no pointers and has no preconditions.
++    let own_uid = unsafe { libc::getuid() };
++    let kind: String = proxy.get_property("Type")?;
++    let remote: bool = proxy.get_property("Remote")?;
++    let active: bool = proxy.get_property("Active")?;
++    let locked: bool = proxy.get_property("LockedHint")?;
++    let current = DBusProxy::new(conn)?.get_name_owner(BusName::try_from(LOGIN)?)?;
++    Ok((uid == own_uid && kind == "wayland" && !remote && active && current.as_str() == owner, locked))
++}
++
++pub fn unlocked() -> bool {
++    let read = || -> zbus::Result<bool> {
++        let conn = Connection::system()?;
++        let (owner, path) = session(&conn)?;
++        let (active, locked) = state(&conn, &owner, path.as_str())?;
++        Ok(active && !locked)
++    };
++    read().unwrap_or(false)
++}
++
++fn apply(window: &AppHandle<crate::settings::Ui>, safe: &AtomicBool, unlocked: bool) {
++    safe.store(unlocked, Ordering::Release);
++    if !unlocked { window.update(|s, tx| { s.redact(); tx.instant(); }); }
++}
++
++pub fn spawn(window: AppHandle<crate::settings::Ui>) -> Arc<AtomicBool> {
++    let safe = Arc::new(AtomicBool::new(false));
++    let shared = safe.clone();
++    std::thread::spawn(move || {
++        let follow = || -> zbus::Result<()> {
++            let conn = Connection::system()?;
++            let query = Connection::system()?;
++            let mut messages = MessageIterator::from(&conn);
++            let bus = DBusProxy::new(&conn)?;
++            // Subscribe to authority loss before resolving its unique owner.
++            bus.add_match_rule(MatchRule::builder().msg_type(Type::Signal)
++                .sender("org.freedesktop.DBus")?.interface("org.freedesktop.DBus")?
++                .member("NameOwnerChanged")?.add_arg(LOGIN)?.build())?;
++            // Lock requests precede LockedHint; subscribe before resolving the
++            // session path, then filter the queued requests to that exact path.
++            bus.add_match_rule(MatchRule::builder().msg_type(Type::Signal)
++                .sender(LOGIN)?.interface(SESSION)?.member("Lock")?.build())?;
++            let (owner, path) = session(&query)?;
++            bus.add_match_rule(MatchRule::builder().msg_type(Type::Signal)
++                .sender(owner.as_str())?.path(path.as_str())?.build())?;
++            let (active, locked) = state(&query, &owner, path.as_str())?;
++            let mut lock_requested = locked;
++            let mut observed_locked = locked;
++            apply(&window, &shared, active && !locked);
++            for message in &mut messages {
++                let message = message?;
++                let header = message.header();
++                if header.message_type() != Type::Signal { continue; }
++                if header.sender().is_some_and(|s| s.as_str() == "org.freedesktop.DBus")
++                    && header.interface().is_some_and(|i| i.as_str() == "org.freedesktop.DBus")
++                    && header.member().is_some_and(|m| m.as_str() == "NameOwnerChanged")
++                {
++                    let (name, _, _): (String, String, String) = message.body().deserialize()?;
++                    if name == LOGIN { return Err(zbus::Error::Failure("logind authority changed".into())); }
++                }
++                if !header.sender().is_some_and(|s| s.as_str() == owner)
++                    || !header.path().is_some_and(|p| p.as_str() == path.as_str()) { continue; }
++                if header.interface().is_some_and(|i| i.as_str() == SESSION)
++                    && header.member().is_some_and(|m| m.as_str() == "Lock") {
++                    // A lock request precedes the locker's LockedHint. Do not
++                    // reopen in that interval, even when another property changes.
++                    lock_requested = true;
++                    apply(&window, &shared, false);
++                    continue;
++                }
++                let (active, locked) = state(&query, &owner, path.as_str())?;
++                if locked { observed_locked = true; }
++                if observed_locked && !locked {
++                    lock_requested = false;
++                    observed_locked = false;
++                }
++                apply(&window, &shared, active && !locked && !lock_requested);
++            }
++            Err(zbus::Error::Failure("logind stream ended".into()))
++        };
++        if let Err(error) = follow() {
++            apply(&window, &shared, false);
++            eprintln!("hokum: history hidden: {error}");
++        }
++    });
++    safe
++}
+--- a/src/theme.rs
++++ b/src/theme.rs
+@@ -515,6 +515,24 @@
+ pub message: String,
+             }
+ 
++impl Problem {
++    fn managed(message: String) -> Self {
++        Self { line: usize::MAX, message }
++    }
++
++    pub fn is_managed(&self) -> bool {
++        self.line == usize::MAX
++    }
++
++    pub(crate) fn input(message: String) -> Self {
++        Self { line: usize::MAX - 1, message }
++    }
++
++    pub fn is_fatal(&self) -> bool {
++        self.is_managed() || self.line == usize::MAX - 1
++    }
++}
++
+ impl std::fmt::Display for Problem {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        write!(f, "line {}: {}", self.line, self.message)
++        if self.is_fatal() { write!(f, "{}", self.message) } else { write!(f, "line {}: {}", self.line, self.message) }
+@@ -1070,7 +1081,11 @@
+             if BUNDLED.iter().any(|(b, _)| *b == id) {
+                 continue;
+             }
+-            let name = std::fs::read_to_string(&f).ok().and_then(|s| title(&s)).unwrap_or_else(|| id.clone());
++            let name = match crate::managed_theme::read(&f) {
++                Ok((s, _)) => title(&s).unwrap_or_else(|| id.clone()),
++                Err(crate::managed_theme::ReadError::Other) => id.clone(),
++                Err(crate::managed_theme::ReadError::Managed(e)) => { eprintln!("hokum: gallery: {e}"); continue; }
++            };
+             out.push((id, name));
+         }
+     }
+@@ -1106,23 +1121,32 @@
+ /// `"signal"` is bundled; `"my-theme"` is themes/my-theme.kdl; anything with a `/` (or `~`) is
+ /// a path.
+-pub fn find(id: &str) -> Option<Found> {
+-    if let Some((_, src)) = BUNDLED.iter().find(|(b, _)| *b == id) {
+-        return Some(Found::Bundled(src));
+-    }
+-    let path = if let Some(rest) = id.strip_prefix("~/") {
++fn reference(id: &str) -> Option<PathBuf> {
++    Some(if let Some(rest) = id.strip_prefix("~/") {
+         std::env::var_os("HOME").map(PathBuf::from)?.join(rest)
+     } else if id.contains('/') {
+         PathBuf::from(id)
+     } else {
+         dir().join(format!("{id}.kdl"))
+-    };
+-    path.is_file().then_some(Found::File(path))
++    })
++}
++
++pub fn find(id: &str) -> Option<Found> {
++    if let Some((_, src)) = BUNDLED.iter().find(|(b, _)| *b == id) {
++        return Some(Found::Bundled(src));
++    }
++    let path = reference(id)?;
++    path.is_file().then_some(Found::File(path))
+ }
+ 
+ /// A theme's own source.
+-pub fn source(id: &str) -> Option<String> {
+-    match find(id)? {
+-        Found::Bundled(src) => Some(src.to_owned()),
+-        Found::File(p) => std::fs::read_to_string(p).ok(),
++pub fn source(id: &str) -> Result<Option<(String, bool)>, String> {
++    if let Some((_, src)) = BUNDLED.iter().find(|(b, _)| *b == id) {
++        return Ok(Some((src.to_string(), false)));
++    }
++    let Some(path) = reference(id) else { return Ok(None) };
++    match crate::managed_theme::read(&path) {
++        Ok(source) => Ok(Some(source)),
++        Err(crate::managed_theme::ReadError::Other) => Ok(None),
++        Err(crate::managed_theme::ReadError::Managed(error)) => Err(error),
+     }
+ }
+@@ -1131,12 +1154,23 @@
+ pub fn resolve(id: &str) -> Result<Theme, Vec<Problem>> {
+     let mut chain = Vec::new();
+     let mut next = Some(if id.is_empty() { "capsule".to_owned() } else { id.to_owned() });
++    let mut managed_chain = false;
+     while let Some(id) = next.take() {
+         if chain.len() >= 4 || chain.iter().any(|t: &Theme| t.id == id) {
+-            return Err(vec![Problem { line: 0, message: format!("`{id}` starts from itself or goes too deep") }]);
++            let message = format!("`{id}` starts from itself or goes too deep");
++            return Err(vec![if managed_chain { Problem::managed(message) } else { Problem { line: 0, message } }]);
+         }
+-        let src = source(&id).ok_or_else(|| vec![Problem { line: 0, message: format!("no theme called `{id}` (not bundled, and no {}/{id}.kdl)", dir().display()) }])?;
+-        let t = parse(&src, &id)?;
++        let (src, managed) = source(&id).map_err(|e| vec![Problem::managed(e)])?
++            .ok_or_else(|| {
++                let message = format!("no theme called `{id}` (not bundled, and no {}/{id}.kdl)", dir().display());
++                vec![if managed_chain { Problem::managed(message) } else { Problem { line: 0, message } }]
++            })?;
++        managed_chain |= managed;
++        let t = parse(&src, &id).map_err(|problems| {
++            if managed_chain {
++                problems.into_iter().map(|p| Problem::managed(p.to_string())).collect()
++            } else { problems }
++        })?;
+         next = t.base.clone();
+         chain.push(t);
+     }
+@@ -1149,7 +1183,7 @@
+     }
+     let missing = missing_templates(&out.rules, &out);
+     if !missing.is_empty() {
+-        return Err(missing);
++        return Err(if managed_chain { missing.into_iter().map(|p| Problem::managed(p.to_string())).collect() } else { missing });
+     }
+     let first = &chain[0];
+     out.id = first.id.clone();
+--- a/src/cards.rs
++++ b/src/cards.rs
+@@ -84,6 +84,15 @@
+     /// The config, its theme and the script from files (at startup, and whenever they change).
+     /// A config with problems keeps the last good look.
+-    pub fn configure(&mut self, config: Config) {
++    pub fn configure(&mut self, config: Config) -> crate::managed_theme::ConfigureOutcome {
++        let Some(mut gate) = crate::managed_theme::lock_current_load(config.revision) else { return crate::managed_theme::ConfigureOutcome::Stale };
++        let compiled_script = match config.validate() {
++            Ok(script) => script,
++            Err(error) => {
++                self.history_safe = false;
++                eprintln!("hokum: configuration unavailable: {error}");
++                return crate::managed_theme::ConfigureOutcome::Refused;
++            }
++        };
+         if !config.loaded.ok() {
+             for p in &config.loaded.problems {
+                 eprintln!("hokum: config.kdl: {p}");
+@@ -104,4 +110,9 @@
+         let behaviour = if config.loaded.ok() { config.loaded.behaviour } else { self.settings.clone() };
+         self.apply(behaviour);
++        if self.history_safe {
++            crate::managed_theme::ConfigureOutcome::Applied(self.settings.do_not_disturb)
++        } else {
++            crate::managed_theme::ConfigureOutcome::Refused
++        }
+     }
+ 
+--- a/src/watch.rs
++++ b/src/watch.rs
+@@ -34,6 +34,13 @@
+ }
+ 
+ pub fn spawn(overlay: OverlayHandle<crate::cards::Ui>, window: AppHandle<crate::settings::Ui>) {
++    let (recovery_overlay, recovery_window) = (overlay.clone(), window.clone());
++    crate::managed_theme::watch(move || {
++        let config = load();
++        let copy = config.clone();
++        recovery_overlay.update(move |ui, _| { let _ = ui.configure(copy); });
++        recovery_window.update(move |ui, _| ui.configure(config));
++    });
+     std::thread::spawn(move || {
+         let mut base = crate::config::load().base_id;
+         let mut last = fingerprint(&base);
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -70,5 +70,7 @@
+             Ok(e) => e,
+             Err(msg) => {
++                let _ = crate::managed_theme::begin_load();
++                self.reload();
+                 self.error = Some(msg);
+                 return;
+             }
+@@ -80,7 +81,7 @@
+         self.reload();
+     }
+ 
+-    fn reload(&mut self) {
++    pub(crate) fn reload(&mut self) {
+         let config = crate::watch::load();
+         if let Some(o) = &self.overlay {
+             let c = config.clone();
+@@ -121,11 +122,23 @@
+     fn edit_config(&mut self) {
+         let p = crate::config::path();
+-        if !p.exists() {
+-            let written = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&p, crate::config::DEFAULT));
+-            if let Err(e) = written {
+-                self.error = Some(format!("Couldn't write {}: {e}", p.display()));
+-                return;
+-            }
++        let result = match crate::managed_theme::preference(&p) {
++            Ok(Some(_)) => Ok(()),
++            Ok(None) => match std::fs::symlink_metadata(p.with_file_name("settings.json")) {
++                Ok(_) => Err(std::io::Error::other("legacy settings.json requires migration before editing")),
++                Err(error) if error.kind() == std::io::ErrorKind::NotFound =>
++                    p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| {
++                        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&p)?;
++                        std::io::Write::write_all(&mut file, crate::config::DEFAULT.as_bytes())
++                    }),
++                Err(error) => Err(error),
++            },
++            Err(error) => Err(error),
++        };
++        if let Err(error) = result {
++            let _ = crate::managed_theme::begin_load();
++            self.reload();
++            self.error = Some(format!("Couldn't open {}: {error}", p.display()));
++            return;
+         }
+         open(&p);
+     }
+--- a/src/bus.rs
++++ b/src/bus.rs
+@@ -260,6 +260,9 @@
+     fn set_do_not_disturb(&self, on: bool) -> zbus::fdo::Result<bool> {
+-        let failed = zbus::fdo::Error::Failed;
+-        if !crate::config::load().ok() {
++        let checked = crate::watch::load();
++        if let Err(error) = self.apply_config(checked) {
+-            return Err(failed("config.kdl has problems (see `hokum check`); fix them first".into()));
++            return Err(self.edit_failure(format!("do-not-disturb preflight failed: {error}")));
+         }
+-        let mut e = crate::config::Edit::open().map_err(failed)?;
++        let mut e = match crate::config::Edit::open() {
++            Ok(edit) => edit,
++            Err(error) => return Err(self.edit_failure(format!("couldn't open config.kdl: {error}"))),
++        };
+--- a/src/bus.rs
++++ b/src/bus.rs
+@@ -233,2 +233,35 @@
+ impl Control {
++    fn apply_config(&self, config: crate::watch::Config) -> zbus::fdo::Result<bool> {
++        if let Err(error) = config.validate() {
++            self.reject_config(&config);
++            return Err(zbus::fdo::Error::Failed(error));
++        }
++        let copy = config.clone();
++        let settings = self.settings.clone();
++        let outcome = self.ask(move |s| {
++            let outcome = s.configure(copy);
++            settings.update(move |s, _| s.configure(config));
++            outcome
++        })?;
++        match outcome {
++            crate::managed_theme::ConfigureOutcome::Applied(dnd) => Ok(dnd),
++            crate::managed_theme::ConfigureOutcome::Refused => Err(zbus::fdo::Error::Failed("overlay refused configuration".into())),
++            crate::managed_theme::ConfigureOutcome::Stale => Err(zbus::fdo::Error::Failed("configuration was superseded before overlay acceptance".into())),
++        }
++    }
++
++    fn edit_failure(&self, error: String) -> zbus::fdo::Error {
++        match self.apply_config(crate::watch::load()) {
++            Ok(_) => zbus::fdo::Error::Failed(error),
++            Err(refresh) => zbus::fdo::Error::Failed(format!("{error}; revalidation not acknowledged: {refresh}")),
++        }
++    }
++
++    fn reject_config(&self, config: &crate::watch::Config) {
++        let overlay = config.clone();
++        let settings = config.clone();
++        self.ui.update(move |s, _| { let _ = s.configure(overlay); });
++        self.settings.update(move |s, _| s.configure(settings));
++    }
++
+     /// Runs `f` on the overlay's state and waits for its answer.
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -46,12 +46,19 @@
+ /// The config's text: the file, a migrated settings.json, or the default.
+-fn text() -> String {
+-    if let Ok(s) = std::fs::read_to_string(path()) {
+-        return s;
++fn text() -> Result<String, String> {
++    match crate::managed_theme::preference(&path()).map_err(|e| format!("config.kdl: {e}"))? {
++        Some(s) => Ok(s),
++        None => Ok(migrate()?.unwrap_or_else(|| DEFAULT.to_owned())),
+     }
+-    migrate().unwrap_or_else(|| DEFAULT.to_owned())
+ }
+ 
+ pub fn load() -> Loaded {
+-    load_src(&text())
++    match text() {
++        Ok(source) => load_src(&source),
++        Err(error) => {
++            let mut loaded = load_src(DEFAULT);
++            loaded.problems.push(Problem::input(error));
++            loaded
++        }
++    }
+ }
+ 
+@@ -110,8 +116,9 @@
+-/// settings.json, from before config.kdl, written out as a config once (and set aside).
++/// settings.json, from before config.kdl, written out once while preserving the old file.
+-fn migrate() -> Option<String> {
++fn migrate() -> Result<Option<String>, String> {
+     let old = crate::style::dir().join("settings.json");
+-    let legacy: Legacy = serde_json::from_str(&std::fs::read_to_string(&old).ok()?).ok()?;
+-    let mut e = Edit { doc: DEFAULT.parse().ok()? };
++    let Some(source) = crate::managed_theme::preference(&old).map_err(|e| format!("settings.json: {e}"))? else { return Ok(None) };
++    let legacy: Legacy = serde_json::from_str(&source).map_err(|e| format!("settings.json: {e}"))?;
++    let mut e = Edit { doc: DEFAULT.parse().map_err(|e| format!("default config: {e}"))? };
+     let base = match legacy.theme.as_deref().filter(|t| !t.is_empty()) {
+         Some(t) => std::path::Path::new(t).file_stem().and_then(|s| s.to_str()).unwrap_or("soft").to_owned(),
+         None => "soft".into(),
+@@ -145,13 +152,14 @@
+     }
+     // The old style sat under no theme; as overrides it sits on Soft.
+     if let (Some(s), true) = (legacy.style, base == "soft") {
+-        legacy_style(&mut e, s, &crate::theme::resolve("soft").ok()?.base(true));
++        legacy_style(&mut e, s, &crate::theme::resolve("soft").map_err(|p| format!("soft theme: {p:?}"))?.base(true));
+     }
+     let text = e.doc.to_string();
+-    if std::fs::write(path(), &text).is_ok() {
+-        let _ = std::fs::rename(&old, old.with_extension("json.migrated"));
+-    }
+-    Some(text)
++    let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(path())
++        .map_err(|e| format!("creating migrated config.kdl: {e}"))?;
++    std::io::Write::write_all(&mut output, text.as_bytes())
++        .map_err(|e| format!("writing migrated config.kdl: {e}"))?;
++    Ok(Some(text))
+ }
+ 
+ /// The old look controls as tokens, written only where they differ from `soft`.
+@@ -238,6 +246,6 @@
+     /// rather than overwrite what someone is in the middle of writing.
+     pub fn open() -> Result<Edit, String> {
+-        let src = text();
++        let src = text()?;
+         src.parse::<KdlDocument>().map(|doc| Edit { doc }).map_err(|e| format!("config.kdl doesn't parse yet ({e}); fix it and try again"))
+     }
+ 
+--- a/src/bus.rs
++++ b/src/bus.rs
+@@ -286,4 +286,5 @@
+     #[zbus(property)]
+-    fn do_not_disturb(&self) -> bool {
+-        self.dnd.load(Ordering::Relaxed)
++    fn do_not_disturb(&self) -> zbus::fdo::Result<bool> {
++        self.history.lock().map(|history| history.dnd)
++            .map_err(|_| zbus::fdo::Error::Failed("history unavailable".into()))
+     }
+@@ -415,4 +416,3 @@
+                 Out::Dnd(on) => {
+-                    dnd.store(on, Ordering::Relaxed);
+                     let changed = HashMap::from([("DoNotDisturb", zbus::zvariant::Value::from(on))]);
+                     let body = (DAEMON_IFACE, changed, Vec::<&str>::new());
+--- a/src/watch.rs
++++ b/src/watch.rs
+@@ -47,3 +47,3 @@
+             let c = config.clone();
+-            overlay.update(move |ui, _| ui.configure(c));
++            overlay.update(move |ui, _| { let _ = ui.configure(c); });
+             window.update(move |ui, _| ui.configure(config));
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -85,3 +85,3 @@
+             let c = config.clone();
+-            o.update(move |ui, _| ui.configure(c));
++            o.update(move |ui, _| { let _ = ui.configure(c); });
+         }
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -90,9 +90,23 @@
+     });
+     let service = argv.first().is_some_and(|a| a == "service");
+     match (headless, service) {
+-        (true, true) => cards::headless(),
+-        (true, false) => rune::App::new(settings::spec()).run(),
++        (true, true) => cards::headless(headless_config()),
++        (true, false) => {
++            let config = headless_config();
++            rune::App::new(settings::spec()).init(move || settings::init_with_config(config)).run();
++        }
+         (false, true) => run(false, argv.iter().any(|a| a == "--replace")),
+         (false, false) => launch(),
+     }
+ }
++
++fn headless_config() -> watch::Config {
++    let config = watch::load();
++    if let Err(error) = config.validate() {
++        refuse(false, &format!("configuration unavailable: {error}"), 78);
++    }
++    if !managed_theme::current_load(config.revision) {
++        refuse(false, "configuration unavailable: stale load", 78);
++    }
++    config
++}
+--- a/src/cards.rs
++++ b/src/cards.rs
+@@ -434,7 +434,11 @@
+ }
+ 
+ fn headless_state() -> Ui {
+-    let mut ui = Ui::new(crate::watch::load(), std::sync::mpsc::channel().0, std::sync::mpsc::channel().0);
++    headless_state_with(crate::headless_config())
++}
++
++fn headless_state_with(config: Config) -> Ui {
++    let mut ui = Ui::new(config, std::sync::mpsc::channel().0, std::sync::mpsc::channel().0);
+     // `--theme light|dark` picks the appearance, as the desktop would.
+     ui.system_dark = !std::env::args().any(|a| a == "light");
+     ui
+@@ -454,8 +458,8 @@
+ }
+ 
+ /// The cards as an app of their own, for headless snapshots (`hokum service --snap`).
+-pub fn headless() {
+-    let theme = crate::config::load().theme;
++pub fn headless(config: Config) {
++    let theme = &config.loaded.theme;
+     let spec = AppSpec {
+         scenes: &[
+             ("demo", demo),
+@@ -473,7 +477,7 @@
+         ],
+         fonts: rune_theme_opencode::FONTS,
+         families: rune_theme_opencode::FAMILIES,
+-        ..AppSpec::new("Hokum", size(&theme, true), headless_state, headless_view)
++        ..AppSpec::new("Hokum", size(theme, true), headless_state, headless_view)
+     };
+-    rune::App::new(spec).run();
++    rune::App::new(spec).init(move || headless_state_with(config)).run();
+ }
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -801,7 +801,11 @@
+ }
+ 
+ pub fn init() -> Ui {
++    init_with_config(crate::watch::load())
++}
++
++pub(crate) fn init_with_config(config: Config) -> Ui {
+     let mut ui = Ui {
+-        loaded: crate::config::load(),
++        loaded: config.loaded.clone(),
+         daemon: Daemon::Checking,
+         overlay: None,
+@@ -821,6 +825,6 @@
+         tile_note: tile_note(),
+         cache: None,
+     };
+-    ui.configure(crate::watch::load());
++    ui.configure(config);
+     ui
+ }
+--- a/src/bus.rs
++++ b/src/bus.rs
+@@ -29,3 +29,27 @@
+ const DAEMON_IFACE: &str = "app.hokum.Daemon";
+ 
++// 0: queued, 1: started, 2: cancelled before execution.
++fn queue_start(state: &std::sync::atomic::AtomicU8) -> bool {
++    state.compare_exchange(0, 1, std::sync::atomic::Ordering::AcqRel,
++        std::sync::atomic::Ordering::Acquire).is_ok()
++}
++
++fn queue_wait<T>(
++    rx: std::sync::mpsc::Receiver<T>, state: &std::sync::atomic::AtomicU8, label: &str,
++) -> zbus::fdo::Result<T> {
++    match rx.recv_timeout(Duration::from_secs(3)) {
++        Ok(value) => Ok(value),
++        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
++            let cancelled = state.compare_exchange(0, 2, std::sync::atomic::Ordering::AcqRel,
++                std::sync::atomic::Ordering::Acquire).is_ok();
++            let detail = if cancelled { "cancelled before execution" }
++                else { "already started; outcome unknown" };
++            Err(zbus::fdo::Error::Failed(format!("{label}: {detail}")))
++        }
++        // The callback might have started and unwound before sending its reply.
++        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) =>
++            Err(zbus::fdo::Error::Failed(format!("{label}: queue closed; outcome unknown"))),
++    }
++}
++
+ struct Server {
+@@ -210,6 +234,11 @@
+         let retain = !hint::<bool>(&hints, "transient").unwrap_or(false);
+         let (tx, rx) = std::sync::mpsc::channel();
+-        self.ui.update(move |s, _| { let _ = tx.send(s.upsert_notification(n, generation, retain)); });
+-        rx.recv_timeout(Duration::from_secs(3))
+-            .map_err(|_| zbus::fdo::Error::Failed("notification queue did not answer".into()))?
++        let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
++        let queued = state.clone();
++        self.ui.update(move |s, _| {
++            if queue_start(&queued) {
++                let _ = tx.send(s.upsert_notification(n, generation, retain));
++            }
++        });
++        queue_wait(rx, &state, "notification")?
+     }
+@@ -236,7 +265,9 @@
+     fn ask<T: Send + 'static>(&self, f: impl FnOnce(&mut Ui) -> T + Send + 'static) -> zbus::fdo::Result<T> {
+         let (tx, rx) = std::sync::mpsc::channel();
++        let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
++        let queued = state.clone();
+         self.ui.update(move |s, _| {
+-            let _ = tx.send(f(s));
++            if queue_start(&queued) { let _ = tx.send(f(s)); }
+         });
+-        rx.recv_timeout(Duration::from_secs(3)).map_err(|_| zbus::fdo::Error::Failed("Hokum's overlay didn't answer".into()))
++        queue_wait(rx, &state, "overlay")
+     }
+@@ -261,9 +292,12 @@
+         let safe = crate::privacy::unlocked();
+         let (tx, rx) = std::sync::mpsc::channel();
++        let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
++        let queued = state.clone();
+         self.settings.update(move |s, t| {
+-            t.instant();
+-            let _ = tx.send(s.toggle_center(token, safe));
++            if queue_start(&queued) {
++                t.instant();
++                let _ = tx.send(s.toggle_center(token, safe));
++            }
+         });
+-        rx.recv_timeout(Duration::from_secs(3))
+-            .map_err(|_| zbus::fdo::Error::Failed("center queue did not answer".into()))?
++        queue_wait(rx, &state, "center")?
+     }
+@@ -297,3 +333,3 @@
+             Ok(now) => Ok(now),
+-            Err(error) => Err(self.edit_failure(format!("do-not-disturb saved, but apply failed: {error}"))),
++            Err(error) => Err(self.edit_failure(format!("do-not-disturb saved, but apply was not acknowledged: {error}"))),
+         }
+--- a/src/bus.rs
++++ b/src/bus.rs
+@@ -480,3 +480,6 @@
+             Ok(_) => 0,
+-            Err(e) => fail(&e),
++            Err(e) => {
++                eprintln!("hokum: dismiss may have taken effect; inspect state before retrying");
++                fail(&e)
++            },
+         },
+@@ -490,3 +493,6 @@
+                 Ok(false) => fail(&"no notifications"),
+-                Err(e) => fail(&e),
++                Err(e) => {
++                    eprintln!("hokum: invoke may have taken effect; inspect state before retrying");
++                    fail(&e)
++                },
+             }
+@@ -520,3 +526,6 @@
+                 Ok(on) => print(on),
+-                Err(e) => return fail(&e),
++                Err(e) => {
++                    if want.is_some() { eprintln!("hokum: do-not-disturb may have changed; inspect state before retrying"); }
++                    return fail(&e);
++                },
+             }
+--- a/src/cards.rs
++++ b/src/cards.rs
+@@ -88,3 +88,9 @@
+     }
+ 
++    /// Repeat only the current aggregate, in the same order as mutations.
++    pub(crate) fn heartbeat(&self) -> bool {
++        let (version, enabled, unread, dnd) = self.status();
++        self.out.send(Out::Status(version, enabled, unread, dnd)).is_ok()
++    }
++
+     pub(crate) fn clear(&mut self) {
+--- a/src/bus.rs
++++ b/src/bus.rs
+@@ -425,3 +425,4 @@
+     let control = Control { ui: overlay.clone(), settings: settings.clone(), history: history.clone() };
++    let heartbeat = Arc::downgrade(&history);
+     let conn = zbus::blocking::connection::Builder::session()?
+         .serve_at(PATH, Server { ui: overlay.clone(), history })?
+@@ -430,3 +431,23 @@
+     let daemon = claim(&conn, replace);
++    // A heartbeat must traverse the same overlay queue as notifications.
++    // At most one is queued while that owner is stalled.
++    let pulse = overlay.clone();
++    std::thread::spawn(move || loop {
++        std::thread::sleep(Duration::from_secs(5));
++        if heartbeat.upgrade().is_none() { break; }
++        let (done, waiting) = std::sync::mpsc::sync_channel(1);
++        pulse.update_if(move |ui, _| {
++            let sent = ui.history.lock().is_ok_and(|history| history.heartbeat());
++            let _ = done.send(sent);
++            false
++        });
++        loop {
++            match waiting.recv_timeout(Duration::from_secs(5)) {
++                Ok(true) => break,
++                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if heartbeat.strong_count() > 0 => {}
++                _ => return,
++            }
++        }
++    });
+     follow_color_scheme(&conn, overlay);
+     let lost = conn.clone();

@@ -19,13 +19,7 @@ volume() {
 }
 
 show_volume() {
-    local value=$1 wob
-    # Retain the existing optional session WOB transport; never create, remove,
-    # open an unrelated path, or block the media key when no reader is present.
-    [[ ${HYPRLAND_INSTANCE_SIGNATURE:-} =~ ^[a-zA-Z0-9_-]+$ ]] || return 0
-    wob=/tmp/$HYPRLAND_INSTANCE_SIGNATURE.wob
-    [[ -p $wob && -O $wob && ! -L $wob ]] || return 0
-    timeout 0.2s bash -c 'printf "%s\n" "$1" >"$2"' _ "$value" "$wob" || :
+    "$HOME/.local/bin/dragon-wob" "$1"
 }
 
 case "$1" in

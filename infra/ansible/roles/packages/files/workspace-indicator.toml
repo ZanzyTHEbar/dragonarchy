@@ -1,0 +1,8 @@
+# Parsed directly by upstream v0.7.1; never loaded as compositor configuration.
+# Reuse the existing current/theme/hyprland-palette.conf publisher (no new writer).
+theme = "auto"
+style = "dots"
+position = "bottom"
+display_ms = 1200
+fade_in_ms = 150
+fade_out_ms = 300

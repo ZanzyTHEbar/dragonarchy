@@ -49,8 +49,6 @@ The current control plane contains:
 - `asus_laptop`
 - `hibernation`
 - `resolved`
-- `netbird`
-- `openfortivpn`
 - `aio-cooler`
 - `v4l2loopback`
 - `power_sleep`
@@ -60,7 +58,26 @@ The current control plane contains:
 
 ## Package ownership
 
-The `packages` role does not author package lists. It runs `scripts/install/export-package-plan.sh` against `scripts/install/deps.manifest.toml` using inventory (`host_profile_packages`, host name, features). Repo-native installs use `pacman`/`apt`; `paru` and `script` tiers are reported as pending. See `docs/architecture/package-manifest-contract.md`.
+The `packages` role does not author package lists. It runs `scripts/install/export-package-plan.sh` against `scripts/install/deps.manifest.toml` using inventory (`host_profile_packages`, host name, features). Repo-native installs use `pacman`/`apt`; selected `paru` and `script` tiers block managed completion. Host-specific opt-in groups that inventory does not select are not part of the required plan. See `docs/architecture/package-manifest-contract.md`.
+
+### Debian Git libsecret provider boundary
+
+The selected Debian `core_cli` helper has a fresh-install-only source path.
+Publication creates a root-controlled anchor beside the canonical Git helper
+and links the two names to the same inode without replacing either. A legacy
+marker, helper, license directory, build cache, or incomplete anchor is not
+adoption authority and is refused for separate reconciliation. The helper
+license is retained inside the new anchor. A failed build or publication may
+leave its dedicated build account, workspace, or incomplete anchor; preserve
+them for inspection rather than removing them automatically.
+
+Even a complete anchored helper does **not** authorize a repeat managed
+package transaction or Debian upgrade: both currently refuse before package
+actions until native-package collision and recovery policy is established.
+This includes `microdragon` and `ubuntu-mobile-dev`;
+Arch's native Git helper is unchanged. The build assumes trusted root, stable
+mounts and account lookup, and no concurrent process using the dedicated build
+UID. This source implementation has not been runtime or crash qualified.
 
 ## Service ownership
 
@@ -68,9 +85,9 @@ Service enablement belongs to the role that owns the service contract. Roles mus
 
 Examples:
 
-- `iwd` owns `iwd.service` for hosts in the `iwd` group.
-- `networkmanager` owns `NetworkManager.service` for hosts in the `networkmanager` group.
-- `acpi_wakeup` owns `disable-acpi-wakeup.service` for hosts in the `acpi_wakeup` group.
+- `iwd` owns `iwd.service` for hosts declaring the `iwd` capability.
+- `networkmanager` owns `NetworkManager.service` for hosts declaring the `networkmanager` capability.
+- `acpi_wakeup` owns `disable-acpi-wakeup.service` for hosts declaring the `acpi_wakeup` capability.
 - `power_sleep` owns declared power-adjacent platform services such as `acpid.service` and `thermald.service` only when listed for a host.
 
 Roles that manage network service configuration must document whether config changes are applied immediately. `iwd` deliberately avoids automatic restarts because restarting Wi-Fi can drop remote convergence; apply its config changes with a controlled restart or reboot.

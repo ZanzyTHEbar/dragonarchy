@@ -1,0 +1,123 @@
+---
+- name: Stage and verify a release set before publication
+  block:
+    - name: Create private staging on the agent tool install filesystem
+      ansible.builtin.tempfile:
+        state: directory
+        path: /opt
+        prefix: .dragonarchy-dev-vm-agent-tools.
+      register: dev_vm_agent_tools_stage
+
+    - name: Create the versioned release payload directory in staging
+      ansible.builtin.file:
+        path: "{{ dev_vm_agent_tools_stage.path }}/payload"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Download the checksum-pinned official agent tool archives
+      ansible.builtin.get_url:
+        url: "{{ item.url }}"
+        checksum: "sha256:{{ item.archive_sha256 }}"
+        dest: "{{ dev_vm_agent_tools_stage.path }}/{{ item.name }}.tar.gz"
+        tmp_dest: "{{ dev_vm_agent_tools_stage.path }}"
+        mode: '0600'
+        validate_certs: true
+        use_netrc: false
+      loop: "{{ dev_vm_agent_tools_set.releases | rejectattr('name', 'equalto', 'cargo-gc') | list }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Download the exact Cargo-GC release with HTTPS-only redirects
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/curl
+          - --disable
+          - --fail
+          - --silent
+          - --show-error
+          - --location
+          - --proto
+          - '=https'
+          - --proto-redir
+          - '=https'
+          - --max-time
+          - '120'
+          - --output
+          - "{{ dev_vm_agent_tools_stage.path }}/{{ item.name }}.tar.gz"
+          - "{{ item.url }}"
+      loop: "{{ dev_vm_agent_tools_set.releases | selectattr('name', 'equalto', 'cargo-gc') | list }}"
+
+    - name: Read the Cargo-GC archive digest before extraction
+      ansible.builtin.stat:
+        path: "{{ dev_vm_agent_tools_stage.path }}/{{ item.name }}.tar.gz"
+        follow: false
+        checksum_algorithm: sha256
+      loop: "{{ dev_vm_agent_tools_set.releases | selectattr('name', 'equalto', 'cargo-gc') | list }}"
+      register: dev_vm_cargo_gc_archive
+
+    - name: Require the reviewed Cargo-GC archive digest before extraction
+      ansible.builtin.assert:
+        that:
+          - item.stat.isreg | default(false)
+          - item.stat.checksum == item.item.archive_sha256
+        fail_msg: "The downloaded Cargo-GC archive does not match the reviewed release."
+      loop: "{{ dev_vm_cargo_gc_archive.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Extract only the exact regular executable from each pinned archive
+      ansible.builtin.unarchive:
+        src: "{{ dev_vm_agent_tools_stage.path }}/{{ item.name }}.tar.gz"
+        dest: "{{ dev_vm_agent_tools_stage.path }}/payload"
+        remote_src: true
+        include: ["{{ item.member | default(item.name) }}"]
+        owner: root
+        group: root
+        mode: '0755'
+      loop: "{{ dev_vm_agent_tools_set.releases }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Record the role owner inside the staged release set
+      ansible.builtin.copy:
+        content: "{{ dev_vm_agent_tools_set.owner }}"
+        dest: "{{ dev_vm_agent_tools_stage.path }}/payload/.dragonarchy-owner"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Verify the staged executables before exposing them
+      ansible.builtin.import_tasks: verify.yml
+      vars:
+        dev_vm_agent_tools_verify_root: "{{ dev_vm_agent_tools_stage.path }}/payload"
+
+    - name: Move the verified release set into place without replacing a directory
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/mv
+          - --no-clobber
+          - --no-target-directory
+          - --
+          - "{{ dev_vm_agent_tools_stage.path }}/payload"
+          - "{{ dev_vm_agent_tools_set.root }}"
+
+    - name: Detect a no-clobber move that skipped a competing destination
+      ansible.builtin.stat:
+        path: "{{ dev_vm_agent_tools_stage.path }}/payload"
+        follow: false
+        get_checksum: false
+      register: dev_vm_agent_tools_unpublished
+
+    - name: Require successful release publication before creating links
+      ansible.builtin.assert:
+        that: not dev_vm_agent_tools_unpublished.stat.exists
+        fail_msg: "{{ dev_vm_agent_tools_set.root }} appeared during install; explicit review is required."
+
+  always:
+    - name: Remove only this run's private staging directory
+      ansible.builtin.file:
+        path: "{{ dev_vm_agent_tools_stage.path }}"
+        state: absent
+      when: dev_vm_agent_tools_stage.path is defined

@@ -1,0 +1,108 @@
+---
+- name: Require an explicitly selected native VT host and supported staging mode
+  ansible.builtin.assert:
+    that:
+      - "'bootvine' in (host_capabilities | default([]))"
+      - target_profile | default('') == 'remote-host'
+      - platform_container_policy | default('') == 'forbidden'
+      - ansible_virtualization_type | default('unknown') not in ['docker', 'podman', 'container', 'lxc', 'lxc-libvirt', 'systemd-nspawn', 'openvz', 'unknown']
+      - ansible_service_mgr == 'systemd'
+      - ansible_os_family in bootvine_packages
+      - ansible_distribution in ['Archlinux', 'CachyOS', 'Debian', 'Ubuntu']
+      - bootvine_activation == 'staged'
+      - bootvine_initrd in ['none', 'dracut', 'mkinitcpio']
+      - bootvine_initrd != 'mkinitcpio' or ansible_os_family == 'Archlinux'
+      - bootvine_rustup is match('^/[^\n]+$')
+      - bootvine_rustup_home is match('^/[^\n]+$')
+    fail_msg: >-
+      Bootvine is native systemd/VT-only and currently supports staged ownership,
+      not activation. v0.1.3 forces printk=1 and takes tty12; console/error policy
+      must be resolved before enabling it. No container, automatic initrd conversion,
+      Plymouth removal, or console/bootloader changes are supported.
+
+- name: Read PID 1 identity without using the system bus
+  ansible.builtin.slurp:
+    src: /proc/1/comm
+  register: bootvine_pid1
+
+- name: Read systemd version without contacting PID 1
+  ansible.builtin.command:
+    argv: [systemd, --version]
+  register: bootvine_systemd_version
+  changed_when: false
+  check_mode: false
+
+- name: Inspect the required real virtual terminal without opening it
+  ansible.builtin.stat:
+    path: /dev/tty12
+  register: bootvine_vt
+
+- name: Require systemd 246 as PID 1 and a character-device VT
+  ansible.builtin.assert:
+    that:
+      - (bootvine_pid1.content | b64decode | trim) == 'systemd'
+      - (bootvine_systemd_version.stdout_lines[0].split()[1] | int) >= 246
+      - bootvine_vt.stat.exists
+      - bootvine_vt.stat.ischr | default(false)
+    fail_msg: Bootvine needs systemd >=246 as PID 1 and a real /dev/tty12; no console was opened.
+
+- name: Inspect Dragonarchy Bootvine ownership receipt
+  ansible.builtin.stat:
+    path: /etc/dragonarchy-bootvine-owner
+  register: bootvine_owner_stat
+
+- name: Read existing ownership receipt
+  ansible.builtin.slurp:
+    src: /etc/dragonarchy-bootvine-owner
+  register: bootvine_owner
+  when:
+    - bootvine_owner_stat.stat.exists
+    - not bootvine_owner_stat.stat.islnk
+    - bootvine_owner_stat.stat.isreg | default(false)
+
+- name: Refuse a foreign or symlinked ownership receipt
+  ansible.builtin.assert:
+    that:
+      - not bootvine_owner_stat.stat.exists or not bootvine_owner_stat.stat.islnk
+      - not bootvine_owner_stat.stat.exists or bootvine_owner_stat.stat.isreg | default(false)
+      - not bootvine_owner_stat.stat.exists or (bootvine_owner.content | default('') | b64decode | trim) == 'dragonarchy-ansible-bootvine-v1'
+
+- name: Inspect paths that Bootvine staging would own
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /usr/bin/bootvine
+    - /usr/local/bin/bootvine
+    - /usr/lib/systemd/system/bootvine.service
+    - /usr/lib/systemd/system/bootvine-shutdown.service
+    - /etc/systemd/system/bootvine.service
+    - /etc/systemd/system/bootvine-shutdown.service
+    - /etc/systemd/system/bootvine.service.d
+    - /etc/systemd/system/bootvine-shutdown.service.d
+    - /etc/systemd/system/sysinit.target.wants/bootvine.service
+    - /etc/systemd/system/shutdown.target.wants/bootvine-shutdown.service
+    - /usr/lib/systemd/system/sysinit.target.wants/bootvine.service
+    - /usr/lib/systemd/system/shutdown.target.wants/bootvine-shutdown.service
+    - /run/systemd/system/bootvine.service
+    - /run/systemd/system/bootvine-shutdown.service
+    - /run/systemd/system/bootvine.service.d
+    - /run/systemd/system/bootvine-shutdown.service.d
+    - /run/systemd/system/sysinit.target.wants/bootvine.service
+    - /run/systemd/system/shutdown.target.wants/bootvine-shutdown.service
+    - /etc/bootvine.toml
+    - "{{ bootvine_payload }}"
+    - /usr/lib/dracut/modules.d/90bootvine
+    - /etc/dracut.conf.d/bootvine.conf
+    - /usr/lib/initcpio/install/sd-bootvine
+    - /usr/lib/systemd/system/systemd-hibernate-resume.service.d/bootvine.conf
+  register: bootvine_existing
+
+- name: Refuse unowned files and any existing activation or override
+  ansible.builtin.assert:
+    that:
+      - not item.stat.exists or (bootvine_owner_stat.stat.exists and item.item in ['/usr/bin/bootvine', '/usr/lib/systemd/system/bootvine.service', '/usr/lib/systemd/system/bootvine-shutdown.service', '/etc/bootvine.toml', bootvine_payload])
+      - not item.stat.exists or not item.stat.islnk
+    fail_msg: "Bootvine staging refuses existing activation/foreign path {{ item.item }}; inspect and preserve it before a separately approved cutover."
+  loop: "{{ bootvine_existing.results }}"
+  loop_control:
+    label: "{{ item.item }}"

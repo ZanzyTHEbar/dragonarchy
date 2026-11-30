@@ -69,10 +69,34 @@ icon = "dialog-information"
 text = "Dragon CLI (terminal controls)"
 icon = "utilities-terminal"
 [entries.actions]
-"menus:default" = 'kitty -e "$HOME/.local/bin/dragon-cli-shell"'
+"menus:default" = 'kitty -e "$HOME/.local/bin/dragon-cli"'
 
 [[entries]]
-text = "Unsupported Legacy Actions (status only)"
-icon = "dialog-warning"
+text = "Create Web App (terminal)"
+icon = "web-browser"
 [entries.actions]
-"menus:default" = 'kitty --hold -e "$HOME/.local/bin/dragon-cli" unmigrated'
+"menus:default" = 'kitty -e "$HOME/.local/bin/dragon-cli" web-apps create'
+
+[[entries]]
+text = "List Web Apps (terminal)"
+icon = "web-browser"
+[entries.actions]
+"menus:default" = 'kitty --hold -e "$HOME/.local/bin/dragon-cli" web-apps list'
+
+[[entries]]
+text = "Remove Web App (terminal)"
+icon = "web-browser"
+[entries.actions]
+"menus:default" = 'kitty -e "$HOME/.local/bin/dragon-cli" web-apps remove'
+
+[[entries]]
+text = "Fonts (terminal selection)"
+icon = "preferences-desktop-font"
+[entries.actions]
+"menus:default" = 'kitty -e "$HOME/.local/bin/dragon-cli" fonts'
+
+[[entries]]
+text = "Cursors (terminal controls)"
+icon = "preferences-desktop-theme"
+[entries.actions]
+"menus:default" = 'kitty -e "$HOME/.local/bin/dragon-cli" cursors'

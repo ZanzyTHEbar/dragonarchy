@@ -1,0 +1,38 @@
+---
+- name: Recheck exact NFS ownership after canonical package convergence
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Require the declared provider native client target after convergence
+  ansible.builtin.assert:
+    that:
+      - "'LoadState=loaded' in nfs_client_native_target.stdout_lines"
+    fail_msg: Canonical NFS package convergence did not supply the native client target.
+
+- name: Inspect the selected native NFS4 mount helper
+  ansible.builtin.stat:
+    path: "{{ '/usr/bin/mount.nfs4' if host_platform_family == 'arch' else '/usr/sbin/mount.nfs4' }}"
+    follow: true
+  register: nfs_client_helper
+
+- name: Require the installed native NFS4 mount helper before writing units
+  ansible.builtin.assert:
+    that:
+      - nfs_client_helper.stat.isreg | default(false)
+      - nfs_client_helper.stat.executable | default(false)
+      - nfs_client_helper.stat.uid | default(-1) == 0
+    fail_msg: The selected repo-native NFS4 helper is missing; no package install or alternate helper is attempted here.
+
+- name: Create the private configured-mount catalog
+  ansible.builtin.file:
+    path: /etc/dragonarchy-nfs-client.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Converge only explicitly declared checked mounts
+  ansible.builtin.include_tasks: mount.yml
+  loop: "{{ nfs_client_plan }}"
+  loop_control:
+    loop_var: nfs_entry
+    label: "{{ nfs_entry.catalog.destination }}"

@@ -1,5 +1,8 @@
 # First-Host Chezmoi Cutover Runbook
 
+> Historical runbook only. Do not run its commands. See the
+> [managed lifecycle contract](../../architecture/managed-lifecycle.md).
+
 ## Purpose
 
 This runbook defines the canonical operator sequence for the first safe non-production Stow-to-chezmoi cutover.
@@ -34,7 +37,6 @@ That means the first migrated paths are:
 - `~/.config/clipse`
 - `~/.config/swaync`
 - `~/.config/swayosd`
-- `~/.config/waybar-hosts/<host>`
 - `~/.zshrc`
 - `~/.zshenv`
 - `~/.config/zsh`
@@ -178,7 +180,6 @@ test -d ~/.config/hypr
 test -d ~/.config/waybar
 test -d ~/.config/autostart
 test -d ~/.config/swaync
-test -e ~/.config/waybar-hosts/<host>
 test -e ~/.zshrc
 test -e ~/.zshenv
 test -d ~/.config/zsh

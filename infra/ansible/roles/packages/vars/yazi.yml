@@ -1,0 +1,9 @@
+---
+# Official v26.9.1 release API digests; the musl builds are the same binaries
+# used in the official Debian repository's packages, whose sole Depends is file.
+packages_yazi_version: 26.9.1
+packages_yazi_target: "{{ ansible_architecture }}-unknown-linux-musl"
+packages_yazi_archive: "yazi-{{ packages_yazi_target }}"
+packages_yazi_sha256: "{{ {'x86_64': '9b9c39decccf8cb0ff53a7d637d38f8a79d93bbd0099f4ea9c619ef6bb392f5d', 'aarch64': 'dd569daecaae914185f295634109295ccd25c1b42b02eb89a74f651970024f2e'}[ansible_architecture] }}"
+packages_yazi_root: "/usr/local/lib/dragon-yazi/{{ packages_yazi_version }}-{{ packages_yazi_target }}"
+packages_yazi_owner: "dragonarchy-yazi-{{ packages_yazi_version }}-{{ packages_yazi_target }}-{{ packages_yazi_sha256 }}"

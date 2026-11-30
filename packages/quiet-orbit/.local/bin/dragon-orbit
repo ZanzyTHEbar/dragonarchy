@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Named scene control; never starts a fallback or chooses a different shell."""
+import os
+from pathlib import Path
+import sys
+
+usage = "usage: dragon-orbit peek|reload|status (current compositor owner only)"
+if sys.argv[1:] == ["--help"]:
+    print(usage)
+    sys.exit(0)
+if len(sys.argv) != 2 or sys.argv[1] not in ("peek", "reload", "status"):
+    sys.exit(usage)
+controller = Path.home() / ".local/bin/dragon-session-outputs"
+os.execv(controller, [str(controller), "orbit-" + sys.argv[1]])

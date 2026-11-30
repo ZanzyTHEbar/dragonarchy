@@ -1,265 +1,83 @@
-# Intelligent Dual Clipboard System
+# Clipse 1.2.1 Wayland inputs
 
-A smart integration of **clipse** (fast TUI) and **Walker/Elephant** (advanced features) for the best clipboard experience.
+The retained fast clipboard path is Super+V → Kitty `clipse-enhanced` →
+`clipse-wrapper` → `clipse -enable-real-time`. After graphical environment
+import, `dragon-desktop-session` requests a single transient clipboard group
+from the compositor's `dragon-session-outputs` owner. It runs Clipse 1.2.1's two
+exact foreground watchers (`wl-paste --type text` / `--type image/png`, `--watch
+clipse --wl-store`) and 0.5.0 regular-clipboard persistence with the
+password-manager MIME exclusion. There is no detached `-listen` invocation or
+automatic restart. The TUI and compatibility `launch-clipse.sh` require the
+running group; the Hyprland Lua restart binding replaces only the recorded
+group. Legacy Stow fixed units are not delivered by the managed manifest.
+`-listen-shell` is not a Wayland
+listener; `-p` prints clipboard content, and `-pause` stops monitoring. Neither
+is a readiness/search API. Search mode opens the native TUI and explains `/`;
+there is no invented positional query or automatic input injection.
+Walker/Elephant remains the separate advanced path;
+this change neither changes its release nor claims its integration is qualified.
 
-## Architecture
+The cooperative helper refuses non-quiescent fixed units, conflicts, unexpected
+drop-ins, and unmanaged Clipse listeners/watchers or persistence processes.
+It neither kills nor adopts them and does not touch unrelated `wl-paste`
+watchers. A lost group submission closes its start gate and blocks retry for
+that compositor; compositor exit or any provider exit tears down the entire
+group. No automatic cleanup of incumbent files or history/config migration is
+performed. Runtime `config.json` must already be
+a readable nonempty JSON object (fresh homes use the existing bootstrap below).
+The helper only validates preferences, never creates/rewrites them or reads
+history. Upstream alone owns history/image/log runtime writes when actually run.
+Group activation confirms provider exec, not clipboard readiness; native
+acceptance remains deferred.
+The existing providers install Clipse under `/usr/local/bin`; persistence uses
+Debian's `/usr/local/bin/wl-clip-persist` or Arch's `/usr/bin/wl-clip-persist`.
+Missing or simultaneous persistence installs fail rather than selecting a fallback.
 
-```
-┌─────────────────────────────────────────────────┐
-│          Intelligent Clipboard System           │
-├─────────────────────────────────────────────────┤
-│                                                  │
-│  ┌──────────────┐         ┌─────────────────┐  │
-│  │    Clipse    │         │ Walker/Elephant │  │
-│  │  (Fast TUI)  │         │   (Advanced)    │  │
-│  ├──────────────┤         ├─────────────────┤  │
-│  │ • Quick access│         │ • Image preview │  │
-│  │ • Vim bindings│         │ • Multi-line    │  │
-│  │ • Pin items  │         │ • Edit content  │  │
-│  │ • 100 history│         │ • LocalSend     │  │
-│  └──────────────┘         │ • Pause/Resume  │  │
-│                           └─────────────────┘  │
-│                                                  │
-│              Shared: wl-clipboard                │
-│           (Wayland clipboard daemon)             │
-└─────────────────────────────────────────────────┘
-```
+## Configuration and ownership
 
-## Keybindings
+`config.json` is the **fresh-home default**, installed statically as
+`~/.config/dragon/clipse.defaults.json`. Managed `theme-bootstrap` initializes
+`~/.config/clipse/config.json` only if absent, using its existing preferences
+transaction. Existing regular/symlink personal configuration is preserved, not
+migrated or rewritten. Clipse may create its own config when run outside managed
+bootstrap; that is not a second provisioning owner.
 
-| Key | Action | Tool |
-|-----|--------|------|
-| **Super + V** | Quick clipboard (TUI) | Clipse |
-| **Super + Shift + V** | Advanced clipboard (images, multi-line) | Walker |
-| **Super + Ctrl + V** | Clipboard with preview focus | Walker |
-| **Super + Alt + V** | Clipboard menu (choose tool) | Menu |
-| Super + C | Universal copy | System |
-| Super + P | Universal paste | System |
-| Super + Alt + C | Clear history | Utility |
+The default retains disk-backed `clipboard_history.json`, `maxHistory: 100`,
+no duplicate entries and no timed deletion (`deleteAfter: 0`). Image rendering
+uses upstream `imageDisplay.type: kitty`, matching the selected terminal; preview,
+pinning, fuzzy filtering, mouse and multi-selection use Clipse's real APIs.
+Enter chooses; Space previews; `/` filters; p pins; Tab filters pinned entries;
+arrows/j/k navigate; s selects; Shift+arrows extends selection; d/Backspace removes;
+q/Esc quits. Upstream's `S` clears selected entries, not all history.
+Auto-paste remains disabled; no uinput permissions are granted.
 
-## When to Use Each
+The selected managed clear action uses the guarded Clipse provider's
+`-dragon-clear` flow and requires confirmation. It does not clear Elephant's
+independent history. Native behavior remains unqualified.
 
-### Use Clipse (Super + V) when you want:
-- ⚡ **Fast access** - instant terminal UI
-- ⌨️ **Keyboard-driven** - Vim-style navigation
-- 📌 **Pin frequently used** items
-- 💾 **100-item history** - persistent across reboots
-- 🎯 **Simple text** - no need for preview
+`custom_theme.json` is **generated runtime state**, excluded from static
+reconciliation along with `config.json`, history, log and temporary image data.
+The canonical `generate-clipse-themes` renders real 1.2.1 JSON fields from only
+the selected Hyprland palette, with `useCustom: true`. Managed bootstrap/set/undo
+publishes it through the existing snapshot/recovery engine. Old generations
+without a Clipse output derive only that output from their retained palette;
+their other assets are not rewritten. Live checkout `theme-set` uses the same
+renderer. No listener/TUI is restarted by the renderer or provider. A fresh TUI
+reads the theme; live recoloring of an already-open TUI is not claimed.
 
-### Use Walker (Super + Shift + V) when you need:
-- 🖼️ **Image preview** - see images before pasting
-- 📄 **Multi-line text** - full preview of long content
-- ✏️ **Edit before paste** - modify clipboard items
-- 🌐 **LocalSend integration** - share over network
-- ⏸️ **Pause/Resume** - control clipboard monitoring
-- 🎨 **Native GUI** - beautiful theme-aware interface
+## Removed unsupported inputs
 
-## Configuration
+The old `clipse.toml` and generated `theme.toml` were never Clipse 1.2.1 APIs.
+They are no longer supplied as supported configuration. Their fictional
+`maxImageHeight`, `enablePersistence`, `fuzzySearch`, `lineWrap`, `lineNumbers`,
+`highlightSelected`, `[features]`/syntax highlighting/icons/edit-before-paste,
+filter-images/text shortcuts and TOML `[colors]/[ui]/[statusbar]` are not silently
+translated into invented behavior. Persistence/filtering/previews/pinning and
+selection are real upstream behavior configured above; arbitrary image-height,
+syntax-editor and those extra bindings have no equivalent exposed by this release.
+No existing home, old TOML, history or personal preferences are automatically
+deleted or converted. The legacy setup helper is not a managed migration path.
 
-### Clipse Config (`~/.config/clipse/config.json`)
-```json
-{
-  "maxHistory": 100,
-  "allowDuplicates": false,
-  "keyBindings": {
-    "choose": "enter",
-    "togglePin": "p",
-    "remove": "x",
-    "quit": "q"
-  }
-}
-```
-
-### Walker Config (`~/.config/walker/config.toml`)
-```toml
-[builtins.clipboard]
-avoid_line_breaks = false  # Allow multi-line preview
-image_height = 400         # Larger image preview
-max_entries = 100          # Match clipse capacity
-hidden = false             # Enable direct access
-```
-
-## Features Comparison
-
-| Feature | Clipse | Walker/Elephant |
-|---------|--------|-----------------|
-| **Speed** | ⚡⚡⚡ Instant | ⚡⚡ Fast |
-| **Image Preview** | ❌ | ✅ Native |
-| **Multi-line Preview** | ⚠️ Basic | ✅ Full |
-| **Edit Content** | ❌ | ✅ Yes |
-| **Pin Items** | ✅ Yes | ⚠️ Limited |
-| **History Size** | ✅ 100 items | ✅ 100 items |
-| **LocalSend** | ❌ | ✅ Yes |
-| **Pause/Resume** | ❌ | ✅ Yes |
-| **Keyboard Nav** | ✅ Vim-style | ✅ Standard |
-| **Memory Usage** | 🟢 Low | 🟡 Medium |
-| **Theme Integration** | 🟡 Terminal | ✅ Full |
-
-## Workflow Examples
-
-### Quick Text Snippets
-```bash
-# Copy something
-echo "Quick snippet" | wl-copy
-
-# Access immediately
-Super + V
-# Navigate with j/k, Enter to paste
-```
-
-### Working with Images
-```bash
-# Take screenshot (auto-copied)
-Super + S  # Screenshot tool
-
-# View and select
-Super + Shift + V
-# See visual preview, click or Enter to paste
-```
-
-### Editing Before Paste
-```bash
-# Copy something that needs modification
-Super + Shift + V
-# Select item
-# Edit inline (if Walker supports)
-# Or use external editor
-```
-
-### Sharing via LocalSend
-```bash
-# Copy content
-Super + Shift + V
-# Walker opens
-# Use LocalSend integration to share
-```
-
-## Files Structure (GNU Stow)
-
-```
-packages/hyprland/
-├── .config/
-│   ├── clipse/
-│   │   ├── clipse.toml
-│   │   └── config.json
-│   ├── hypr/config/
-│   │   ├── keybinds-clipboard.conf
-│   │   └── windowrules-clipboard.conf
-│   └── walker/
-│       └── config.toml (clipboard section)
-└── .local/bin/
-    ├── clipse-wrapper
-    ├── clipboard-menu
-    ├── generate-clipse-themes
-    └── test-clipse-theme
-```
-
-## Setup
-
-The clipboard system is automatically configured when you stow the hyprland package:
-
-```bash
-cd ~/dotfiles/packages
-stow hyprland
-```
-
-This creates symlinks for:
-- Configuration files → `~/.config/`
-- Scripts → `~/.local/bin/`
-
-## Dependencies
-
-### Required
-- `clipse` - TUI clipboard manager
-- `walker` - Application launcher with clipboard module
-- `elephant` - Clipboard history daemon (for Walker)
-- `wl-clipboard` - Wayland clipboard utilities
-
-### Optional
-- `localsend` - For network sharing
-- `fzf` - Enhanced fuzzy search (clipse)
-- `kitty` - For image preview in terminal (clipse)
-
-## Troubleshooting
-
-### Clipse not working
-```bash
-# Check daemon
-pgrep clipse
-
-# Restart
-pkill clipse && clipse -listen &
-
-# Check config
-cat ~/.config/clipse/config.json
-```
-
-### Walker clipboard empty
-```bash
-# Check Elephant service
-systemctl --user status elephant
-
-# Restart
-systemctl --user restart elephant
-
-# Check Walker config
-cat ~/.config/walker/config.toml | grep -A10 clipboard
-```
-
-### Both systems not seeing clipboard
-```bash
-# Test wl-clipboard
-echo "test" | wl-copy
-wl-paste
-
-# Check clipboard daemons
-pgrep clipse
-pgrep elephant
-```
-
-## Customization
-
-### Change Clipse History Size
-Edit `~/.config/clipse/config.json`:
-```json
-{
-  "maxHistory": 200  // Increase to 200
-}
-```
-
-### Change Walker Image Preview Size
-Edit `~/.config/walker/config.toml`:
-```toml
-[builtins.clipboard]
-image_height = 600  # Larger preview
-```
-
-### Add Custom Keybindings
-Edit `~/.config/hypr/config/keybinds-clipboard.conf`:
-```conf
-bindd = $mainMod SHIFT ALT, V, Custom clipboard action, exec, your-command-here
-```
-
-## Best Practices
-
-1. **Use Clipse for speed** - Daily text clipboard needs
-2. **Use Walker for rich content** - Images, long text, editing
-3. **Pin important items** in Clipse - Quick access to frequently used
-4. **Clear history regularly** - `Super + Alt + C` or clipboard-menu
-5. **Monitor memory** - Both systems cache clipboard data
-
-## Future Enhancements
-
-Possible additions:
-- [ ] Sync clipboard between clipse and Walker
-- [ ] Smart context switching (auto-use Walker for images)
-- [ ] OCR integration for image text extraction
-- [ ] Encryption for sensitive clipboard items
-- [ ] Cloud sync for cross-device clipboard
-
----
-
-**Quick Reference:**
-- Fast text: `Super + V` (Clipse)
-- Images/editing: `Super + Shift + V` (Walker)
-- Menu: `Super + Alt + V`
+Provider provenance, checksums, architecture gates and remaining desktop blockers
+are documented in `infra/ansible/roles/packages/README.md`. Package/config presence
+does not establish native clipboard, daemon activation or session qualification.

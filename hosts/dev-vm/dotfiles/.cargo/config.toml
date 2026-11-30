@@ -1,0 +1,3 @@
+[gc]
+keep = 4
+max-size = "20G"

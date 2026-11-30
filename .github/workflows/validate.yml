@@ -73,15 +73,10 @@ jobs:
 
           while IFS= read -r -d '' script; do
             scripts+=("$script")
-          done < <(find hosts/ -maxdepth 2 -name setup.sh -type f -print0)
-
-          while IFS= read -r -d '' script; do
-            scripts+=("$script")
           done < <(find infra/ -maxdepth 1 -name '*.sh' -type f -print0)
 
           for script in \
             install \
-            install.sh \
             infra/ansible/run-playbook.sh \
             infra/chezmoi/bin/chezmoi-sync \
             scripts/tools/sync-bin-links \
@@ -99,10 +94,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ansible
+      - name: Install Ansible and Zsh
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ansible
+          sudo apt-get install -y -qq ansible zsh
 
       - name: Syntax check foundation playbook
         working-directory: infra/ansible
@@ -116,6 +111,9 @@ jobs:
 
       - name: Check isolated remote source transport and reconciliation
         run: python3 tests/shell/remote-sync-check.py
+
+      - name: Check checkout ACL normalization and managed bundle parity (no apply)
+        run: python3 -B tests/shell/checkout-acl-check.py
 
       - name: Syntax check full site playbook
         working-directory: infra/ansible
@@ -136,6 +134,9 @@ jobs:
         run: |
           ./tests/shell/vendor/bin/bats tests/shell/*.bats
 
+      - name: Check managed desktop source ownership (source-only)
+        run: python3 -B tests/shell/managed-desktop-source-check.py
+
       - name: Check Zsh syntax
         run: |
           zsh -n \
@@ -145,6 +146,23 @@ jobs:
 
       - name: Check mobile profile isolation and disabled mutation commands
         run: python3 tests/shell/mobile-safety-check.py
+
+      - name: Check battery profile receipt transitions with fake hardware
+        run: python3 tests/shell/battery-profile-check.py
+
+      - name: Check desktop owner admission and scoped restart (mocked)
+        run: |
+          python3 -B tests/shell/desktop-outputs-check.py \
+            OutputChecks.test_start_admission_precedes_manager_changes_and_restart_is_scoped \
+            OutputChecks.test_active_enabled_or_queued_fixed_monitor_is_refused_not_adopted \
+            OutputChecks.test_uncertain_creation_never_submits_a_second_monitor \
+            OutputChecks.test_restart_does_not_replace_a_worker_if_stop_is_unconfirmed
+
+      - name: Check managed source generation, marker refusal and guarded apply handoff (no apply)
+        run: python3 -B tests/shell/chezmoi-apply-generation-check.py
+
+      - name: Check that live Wayle refresh requires a palette import (mocked)
+        run: python3 -B tests/shell/wayle-live-refresh-check.py
 
       - name: Render Omalauncher profile without applying home files
         run: bash scripts/mobile/validate.sh --render-only
@@ -175,90 +193,39 @@ jobs:
           done
           exit "$exit_code"
 
-  validate:
-    name: Validate System (JSON)
-    runs-on: ubuntu-latest
-    needs: [syntax-check, shell-test-suite]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install runtime dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq jq stow zsh git
-
-      - name: Run validation in JSON mode
-        id: validate
-        run: |
-          # Source logging so validate.sh can find its dependencies
-          chmod +x scripts/install/validate.sh
-
-          # Run validation — allow non-zero exit (some checks will fail in CI)
-          set +e
-          output=$(bash scripts/install/validate.sh --json 2>/tmp/validate-stderr.log)
-          rc=$?
-          set -e
-
-          echo "$output" | jq . || {
-            echo "::warning::validate.sh did not produce valid JSON"
-            echo "::warning::stderr output:"
-            cat /tmp/validate-stderr.log 2>/dev/null || true
-            echo '{"status":"error","passed":0,"failed":0,"warnings":0,"results":[]}' > /tmp/validate.json
-            exit 0
-          }
-
-          echo "$output" > /tmp/validate.json
-
-          # Extract counts
-          passed=$(echo "$output" | jq '.passed')
-          failed=$(echo "$output" | jq '.failed')
-          warnings=$(echo "$output" | jq '.warnings')
-          status=$(echo "$output" | jq -r '.status')
-
-          echo "status=$status" >> "$GITHUB_OUTPUT"
-          echo "passed=$passed" >> "$GITHUB_OUTPUT"
-          echo "failed=$failed" >> "$GITHUB_OUTPUT"
-          echo "warnings=$warnings" >> "$GITHUB_OUTPUT"
-
-          echo "### Validation Results" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Metric | Count |" >> "$GITHUB_STEP_SUMMARY"
-          echo "|--------|-------|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Passed | $passed |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Failed | $failed |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Warnings | $warnings |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Status | $status |" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload validation results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: validation-results
-          path: /tmp/validate.json
-
   manifest-check:
     name: Validate TOML Manifest
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install yq
+      - name: Check manifest parser on PATH
         run: |
-          YQ_VERSION="v4.44.6"
-          sudo wget -qO /usr/local/bin/yq "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
-          sudo chmod +x /usr/local/bin/yq
+          source scripts/lib/manifest-toml.sh
+          yq_bin=$(manifest_yq_resolve_bin) || exit 1
+          echo "YQ_BIN=$yq_bin" >> "$GITHUB_ENV"
+
+      - name: Install Ansible for managed inventory resolution
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ansible
 
       - name: Validate manifest TOML syntax
-        run: yq -p=toml -o=yaml eval '.' scripts/install/deps.manifest.toml > /dev/null
+        run: |
+          "$YQ_BIN" -p=toml -o=yaml eval '.' scripts/install/deps.manifest.toml > /dev/null
 
       - name: Check bundle references resolve to valid groups
         run: |
           manifest="scripts/install/deps.manifest.toml"
           exit_code=0
 
-          for bundle in $(yq -p=toml -o=yaml '.bundles | keys | .[]' "$manifest"); do
-            for group in $(yq -p=toml -o=yaml ".bundles.${bundle}.groups[]" "$manifest"); do
+          bundles=$("$YQ_BIN" -p=toml -o=yaml '.bundles | keys | .[]' "$manifest") || exit 1
+          for bundle in $bundles; do
+            groups=$("$YQ_BIN" -p=toml -o=yaml ".bundles.${bundle}.groups[]" "$manifest") || exit 1
+            for group in $groups; do
               # Check if group exists under any platform/manager
-              found=$(yq -p=toml -o=yaml ".. | select(has(\"${group}\")) | path | .[0]" "$manifest" 2>/dev/null | head -1)
+              found=$("$YQ_BIN" -p=toml -o=yaml ".. | select(has(\"${group}\")) | path | .[0]" "$manifest") || exit 1
+              found=${found%%$'\n'*}
               if [[ -z "$found" ]]; then
                 echo "ERROR: Bundle '$bundle' references unknown group '$group'"
                 exit_code=1
@@ -268,25 +235,5 @@ jobs:
 
           exit "$exit_code"
 
-  debian-headless-smoke:
-    name: Debian Headless Smoke (${{ matrix.name }})
-    runs-on: ubuntu-latest
-    needs: [syntax-check, manifest-check, pkgsolve]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: debian-bookworm
-            base_image: debian:bookworm-slim
-          - name: ubuntu-24-04
-            base_image: ubuntu:24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build headless smoke container
-        run: |
-          docker build \
-            --progress=plain \
-            --build-arg BASE_IMAGE="${{ matrix.base_image }}" \
-            -f tests/docker/debian-headless/Dockerfile \
-            .
+      - name: Check managed package plans for active hosts (no provisioning)
+        run: /usr/bin/python3 -B tests/shell/package-plan-export-check.py
