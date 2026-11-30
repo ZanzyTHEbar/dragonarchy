@@ -13,6 +13,9 @@ pinned providers, including capture's distro Rust/Cargo and C/FFmpeg inputs.
   pinned developer tools. No desktop selects it by default. `dev-vm` still
   explicitly selects `core_cli`, `dev` and its host-scoped `dev_vm_toolchain`;
   `microdragon` still selects only `core_cli`.
+  The `dev-vm` account [installs and updates OpenCode, Workmux, Git Twig and
+  Cargo-GC](../../../../docs/runbooks/dev-vm.md#install-and-update-user-tools)
+  independently of system package convergence.
 - Add `docker` to `host_capabilities` on a supported Hyprland desktop/laptop
   or headless Ubuntu 26.04 SSH server. Only `dev-vm` is currently opted in.
   The role derives `native_docker`; do not put that group in

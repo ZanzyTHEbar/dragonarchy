@@ -14,13 +14,13 @@ adds Clang/LLVM tools, CMake, Ninja, GDB, Autotools, ccache, zip and the
 Ubuntu package `openjdk-17-jdk-headless`. These apt packages track Ubuntu
 26.04; `universe` must be enabled. It also supplies the [checksum-pinned
 Bun 1.4.2 Linux x64 baseline release][bun] (requires SSE4.2), the
-operator-run Android SDK installer, [OpenCode V2 2.4.1][opencode],
-[Workmux 0.1.276][workmux], [Twig 0.6.0][twig], [Cargo-GC 0.1][cargo-gc]
-and an isolated [Rustup 1.29.3][rustup] driver.
-Provisioning does not run the SDK installer, install a Rust toolchain or
-start an agent service.
+operator-run Android SDK installer and an isolated [Rustup 1.29.3][rustup]
+driver. Provisioning does not run the SDK installer or install a Rust
+toolchain.
 
 Chezmoi selects the existing headless Zsh, Git/SSH and developer configs.
+The `ubuntu` account installs and updates [OpenCode V2, Workmux, Git Twig
+and Cargo-GC](#install-and-update-user-tools) independently.
 This profile does not provision EAS CLI, Android Studio, an emulator,
 a system image or KVM; it is not full parity with the mobile VM.
 
@@ -107,54 +107,180 @@ recovery, or working tools on the guest.
 ## How install and update handle pinned tools
 
 A full install checks the complete `dev_vm_toolchain` selection and provider
-ownership before base provisioning, then installs the pinned tools after
+ownership before base provisioning, then installs the managed tools after
 native packages and before user state. `./install --host dev-vm --user ubuntu
 --update` checks that same selection before upgrading
-installed apt packages, then reconciles the pinned release tools, Rust
-driver and native cache tooling before chezmoi. This requires the existing
+installed apt packages, then reconciles the Rust driver and native cache
+tooling before chezmoi. This requires the existing
 managed Git helper enrollment.
 Use full install to enroll missing apt packages (including Docker), Bun or the Android SDK
 installer; update does not install or refresh those. `--user-only` does not
 run package providers.
 
-Ansible's [`dev_vm_agent_tools` role][agent-role] owns the versioned
-`/opt/dragonarchy-dev-vm-agent-tools-2.4.1-0.1.276` release directory and the
-`/usr/local/bin/opencode` and `/usr/local/bin/workmux` links. Twig has a
-separate versioned directory, `/opt/dragonarchy-dev-vm-twig-0.6.0`, and
-the `/usr/local/bin/git-twig` link. Cargo-GC has its own
-`/opt/dragonarchy-dev-vm-cargo-gc-0.1` directory and `/usr/local/bin/cargo-gc`
-link. The role uses specific GitHub release archives over HTTPS, not
-`latest` or vendor installers. The repository
-pins each archive and executable by SHA-256.
-The OpenCode pin matches upstream `SHA256SUMS` and GitHub release metadata;
-Ansible does not verify upstream attestations. The Workmux pin matches the
-upstream checksum sidecar and the inspected release asset. The Twig and
-Cargo-GC pins match upstream `SHA256SUMS` and GitHub release metadata. The
 [`dev_vm_rust` role][rust-role] pins the official Linux x86-64 `rustup-init`
-executable by the published SHA-256 and installs it as `rustup`. These are reviewed
-digest pins, not independent proof of publisher identity or build provenance.
+executable by the published SHA-256 and installs it as `rustup`. Repeat runs
+verify installed bytes. Conflicting providers and unsafe paths for the
+managed system tools still require explicit review.
 
-Repeat runs verify installed bytes. A foreign system command, modified
-release or stale link needs explicit review; the roles do not take over
-incumbents or switch pins in place. A user-local command may still win on
-`PATH`. The package roles don't manage authentication, sessions, history,
-running services, or mutable Workmux state; chezmoi manages only declared
-static configuration. The unversioned `oc2-worker` and `oc2-mcp` helpers,
-history migration and runtime/integration setup remain outstanding.
+## Install and update user tools
+
+Run these steps as `ubuntu`, without `sudo`. Choose one installation method
+per tool and use that same method for upgrades. Before writing, check that
+the destination directories are yours and writable and that any existing
+command entry belongs to the installation you intend to update. Preserve
+unknown files and symlinks, including dangling links.
+
+- **[OpenCode V2][opencode]:** use the upstream installer for both install
+  and upgrade. It writes `~/.opencode/bin/opencode` and replaces any
+  `opencode2`, `opencode2.exe` or `opencode2.cmd` entry there even with
+  `--no-modify-path`. If any of those entries belongs to another installation
+  or is a custom shim, resolve the conflict before using the installer.
+
+  ```bash
+  curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
+  ```
+
+  The managed configuration uses [V2's default `update: "notify"`][opencode-updates].
+  Install updates explicitly. For a running user-owned background service,
+  wait until it is idle, then manually restart it using the new binary
+  (`"$HOME/.opencode/bin/opencode" service restart`). A CLI version check
+  reports the file on disk; check `opencode service status` separately for
+  the running service. A config reload does not activate a new executable.
+  If a service manager launches OpenCode, verify its executable path and
+  use that manager's approved activation procedure instead.
+- **[Workmux][workmux]:** use the upstream installer with an explicit
+  user-owned directory for install and upgrade. Confirm `~/.local/bin` is
+  writable by `ubuntu` first; the installer otherwise attempts `sudo`.
+  The installer verifies the release checksum and replaces `workmux` in
+  that directory.
+
+  ```bash
+  mkdir -p "$HOME/.local/bin" &&
+    test -O "$HOME/.local/bin" && test -w "$HOME/.local/bin" &&
+    curl -fsSL https://raw.githubusercontent.com/raine/workmux/main/scripts/install.sh |
+      WORKMUX_INSTALL_DIR="$HOME/.local/bin" bash
+  ```
+
+- **[Git Twig][twig]:** the guest's Node/npm can install the upstream
+  package under `~/.local`, exposing `~/.local/bin/git-twig`. Run the same
+  command to upgrade. Git 2.40 or newer is required.
+
+  ```bash
+  npm install --global --prefix "$HOME/.local" git-twig@latest
+  ```
+
+- **[Cargo-GC][cargo-gc]:** use the verified upstream release archive below
+  and put `cargo-gc` in `~/.local/bin`. To upgrade, repeat with the desired
+  release. Upstream also supports building from source with Rust 1.89 or
+  newer: `cargo install --root "$HOME/.local" --git https://github.com/leostera/cargo-gc --locked`.
+  If you chose the source install, repeat it with `--force` to update.
+  The crates.io package named `cargo-gc` is unrelated.
+
+For a manual release install on Ubuntu amd64, download the archive and
+checksum file from the **same release** into a fresh private directory.
+Twig and Cargo-GC include the release tag in the filename; use the actual
+filename listed on the selected release page.
+
+| Upstream releases | Linux amd64 archive | Check before extraction |
+|---|---|---|
+| [Workmux][workmux-releases] | `workmux-linux-amd64.tar.gz` | `sha256sum -c workmux-linux-amd64.sha256` |
+| [Git Twig][twig-releases] | `git-twig-v0.6.0-x86_64-unknown-linux-gnu.tar.gz` (example) | `sha256sum -c --ignore-missing SHA256SUMS` |
+| [Cargo-GC][cargo-gc-releases] | `cargo-gc-v0.1-x86_64-unknown-linux-gnu.tar.gz` (example) | `sha256sum -c --ignore-missing SHA256SUMS` |
+
+Make sure the selected archive reports `OK`. Extract it there with
+`tar -xzf` and install the executable with mode `0755` in `~/.local/bin`
+(for example, `install -m 0755 ./cargo-gc "$HOME/.local/bin/cargo-gc"` after
+creating the directory). On upgrade, replace only the known user copy.
+Ansible does not fetch or update these tools, and agents should not upgrade
+them without the user's approval.
+
+### PATH and command checks
+
+Activated managed Zsh adds `~/.opencode/bin` in `.zshenv`; its interactive
+profile adds `~/.local/bin`. From a fresh login, check which copy wins.
+If needed, put the user directories first in your personal login startup
+(for example `~/.zprofile` for Zsh). Use the same export explicitly for
+non-login, noninteractive jobs or SSH commands that don't inherit that PATH:
+
+```bash
+export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
+```
+
+Start a fresh shell or clear its command cache (`hash -r`) after a path
+change. Compare the selected commands and their versions to the upstream
+release or package you installed:
+
+```bash
+type -a opencode workmux git-twig cargo-gc
+"$HOME/.opencode/bin/opencode" --version
+"$HOME/.local/bin/workmux" --version
+"$HOME/.local/bin/git-twig" --version
+"$HOME/.local/bin/cargo-gc" --version
+opencode --version
+workmux --version
+git --version
+git twig --version
+cargo --version
+cargo gc --version
+```
+
+Git looks for `git-twig` on `PATH` and can prefer its Git exec directory
+(`git --exec-path`). Cargo looks for `cargo-gc` and can search
+`${CARGO_HOME:-$HOME/.cargo}/bin` before `PATH` when that Cargo bin directory
+is missing from `PATH`. Check those directories, any Git or Cargo aliases
+and earlier PATH entries if the versions differ or multiple copies are
+present. If you also use Rustup, keep `~/.local/bin` visible to the chosen
+Cargo, including when using the isolated Rust driver's alternate
+`CARGO_HOME`. Verify `cargo gc --version` in the same environment as your
+builds; no collection is needed for the version check.
+
+### Transition an existing VM103
+
+1. Install the user copies alongside the old system links. Verify ownership,
+   resolved paths and versions in a fresh `ubuntu` login and in the job or
+   service environment that will use them. Check for callers with hard-coded
+   `/usr/local/bin` paths before retiring those links.
+2. Confirm who owns any running OpenCode service, its executable and its
+   startup command. Before separately approving activation, verify that it
+   is idle, its owners have accounted for sessions and jobs, and the
+   effective update mode is `notify`. An older managed config may still
+   enable automatic updates until the revised config is applied. The binary
+   installation and system-link retirement do not restart the service.
+
+   Guarded apply will preserve an older `~/.config/opencode/opencode.json`
+   and refuse to overwrite it. Before reconciling the new source, the
+   `ubuntu` account owner can separately approve a one-file handoff once
+   the OpenCode service and clients are idle. Recheck the file's recorded
+   identity, ownership, ancestry and metadata, and confirm its bytes match
+   the prior journal and retained source. Under the source and BoltDB
+   locks, archive the exact old file and atomically publish the approved
+   new bytes from the verified revision into the vacant slot. Stop on any
+   mismatch or new occupant. Release the locks before normal source
+   reconciliation and guarded apply; keep the existing BoltDB.
+3. Before any privileged cleanup, verify each candidate is still a
+   root-owned symlink to the exact old path below. Check the payload's
+   root ownership, `.dragonarchy-owner` marker and executable against
+   Dragonarchy's installed revision. Preserve anything that differs or
+   whose ownership is uncertain.
+
+   | Old symlink | Expected target |
+   |---|---|
+   | `/usr/local/bin/opencode` | `/opt/dragonarchy-dev-vm-agent-tools-2.4.1-0.1.276/opencode` |
+   | `/usr/local/bin/workmux` | `/opt/dragonarchy-dev-vm-agent-tools-2.4.1-0.1.276/workmux` |
+   | `/usr/local/bin/git-twig` | `/opt/dragonarchy-dev-vm-twig-0.6.0/git-twig` |
+   | `/usr/local/bin/cargo-gc` | `/opt/dragonarchy-dev-vm-cargo-gc-0.1/cargo-gc` |
+
+4. Ensure future Dragonarchy runs use a revision without the old provider.
+   With separate approval, have the operator archive only those verified
+   links so they can be restored if needed, then repeat the command checks.
+   Leave the `/opt` payloads for rollback. Dragonarchy leaves all old
+   artifacts in place; this transition does not move OpenCode sessions or
+   credentials, Workmux worktrees or state, or Cargo caches.
 
 ## Use Twig manually
 
-Twig requires Git 2.40 or newer. On the guest, these checks don't create or
-move worktrees:
-
-```bash
-git --version
-/usr/local/bin/git-twig --version
-git twig --version
-git twig new --help
-```
-
-If the two Twig versions differ, check your PATH for a user-local copy.
+`git twig new --help` checks that the `new` command is available without
+creating or moving a worktree.
 Twig creates ordinary linked Git worktrees that share Git metadata. It is
 not a sandbox or security boundary. Use it only for manually managed
 worktrees; Workmux remains the only lifecycle manager for worker worktrees.
@@ -276,8 +402,8 @@ dragonarchy-cache uv sync             # optional: uv must already be on PATH
 
 ### Cargo build artifact retention
 
-On the managed developer account, `cargo gc --version` should report
-`cargo-gc 0.1`. Run Cargo commands that build artifacts through `cargo gc`,
+After installing Cargo-GC as `ubuntu`, run Cargo commands that build
+artifacts through `cargo gc`,
 for example `cargo gc build --locked` or `dragonarchy-cache cargo gc clippy`.
 Regular Cargo commands remain available and do not invoke Cargo-GC.
 
@@ -397,12 +523,15 @@ apply left an unmarked system directory, inspect it rather than claiming it
 or deleting it automatically.
 
 [bun]: https://github.com/oven-sh/bun/releases/tag/bun-v1.4.2
-[opencode]: https://github.com/anomalyco/opencode/releases/tag/v2.4.1
-[workmux]: https://github.com/raine/workmux/releases/tag/v0.1.276
-[twig]: https://twig.leostera.dev/llms.txt
-[cargo-gc]: https://github.com/leostera/cargo-gc/releases/tag/v0.1
+[opencode]: https://opencode.ai/docs/#cli
+[opencode-updates]: https://opencode.ai/docs/config/#updates
+[workmux]: https://github.com/raine/workmux#installation
+[workmux-releases]: https://github.com/raine/workmux/releases
+[twig]: https://github.com/leostera/git-twig#install
+[twig-releases]: https://github.com/leostera/git-twig/releases
+[cargo-gc]: https://github.com/leostera/cargo-gc#install
+[cargo-gc-releases]: https://github.com/leostera/cargo-gc/releases
 [rustup]: https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init.sha256
-[agent-role]: ../../infra/ansible/roles/dev_vm_agent_tools/README.md
 [rust-role]: ../../infra/ansible/roles/dev_vm_rust/README.md
 [go]: https://go.dev/doc/toolchain
 [node22]: https://nodejs.org/dist/v22.23.2/SHASUMS256.txt

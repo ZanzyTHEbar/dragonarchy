@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Evaluate package task templates/assertions locally; never execute modules."""
 import copy
-import hashlib
 import json
 from pathlib import Path
 import unittest
@@ -17,7 +16,7 @@ except ImportError:  # Ansible before template trust tagging.
 
 ROLE = Path(__file__).resolve().parents[2] / "infra/ansible/roles/packages"
 LOADER = DataLoader()
-DEV_VM_TOOLS = ["bun", "cargo-gc", "dragonarchy-android-sdk", "dragonarchy-rust", "git-twig", "opencode", "workmux"]
+DEV_VM_TOOLS = ["bun", "dragonarchy-android-sdk", "dragonarchy-rust"]
 HEADLESS_DOCKER = dict(host_capabilities=["docker"], target_profile="remote-host",
                        target_connection="ssh", ansible_connection="ssh",
                        ansible_service_mgr="systemd", ansible_distribution="Ubuntu",
@@ -433,17 +432,23 @@ class Closure(unittest.TestCase):
                      inventory_hostname="dev-vm", target_profile="remote-host",
                      target_connection="ssh", ansible_connection="ssh",
                      ansible_facts=dict(system="Linux", architecture="x86_64", os_family="Debian",
-                                        distribution="Ubuntu", distribution_version="26.04"))
-        cases = [(f"missing {tool}", [p for p in DEV_VM_TOOLS if p != tool], {})
+                                        distribution="Ubuntu", distribution_version="26.04",
+                                        virtualization_role="guest", virtualization_type="kvm"))
+        incomplete = "complete dev_vm_toolchain"
+        cases = [(f"missing {tool}", [p for p in DEV_VM_TOOLS if p != tool], {}, incomplete)
                  for tool in DEV_VM_TOOLS]
         cases += [
             ("wrong architecture", DEV_VM_TOOLS,
-             {"ansible_facts": dict(facts["ansible_facts"], architecture="aarch64")}),
+             {"ansible_facts": dict(facts["ansible_facts"], architecture="aarch64")}, incomplete),
             ("wrong Ubuntu release", DEV_VM_TOOLS,
-             {"ansible_facts": dict(facts["ansible_facts"], distribution_version="24.04")}),
-            ("wrong transport", DEV_VM_TOOLS, {"ansible_connection": "local"}),
+             {"ansible_facts": dict(facts["ansible_facts"], distribution_version="24.04")}, incomplete),
+            ("wrong transport", DEV_VM_TOOLS, {"ansible_connection": "local"}, incomplete),
+            ("container guest", DEV_VM_TOOLS,
+             {"ansible_facts": dict(facts["ansible_facts"], virtualization_type="docker")}, incomplete),
         ]
-        for case, tools, overrides in cases:
+        cases += [(f"user-owned {tool}", sorted([*DEV_VM_TOOLS, tool]), {}, f"packages={tool}")
+                  for tool in ("cargo-gc", "git-twig", "opencode", "workmux")]
+        for case, tools, overrides, diagnostic in cases:
             with self.subTest(case=case):
                 exported = plan(platform="debian", manager="apt")
                 exported.update(host="dev-vm", requested_groups=facts["host_profile_packages"])
@@ -458,7 +463,7 @@ class Closure(unittest.TestCase):
                 exported["by_manager"]["apt"] = exported["ansible_install"]["apt"] = [
                     "build-essential", "cargo", "ccache", "curl", "git", "golang-go", "openjdk-17-jdk-headless", "rustc"]
                 exported["by_manager"]["script"] = exported["pending"]["script"] = tools
-                self.rejected(exported, "complete dev_vm_toolchain", **dict(facts, **overrides))
+                self.rejected(exported, diagnostic, **dict(facts, **overrides))
 
     def test_guest_script_leak_without_guest_group_stops_before_native_actions(self):
         for tool in DEV_VM_TOOLS:
@@ -474,35 +479,16 @@ class Closure(unittest.TestCase):
                         packages_manifest_resolved_groups=["core_cli", "dev", "dev_vm_toolchain"],
                         packages_pending_script=DEV_VM_TOOLS)
         for overrides, expected in [
-            ({}, [("role", "dev_vm_agent_tools"), ("role", "dev_vm_rust"), ("role", "dev_vm_caches")]),
+            ({}, [("role", "dev_vm_rust"), ("role", "dev_vm_caches")]),
             ({"inventory_hostname": "microdragon"}, []),
             ({"packages_manifest_resolved_groups": ["core_cli", "dev"]}, []),
-            ({"packages_pending_script": [p for p in DEV_VM_TOOLS if p != "git-twig"]}, []),
+            ({"packages_pending_script": [p for p in DEV_VM_TOOLS if p != "dragonarchy-rust"]}, []),
             ({"ansible_check_mode": True}, []),
         ]:
             with self.subTest(overrides=overrides):
                 self.run_tasks(plan(platform="debian", manager="apt"),
                                entrypoint="dev-vm-pinned-tools.yml", **dict(admitted, **overrides))
                 self.assertEqual(self.actions, expected)
-
-    def test_agent_release_marker_verifies_the_exact_enrolled_bytes(self):
-        role = ROLE.with_name("dev_vm_agent_tools")
-        sets = LOADER.load_from_file(str(role / "vars/main.yml"))["dev_vm_agent_tools_release_sets"]
-        install = LOADER.load_from_file(str(role / "tasks/install.yml"))[0]["block"]
-        copy_marker = next(task["ansible.builtin.copy"]["content"] for task in install
-                           if "ansible.builtin.copy" in task)
-        verify = LOADER.load_from_file(str(role / "tasks/verify.yml"))[0]["loop"]
-        for name, expected in (("opencode", b"dragonarchy-dev-vm-agent-tools-v1\n"),
-                               ("git-twig", b"dragonarchy-dev-vm-twig-v1\n"),
-                               ("cargo-gc", b"dragonarchy-dev-vm-cargo-gc-v1\n")):
-            with self.subTest(name=name):
-                release_set, = [entry for entry in sets if entry["releases"][0]["name"] == name]
-                templar = Templar(loader=LOADER, variables={"dev_vm_agent_tools_set": release_set})
-                written = templar.template(trust_as_template(copy_marker))
-                self.assertEqual(written.encode(), expected)
-                marker, = [entry for entry in templar.template(trust_as_template(verify))
-                           if entry["name"] == ".dragonarchy-owner"]
-                self.assertEqual(marker["binary_sha256"], hashlib.sha256(expected).hexdigest())
 
     def test_resolver_is_controller_local_and_runs_in_check_mode(self):
         task = next(task for task in load("tasks/resolve.yml")

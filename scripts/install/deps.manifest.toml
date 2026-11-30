@@ -1024,4 +1024,4 @@ packages = [
 
 [platforms.debian.script.dev_vm_toolchain]
 requires_hosts = ["dev-vm"]
-packages = ["bun", "cargo-gc", "dragonarchy-android-sdk", "dragonarchy-rust", "git-twig", "opencode", "workmux"]
+packages = ["bun", "dragonarchy-android-sdk", "dragonarchy-rust"]

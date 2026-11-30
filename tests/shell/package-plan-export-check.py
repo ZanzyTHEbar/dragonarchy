@@ -12,7 +12,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 ENV = dict(os.environ, LC_ALL="C.UTF-8")
 TIERS = {"pacman": "repo", "apt": "repo", "paru": "aur", "script": "script"}
-DEV_VM_TOOLS = {"bun", "cargo-gc", "dragonarchy-android-sdk", "dragonarchy-rust", "git-twig", "opencode", "workmux"}
+DEV_VM_TOOLS = {"bun", "dragonarchy-android-sdk", "dragonarchy-rust"}
 DOCKER = {"docker", "docker.io", "docker-compose", "docker-compose-v2", "docker-buildx", "docker-ce"}
 UBUNTU_DOCKER = {"docker.io", "docker-compose", "docker-buildx"}
 ACTIVE_SELECTIONS = {

@@ -163,7 +163,7 @@
     - host_platform_family == 'debian'
     - "'git-credential-libsecret' in packages_pending_script"
 
-- name: Reconcile the admitted pinned developer VM tools after upgrading
+- name: Reconcile the admitted developer VM Rustup and cache tooling after upgrading
   ansible.builtin.import_role:
     name: packages
     tasks_from: dev-vm-pinned-tools

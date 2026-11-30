@@ -244,7 +244,7 @@
   ansible.builtin.import_tasks: dev-vm.yml
   when: "'dev_vm_toolchain' in packages_manifest_resolved_groups"
 
-- name: Reconcile the admitted pinned developer VM tools
+- name: Reconcile the admitted developer VM Rustup and cache tooling
   ansible.builtin.import_tasks: dev-vm-pinned-tools.yml
 
 - name: Install selected pinned native capture providers

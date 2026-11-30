@@ -77,7 +77,6 @@
     "ignore": ["node_modules/**", "dist/**", ".git/**", "build/**"]
   },
   "lsp": true,
-  "autoupdate": true,
   "experimental": {
     "disable_paste_summary": true
   },
