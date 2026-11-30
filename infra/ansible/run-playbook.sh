@@ -91,7 +91,7 @@ extract_target_tuple() {
         log_error "extra-vars payloads cannot contain newlines."
         exit 2
     fi
-    trimmed="${extra_vars#${extra_vars%%[![:space:]]*}}"
+    trimmed="${extra_vars#"${extra_vars%%[![:space:]]*}"}"
     case "${trimmed:0:1}" in
         \{|\[|@|-)
             EXTRA_VARS_KV_PARSEABLE=false

@@ -120,22 +120,25 @@ class MobileSafety(unittest.TestCase):
             (package / "file").write_text("fixture\n")
             (repo / "infra/chezmoi/host-selection.json").write_text(json.dumps({
                 "inventory_hostname": "desktop", "host_desktop_stack": "none",
-                "host_capabilities": []}))
+                "host_capabilities": [], "host_zoom_external": False,
+                "host_config_opt_ins": [], "package_config_selection": []}))
             for name in ("git-ssh", "session-zsh"):
                 (manifests / (name + ".manifest")).touch()
+            shutil.copy2(ROOT / "infra/chezmoi/manifests/app-opencode-disabled.manifest", manifests)
+            shutil.copytree(ROOT / "infra/chezmoi/app-state", manifests.parent / "app-state")
             (manifests / "devtools-core.manifest").write_text(
                 "required|packages/fixture/file|dot_desktop\n")
             (manifests / "mobile/common.manifest").write_text(
                 "required|packages/fixture/file|dot_mobile_common\n")
             (manifests / "mobile/mobile.manifest").write_text(
                 "required|packages/fixture/file|dot_launcher\n")
+            mobile_files = {"dot_mobile_common", "dot_launcher"}
             source = base / "source"
             command = ["bash", str(script), "--host", "poco-x3-pro",
                        "--source-dir", str(source)]
             result = subprocess.run(command + ["--profile", "mobile"], capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual({p.name for p in source.iterdir()},
-                             {"dot_mobile_common", "dot_launcher"})
+            self.assertEqual({p.name for p in source.iterdir()}, mobile_files)
             home = base / "home"
             legacy_source = home / ".local/share/chezmoi"
             legacy_source.mkdir(parents=True)
@@ -145,7 +148,9 @@ class MobileSafety(unittest.TestCase):
                 env={**os.environ, "HOME": str(home)}, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual({p.name for p in legacy_source.iterdir()}, {"sentinel"})
-            self.assertTrue((home / ".local/share/dragonarchy/poco-x3-pro/omalauncher/chezmoi/dot_launcher").is_file())
+            mobile_source = home / ".local/share/dragonarchy/poco-x3-pro/omalauncher/chezmoi"
+            self.assertEqual({p.name for p in mobile_source.iterdir()}, mobile_files)
+            self.assertTrue((mobile_source / "dot_launcher").is_file())
             for host, profile in [("desktop", "mobile"), ("poco-x3-pro", "common"),
                                   ("poco-x3-pro", "../mobile"), ("poco-x3-pro", "")]:
                 result = subprocess.run(
@@ -153,12 +158,17 @@ class MobileSafety(unittest.TestCase):
                      "--source-dir", str(base / "rejected")], capture_output=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse((base / "rejected").exists())
-            legacy = base / "legacy"
+            desktop_source = base / "desktop"
             result = subprocess.run(
-                ["bash", str(script), "--host", "desktop", "--source-dir", str(legacy)],
+                ["bash", str(script), "--host", "desktop", "--source-dir", str(desktop_source)],
                 capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual({p.name for p in legacy.iterdir()}, {"dot_desktop"})
+            activation = desktop_source / "dot_config/dragon/activation/opencode"
+            self.assertEqual({p.relative_to(desktop_source).as_posix() for p in desktop_source.rglob("*")},
+                             {"dot_desktop", "dot_config", "dot_config/dragon",
+                              "dot_config/dragon/activation", "dot_config/dragon/activation/opencode"})
+            self.assertEqual(activation.read_bytes(),
+                             (ROOT / "infra/chezmoi/app-state/opencode-disabled").read_bytes())
 
     def test_unfinished_mutators_fail_without_writing_home(self):
         cases = [

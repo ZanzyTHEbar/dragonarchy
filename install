@@ -388,7 +388,6 @@ apply_system_state() {
 
     local wrapper="${REPO_ROOT}/infra/ansible/run-playbook.sh"
     local playbook_dir="${REPO_ROOT}/infra/ansible/playbooks"
-    local inventory="${INVENTORY_FILE}"
 
     if [[ ! -x "${wrapper}" ]]; then
         log_fatal "Ansible wrapper not found or not executable: ${wrapper}"
@@ -445,7 +444,7 @@ apply_user_state() {
 
     if [[ "${DRY_RUN}" == "true" ]]; then
         (
-            local dry_run_root="" dry_run_source dry_run_identity="" dry_run_tmp
+            local dry_run_root="" dry_run_source dry_run_identity="" dry_run_tmp result
             # Keep trailing newlines in a valid path when command substitution
             # removes its output terminator.
             if ! dry_run_tmp="$(realpath -e -- "${TMPDIR:-/tmp}" && printf '.')"; then
@@ -455,19 +454,18 @@ apply_user_state() {
             dry_run_tmp="${dry_run_tmp%$'\n'}"
             [[ -d "${dry_run_tmp}" ]] || log_fatal "Preview temporary path is not a directory."
             export TMPDIR="${dry_run_tmp}"
-            cleanup_preview() {
-                local result=$?
+            trap '
+                result=$?
                 trap - EXIT HUP INT TERM
                 if [[ -n "${dry_run_root}" ]]; then
                     if [[ -z "${dry_run_identity}" ]] || ! python3 -B "${REPO_ROOT}/infra/chezmoi/lib/preview_cleanup.py" \
                         "${dry_run_root}" "${dry_run_identity}"; then
-                        printf 'Error: private preview cleanup failed; review %s\n' "${dry_run_root}" >&2
+                        printf "Error: private preview cleanup failed; review %s\n" "${dry_run_root}" >&2
                         (( result != 0 )) || result=1
                     fi
                 fi
                 exit "${result}"
-            }
-            trap cleanup_preview EXIT
+            ' EXIT
             trap 'exit 129' HUP
             trap 'exit 130' INT
             trap 'exit 143' TERM

@@ -94,10 +94,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ansible
+      - name: Install Ansible and Zsh
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ansible
+          sudo apt-get install -y -qq ansible zsh
 
       - name: Syntax check foundation playbook
         working-directory: infra/ansible
