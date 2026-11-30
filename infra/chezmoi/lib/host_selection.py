@@ -9,7 +9,7 @@ import sys
 
 SNAPSHOT = 'infra/chezmoi/host-selection.json'
 INVENTORY = 'infra/ansible/inventory/hosts.yml'
-CONFIG_OPT_INS = ('opencode', 'typora', 'xournalpp', 'zed', 'zed-ai')
+CONFIG_OPT_INS = ('opencode', 'opencode-v2', 'typora', 'xournalpp', 'zed', 'zed-ai')
 PACKAGE_CONFIGS = ('cargo-gc', 'fastfetch', 'lazygit', 'yazi')
 
 
@@ -122,6 +122,15 @@ def selection_from_data(data, host, *, frozen=False):
     selection = {'inventory_hostname': host, 'host_desktop_stack': stack,
                  'host_capabilities': capabilities, 'host_zoom_external': zoom}
     configs = names('host_config_opt_ins', CONFIG_OPT_INS)
+    if 'opencode-v2' in configs:
+        platform, role = data.get('host_platform_family'), data.get('host_role')
+        if (host, stack, platform, role) != ('dev-vm', 'none', 'debian', 'server'):
+            raise ValueError('OpenCode V2 requires the headless Debian dev-vm server profile')
+        if 'opencode' in configs:
+            raise ValueError('OpenCode V1 and V2 selections are mutually exclusive')
+        selection.update(host_platform_family=platform, host_role=role)
+    if host == 'dev-vm' and 'opencode' in configs:
+        raise ValueError('The dev-vm profile selects OpenCode only through the opencode-v2 opt-in')
     if frozen:
         package_configs = names('package_config_selection', PACKAGE_CONFIGS)
         if 'cargo-gc' in package_configs and (host != 'dev-vm' or stack != 'none'):
@@ -130,7 +139,7 @@ def selection_from_data(data, host, *, frozen=False):
             raise ValueError('Frozen Fastfetch and Yazi selections require Hyprland')
     else:
         profiles = names('host_profile_packages')
-        if 'dev_vm_toolchain' in profiles:
+        if host != 'dev-vm' and 'dev_vm_toolchain' in profiles:
             configs.add('opencode')
         platform = data.get('host_platform_family')
         package_configs = set()
@@ -149,7 +158,7 @@ def selection_from_data(data, host, *, frozen=False):
                 package_configs.add('fastfetch')
     if 'zed-ai' in configs and 'zed' not in configs:
         raise ValueError('zed-ai requires a separate explicit zed opt-in')
-    if stack != 'hyprland' and configs - {'opencode'}:
+    if stack != 'hyprland' and configs - {'opencode', 'opencode-v2'}:
         raise ValueError('Zed, Typora and Xournal++ configuration requires Hyprland')
     selection['host_config_opt_ins'] = sorted(configs)
     selection['package_config_selection'] = sorted(package_configs)
@@ -175,7 +184,10 @@ def manifest_paths(repo, selection):
     names = ['devtools-core', 'git-ssh', 'session-zsh']
     configs = selection['host_config_opt_ins']
     names.extend(f'app-{name}' for name in selection['package_config_selection'])
-    names.append('app-opencode' if 'opencode' in configs else 'app-opencode-disabled')
+    if 'opencode-v2' in configs:
+        names.append('app-opencode-v2')
+    else:
+        names.append('app-opencode' if 'opencode' in configs else 'app-opencode-disabled')
     names.extend(f'app-{name}' for name in ('typora', 'xournalpp') if name in configs)
     if 'zed' in configs:
         names.append('app-zed-ai' if 'zed-ai' in configs else 'app-zed')

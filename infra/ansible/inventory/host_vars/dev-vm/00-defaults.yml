@@ -13,6 +13,9 @@ host_profile_packages:
   - dev
   - dev_vm_toolchain
 
+host_config_opt_ins:
+  - opencode-v2
+
 base_manage_time: false
 base_firewall_enabled: false
 base_polkit_admin_identities:

@@ -1,0 +1,217 @@
+#!/bin/sh
+# Bounded finite OpenCode V2 client for verified headless Workmux checkouts.
+set -eu
+
+usage() {
+  printf '%s\n' 'Usage: oc2-worker [--agent build|plan] [--format default|json] [--session ID] -- BRIEF'
+  printf '%s\n' 'Run in the verified Workmux receipt directory; recheck exact saved session and inactivity before --session.'
+}
+
+reject() {
+  printf 'oc2-worker: %s\n' "$1" >&2
+  usage >&2
+  exit 64
+}
+
+agent=build
+format=json
+session=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --agent)
+      case "${2-}" in build|plan) agent=$2 ;; *) reject 'Select build or plan.' ;; esac
+      ;;
+    --format)
+      case "${2-}" in default|json) format=$2 ;; *) reject 'Select default or json output.' ;; esac
+      ;;
+    -s|--session)
+      session=${2-}
+      case "${session#ses_}" in
+        "$session"|''|*[!A-Za-z0-9]*) reject 'Use the full recorded OpenCode V2 session ID.' ;;
+      esac
+      ;;
+    --) shift; break ;;
+    -*) reject 'Unsupported option. Use the shared service, normal permissions, and a verified Workmux checkout.' ;;
+    *) break ;;
+  esac
+  shift 2
+done
+[ "$#" -eq 1 ] && [ -n "$1" ] || reject 'Pass one nonempty literal brief.'
+
+script=$(realpath -e -- "$0")
+opencode=${script%/*}/opencode
+if [ ! -f "$opencode" ] || [ ! -x "$opencode" ]; then
+  printf '%s\n' 'oc2-worker: Install the real OpenCode V2 opencode next to this helper.' >&2
+  exit 69
+fi
+
+# Git can check for a linked checkout; the coordinator verifies Workmux
+# provenance and the checkout, assignment and session against its receipt.
+if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != true ] ||
+   ! git_dir=$(git rev-parse --absolute-git-dir) ||
+   ! git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir) ||
+   [ "$git_dir" = "$git_common_dir" ]; then
+  reject 'The working directory must belong to the verified linked Workmux checkout.'
+fi
+
+umask 077
+registration="${XDG_STATE_HOME:-$HOME/.local/state}/opencode/service.json"
+service_config="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/service.json"
+state="${registration%/*}/worker-slots"
+case "$state" in /*) ;; *) reject 'The worker state path must be absolute.' ;; esac
+mkdir -p -- "$state"
+if [ -L "$state" ] || [ "$(stat -c '%u:%a' -- "$state")" != "$(id -u):700" ]; then
+  reject 'Worker slots need an owner-private, non-symlink state directory (mode 0700).'
+fi
+
+# Keep the descriptor open in this foreground supervisor, not in the client.
+# Stable lock files coordinate across repos.
+for slot in 1 2; do
+  lock="$state/$slot.lock"
+  if [ -L "$lock" ] || { [ -e "$lock" ] && [ ! -f "$lock" ]; }; then
+    reject 'Worker slot must be a regular file.'
+  fi
+  exec 9>>"$lock"
+  if flock -n -E 75 9; then
+    break
+  else
+    result=$?
+  fi
+  if [ "$result" -ne 75 ]; then
+    exit "$result"
+  fi
+  if [ "$slot" = 2 ]; then
+    printf '%s\n' 'oc2-worker: Two finite workers already hold the slots; defer.' >&2
+    exit 75
+  fi
+done
+
+if ! available=$(awk '/^MemAvailable:/ && $3 == "kB" && $2 ~ /^[0-9]+$/ { print $2; exit }' /proc/meminfo) ||
+   [ "${available:-0}" -lt 6291456 ]; then
+  printf '%s\n' 'oc2-worker: At least 6 GiB MemAvailable is required; defer (swap does not count).' >&2
+  exit 75
+fi
+
+set -- --agent "$agent" --format "$format" -- "$1"
+if [ -n "$session" ]; then
+  set -- --session "$session" "$@"
+fi
+# The foreground client handles terminal signals. Hold the lock until it
+# returns even if the supervisor also receives the signal.
+trap ':' HUP INT TERM
+
+# Read the stable-channel V2 registration and probe the same /api/info
+# endpoint as service discovery, without triggering its legacy migrations.
+# Only the explicit --server branch of run has no private-server fallback.
+python3 -I - "$opencode" "$registration" "$service_config" "$@" 9>&- <<'PY'
+import base64
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import select
+import stat
+import sys
+
+
+def object_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError
+    return fields
+
+
+def read_private_json(path, *, optional=False):
+    path = Path(path)
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open("/", directory_flags)
+    try:
+        for component in path.parent.parts[1:]:
+            next_parent = os.open(component, directory_flags, dir_fd=parent)
+            os.close(parent)
+            parent = next_parent
+        directory = os.fstat(parent)
+        if directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
+            raise ValueError
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME
+        with os.fdopen(os.open(path.name, flags, dir_fd=parent), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+                raise ValueError
+            data = stream.read(65537)
+            if len(data) > 65536 or os.stat(path, follow_symlinks=False) != info:
+                raise ValueError
+        fields = json.loads(data, object_pairs_hook=object_fields)
+        if not isinstance(fields, dict):
+            raise ValueError
+        return fields, info
+    except FileNotFoundError:
+        if optional:
+            return {}, None
+        raise
+    finally:
+        os.close(parent)
+
+
+opencode, registration, service_config, *args = sys.argv[1:]
+try:
+    config = read_private_json(service_config, optional=True)
+    registered, file_info = read_private_json(registration)
+    url, pid, version = registered["url"], registered["pid"], registered["version"]
+    password = registered["password"]
+    binding = re.fullmatch(r"http://(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})", url)
+    if (config[0].get("disabled", False) is not False
+            or not binding or int(binding[2]) > 65535
+            or type(pid) is not int or pid <= 0
+            or not isinstance(version, str) or not version.startswith("2.")
+            or not isinstance(registered.get("id"), str) or not registered["id"]
+            or not isinstance(password, str) or not password or not password.isprintable()):
+        raise ValueError
+
+    pidfd = os.pidfd_open(pid)
+    try:
+        if os.stat(f"/proc/{pid}").st_uid != os.geteuid():
+            raise ValueError
+        # Numeric loopback, no proxies, redirects, or discovery of other hosts.
+        connection = http.client.HTTPConnection(binding[1].strip("[]"), int(binding[2]), timeout=5)
+        try:
+            credential = base64.b64encode(("opencode:" + password).encode()).decode("ascii")
+            connection.request("GET", "/api/info", headers={"Authorization": "Basic " + credential})
+            reply = connection.getresponse()
+            if reply.status != 200:
+                raise ValueError
+            data = reply.read(65537)
+            if len(data) > 65536:
+                raise ValueError
+            info = json.loads(data, object_pairs_hook=object_fields)
+            if type(info["pid"]) is not int or info["pid"] != pid or info["version"] != version:
+                raise ValueError
+        finally:
+            connection.close()
+
+        process = select.poll()
+        process.register(pidfd, select.POLLIN)
+        if (read_private_json(registration) != (registered, file_info)
+                or read_private_json(service_config, optional=True) != config
+                or process.poll(0)):
+            raise ValueError
+    finally:
+        os.close(pidfd)
+
+    env = {name: value for name, value in os.environ.items()
+           if name.lower() not in ("http_proxy", "https_proxy", "all_proxy")
+           and name not in ("OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD")}
+    env["OPENCODE_PASSWORD"] = password
+    with open(os.devnull, "rb") as stdin:
+        os.dup2(stdin.fileno(), 0)
+    os.execve(opencode, [opencode, "--server", url, "run", *args], env)
+except (AttributeError, OSError, OverflowError, TypeError, ValueError, KeyError, http.client.HTTPException):
+    # Never include registration contents or an exception that could quote them.
+    print("oc2-worker: A verified, ready, owner-private OpenCode V2 loopback service is required.", file=sys.stderr)
+    sys.exit(69)
+PY

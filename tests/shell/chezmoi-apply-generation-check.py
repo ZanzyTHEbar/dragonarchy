@@ -58,6 +58,7 @@ NVIM_SNACKS_PAYLOAD = NVIM_PAYLOAD.parent / 'lua/custom/plugins/snacks.lua'
 OLD_NVIM_SNACKS = 'dot_config/nvim/lua/custom/plugins/snacks.lua'
 OLD_NVIM_CUSTOM_INIT = 'dot_config/nvim/lua/custom/plugins/init.lua'
 NVIM_CUSTOM_INIT = '.config/nvim/lua/custom/plugins/init.lua'
+OPENCODE_V2 = fastfetch_publish.OPENCODE_V2
 CORE_INPUTS = ((ZSHRC, ZSH_PAYLOAD), (ZSHENV, ZSHENV_PAYLOAD), (NVIM_INIT, NVIM_PAYLOAD),
                (NVIM_PLUGINS, NVIM_PLUGINS_PAYLOAD), (NVIM_HEALTH, NVIM_HEALTH_PAYLOAD),
                (NVIM_SNACKS, NVIM_SNACKS_PAYLOAD))
@@ -1510,6 +1511,84 @@ class ApplyGeneration(unittest.TestCase):
         existing.write_bytes(self.payload.read_bytes())
         existing.chmod(0o644)
         self.run_guard(generation)
+
+    def select_opencode_v2(self):
+        self.host = 'dev-vm'
+        self.selection = {'host_desktop_stack': 'none', 'host_platform_family': 'debian', 'host_role': 'server',
+                          'host_config_opt_ins': ['opencode-v2']}
+        manifest = ROOT / 'infra/chezmoi/manifests/app-opencode-v2.manifest'
+        entries, _ = plan(ROOT, [manifest], self.host, self.source)
+        self.entries.update(entries)
+
+    def test_opencode_v2_publishes_once_and_updates_only_verified_private_config(self):
+        self.select_opencode_v2()
+        target = self.home / OPENCODE_V2.default
+        slot = self.home / OPENCODE_V2.state
+        generation = self.reconcile('app-opencode-v2')
+        before = (self.source / OPENCODE_V2.source).read_bytes()
+
+        def bulk(_argv, **_kwargs):
+            self.assertFalse(os.path.lexists(target))
+
+        self.run_guard(generation, publisher=True, bulk=bulk)
+        self.assertEqual(target.readlink(), Path('.dragonarchy-opencode-v2/opencode.json'))
+        self.assertEqual(target.read_bytes(), before)
+        self.assertTrue(os.path.samestat(target.lstat(), (slot / 'link').lstat()))
+        link = fastfetch_publish.signature(target.lstat())
+        receipt = (slot / 'receipt').stat()
+
+        self.run_guard(self.reconcile('app-opencode-v2'), publisher=True)
+        self.assertEqual((slot / 'receipt').stat(), receipt)
+        update = self.root / 'updated-opencode.json'
+        update.write_bytes(before + b'\n')
+        self.entries[OPENCODE_V2.source] = (update, 'regular')
+        generation = self.reconcile('app-opencode-v2')
+        self.run_guard(generation, publisher=True)
+        self.assertEqual(fastfetch_publish.signature(target.lstat()), link)
+        self.assertEqual(target.read_bytes(), update.read_bytes())
+
+        replacement = target.readlink()
+        target.rename(target.with_name('parked'))
+        target.symlink_to(replacement)
+        self.run_guard(generation, 'default is missing or differs from the published link')
+
+    def test_opencode_v2_preserves_existing_configs_and_helpers_before_bulk(self):
+        self.select_opencode_v2()
+        generation = self.reconcile('app-opencode-v2')
+        server = self.home / OPENCODE_V2.default
+        server.parent.mkdir(parents=True)
+        payload = (self.source / OPENCODE_V2.source).read_bytes()
+        for target, error in ((server, 'default already exists without an ownership receipt'),
+                              (server.with_suffix('.jsonc'), 'conflicts with .*opencode.jsonc')):
+            with self.subTest(target=target):
+                target.write_bytes(payload)
+                self.run_guard(generation, error)
+                target.unlink()
+                target.symlink_to('missing')
+                self.run_guard(generation, error)
+                target.unlink()
+        helper = self.home / '.opencode/bin/oc2-worker'
+        helper.parent.mkdir(parents=True)
+        helper.write_text('personal helper\n')
+        helper.chmod(0o755)
+        self.run_guard(generation, 'Existing optional target differs from selected content: .*oc2-worker')
+        self.assertFalse((self.home / OPENCODE_V2.state).exists())
+
+    def test_opencode_v2_refuses_alternate_source_mappings_before_bulk(self):
+        self.select_opencode_v2()
+        self.reconcile('app-opencode-v2')
+        for rel, error in (
+                ('dot_config/opencode/modify_opencode.jsonc.literal', 'Unowned or alternate optional-app source mapping'),
+                ('dot_dragonarchy-opencode-v2.json', 'Static source maps a runtime OpenCode V2 config path'),
+                ('dot_config/dragon/activation/modify_opencode.literal', 'Static source maps a runtime OpenCode V2 config path'),
+                ('dot_opencode/bin/modify_oc2-mcp.literal', 'Static source maps a runtime OpenCode V2 config path')):
+            with self.subTest(rel=rel):
+                alias = self.source / rel
+                alias.write_text('alternate mapping\n')
+                self.run_guard(self.reconcile('app-opencode-v2'), error)
+                alias.unlink()
+        del self.entries[OPENCODE_V2.source]
+        self.run_guard(self.reconcile('app-opencode-v2'), 'activation record and published input selection disagree')
 
     def test_inventory_activation_can_change_without_adopting_other_home_contents(self):
         generation = self.reconcile()

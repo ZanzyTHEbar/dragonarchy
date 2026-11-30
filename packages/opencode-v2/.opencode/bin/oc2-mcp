@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Inspect or change the MCP connection in an explicit OpenCode V2 location.
+
+The OpenCode API CLI can discover or start a service. This helper is for
+explicit MCP management, not status-only worker recovery.
+"""
+
+import argparse
+import os
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+parser.add_argument("action", choices=("status", "connect", "disconnect"))
+parser.add_argument("server", nargs="?", choices=("browse", "codebase-memory"))
+parser.add_argument("--directory", required=True, help="directory owning the connection")
+args = parser.parse_args()
+
+if args.action == "status" and args.server:
+    parser.error("status lists the location's servers; omit the server name")
+if args.action != "status" and not args.server:
+    parser.error("connect/disconnect requires a server; disconnect only an exclusively owned connection")
+
+try:
+    directory = Path(args.directory).expanduser().resolve(strict=True)
+except (OSError, RuntimeError):
+    parser.error("directory must resolve to an existing directory")
+if not directory.is_dir():
+    parser.error("directory must exist")
+
+opencode = Path(__file__).resolve().with_name("opencode")
+if not opencode.is_file() or not os.access(opencode, os.X_OK):
+    parser.exit(69, "oc2-mcp: Install the real OpenCode V2 opencode next to this helper.\n")
+
+method, path = "get", "/api/mcp"
+if args.action != "status":
+    method, path = "post", f"/api/experimental/mcp/{args.server}/{args.action}"
+
+# V2's OpenAPI describes a deepObject query; encode it directly rather than
+# passing a JSON object to the CLI's --param option.
+query = urlencode({"location[directory]": str(directory)}, quote_via=quote)
+os.execv(opencode, [str(opencode), "api", method, f"{path}?{query}"])

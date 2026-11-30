@@ -80,6 +80,34 @@ class Selection(unittest.TestCase):
         self.assertNotIn('dot_config/fastfetch', arch_core)
         self.assertNotIn('dot_config/yazi', arch_core)
 
+    def test_explicit_v2_selection_is_exclusive_and_frozen_only_for_dev_vm(self):
+        dev_vm = {'host_desktop_stack': 'none', 'host_platform_family': 'debian', 'host_role': 'server',
+                  'host_profile_packages': ['core_cli', 'dev', 'dev_vm_toolchain']}
+        off = selection_from_data(dev_vm, 'dev-vm')
+        self.assertIn('app-opencode-disabled', {p.stem for p in manifest_paths(ROOT, off)})
+        self.assertEqual(off['host_config_opt_ins'], [])
+        with self.assertRaisesRegex(ValueError, 'through the opencode-v2 opt-in'):
+            selection_from_data({**dev_vm, 'host_config_opt_ins': ['opencode']}, 'dev-vm')
+
+        selected = {**dev_vm, 'host_config_opt_ins': ['opencode-v2']}
+        frozen = selection_from_data(selected, 'dev-vm')
+        self.assertEqual(selection_from_data(frozen, 'dev-vm', frozen=True), frozen)
+        self.assertEqual({p.stem for p in manifest_paths(ROOT, frozen)}, {
+            'app-cargo-gc', 'app-lazygit', 'app-opencode-v2', 'devtools-core', 'git-ssh', 'session-zsh',
+        })
+        for data, is_frozen in ((selected, False), (frozen, True)):
+            with self.assertRaisesRegex(ValueError, 'headless Debian dev-vm server'):
+                selection_from_data(data, 'microdragon', frozen=is_frozen)
+            for field, value in (('host_desktop_stack', 'hyprland'), ('host_platform_family', 'arch'),
+                                 ('host_role', 'desktop'), ('host_role', None)):
+                with self.subTest(field=field, value=value, frozen=is_frozen):
+                    with self.assertRaisesRegex(ValueError, 'headless Debian dev-vm server'):
+                        selection_from_data({**data, field: value, 'host_capabilities': [],
+                                             'hyprlock_fingerprint_contract': 1}, 'dev-vm', frozen=is_frozen)
+            with self.assertRaisesRegex(ValueError, 'mutually exclusive'):
+                selection_from_data({**data, 'host_config_opt_ins': ['opencode', 'opencode-v2']},
+                                    'dev-vm', frozen=is_frozen)
+
 
 class Loader(unittest.TestCase):
     def setUp(self):
@@ -100,18 +128,22 @@ class Loader(unittest.TestCase):
         return target
 
     def states(self):
-        yield False
+        yield 'off'
         self.marker.write_text('dragonarchy-opencode-disabled-v1\n')
-        yield False
+        yield 'off'
         self.marker.write_text('dragonarchy-opencode-enabled-v1\n\n')
-        yield False
+        yield 'off'
         self.marker.write_text('dragonarchy-opencode-enabled-v1\n')
         self.marker.rename(self.marker.with_name('enabled'))
         self.marker.symlink_to('enabled')
-        yield False
+        yield 'off'
         self.marker.unlink()
         self.marker.write_text('dragonarchy-opencode-enabled-v1\n')
-        yield True
+        yield 'v1'
+        self.marker.write_text('dragonarchy-opencode-v2-enabled-v1\n\n')
+        yield 'off'
+        self.marker.write_text('dragonarchy-opencode-v2-enabled-v1\n')
+        yield 'v2'
 
     def test_zsh_gates_old_slots_and_keeps_personal_module(self):
         zsh = ROOT / 'packages/zsh'
@@ -126,14 +158,15 @@ class Loader(unittest.TestCase):
                         self.home_config / 'zsh/functions/misc-utils.zsh')
         command = ('zsh -ic \'print "vars:${OPENCODE_EXPERIMENTAL-unset}:$+functions[ops]"; '
                    '[[ ":$PATH:" != *":$HOME/.opencode/bin:"* ]] || print MANAGED_PATH; true\'')
-        for enabled in self.states():
+        for state in self.states():
             out = subprocess.run(['script', '-qefc', command, '/dev/null'], cwd=self.home, env=self.env,
                                  capture_output=True, text=True, check=True, timeout=10).stdout
             self.assertNotIn('OLD_', out)
             self.assertIn('PERSONAL', out)
-            self.assertIn('vars:0:1' if enabled else 'vars:unset:0', out)
-            for marker in ('MANAGED_ATTACH', 'MANAGED_COMPLETE', 'MANAGED_PATH'):
-                self.assertEqual(marker in out, enabled)
+            self.assertIn('vars:0:1' if state == 'v1' else 'vars:unset:0', out)
+            for marker in ('MANAGED_ATTACH', 'MANAGED_COMPLETE'):
+                self.assertEqual(marker in out, state == 'v1')
+            self.assertEqual('MANAGED_PATH' in out, state != 'off')
 
     def test_nvim_gates_old_slots_without_loading_plugins(self):
         fake = self.write('bin/opencode', '#!/bin/sh\nexit 99\n')
@@ -156,7 +189,7 @@ end
 io.write(table.concat(names, '\\n'))
 ''')
         env = dict(self.env, DRAGON_TEST_NVIM=str(repo))
-        for enabled in self.states():
+        for state in self.states():
             for executable in (False, True):
                 result = subprocess.run(['nvim', '--headless', '-u', 'NONE', '-i', 'NONE', '-l', str(script)],
                                         env=dict(env, PATH=(str(fake.parent) + ':' if executable else '') +
@@ -165,7 +198,7 @@ io.write(table.concat(names, '\\n'))
                 names = set(result.stdout.splitlines())
                 self.assertTrue({'custom.plugins.personal', 'custom.plugins.init', 'custom.plugins.snacks'} <= names)
                 self.assertFalse({'custom.plugins.opencode', 'custom.plugins.codecompanion'} & names)
-                self.assertEqual({'managed-opencode', 'managed-codecompanion'} <= names, enabled and executable)
+                self.assertEqual({'managed-opencode', 'managed-codecompanion'} <= names, state == 'v1' and executable)
 
 
 if __name__ == '__main__':

@@ -206,6 +206,7 @@ def allowed_source(source, host):
             source in SCRIPT_PAYLOADS or source in dragon_icons or source in {
                 'infra/chezmoi/app-state/opencode-enabled',
                 'infra/chezmoi/app-state/opencode-disabled',
+                'infra/chezmoi/app-state/opencode-v2-enabled',
             })
 
 

@@ -14,8 +14,8 @@ import subprocess
 import sys
 
 from fastfetch_publish import (
-    CARGO_GC, FASTFETCH, FORMER_INPUT, NVIM_HEALTH, NVIM_INIT, NVIM_PLUGINS, NVIM_SNACKS, YAZI_CONFIG, YAZI_KEYMAP,
-    ZSHENV, ZSHRC,
+    CARGO_GC, FASTFETCH, FORMER_INPUT, NVIM_HEALTH, NVIM_INIT, NVIM_PLUGINS, NVIM_SNACKS,
+    OPENCODE_V2, YAZI_CONFIG, YAZI_KEYMAP, ZSHENV, ZSHRC,
     Publisher, selected_input,
 )
 from sync_engine import Transaction, completed_generation, source_lock
@@ -23,11 +23,15 @@ from sync_manifest import RESERVED, destination, normalized, require, source_roo
 
 
 ACTIVATION = 'dot_config/dragon/activation/opencode'
-ACTIVATION_BYTES = {b'dragonarchy-opencode-enabled-v1\n', b'dragonarchy-opencode-disabled-v1\n'}
+OPENCODE_V2_ACTIVATION = b'dragonarchy-opencode-v2-enabled-v1\n'
+ACTIVATION_BYTES = {b'dragonarchy-opencode-enabled-v1\n', b'dragonarchy-opencode-disabled-v1\n',
+                    OPENCODE_V2_ACTIVATION}
+OPENCODE_V2_HELPERS = ('oc2-worker', 'oc2-mcp')
 PRESERVED_PREFERENCES = (
     'dot_config/opencode', 'dot_config/dragon/opencode', 'dot_config/zed',
     'dot_config/Typora/themes/ia_typora.css', 'dot_config/dragon/defaults/xournalpp',
     'dot_config/lazygit/config.yml',
+    *(f'dot_opencode/bin/{name}' for name in OPENCODE_V2_HELPERS),
 )
 FASTFETCH_DEFAULT = FASTFETCH.default
 CORE_PUBLICATIONS = (ZSHRC, ZSHENV, NVIM_INIT, NVIM_PLUGINS, NVIM_HEALTH, NVIM_SNACKS)
@@ -230,7 +234,7 @@ def runtime_source_part(name, directory):
     return (name if directory else name.removesuffix('.tmpl').removesuffix('.literal')), destructive
 
 
-def check_runtime_mappings(source, home, owner, protected):
+def check_runtime_mappings(source, home, owner, protected, *, allowed=()):
     leaves = {Path(rel) for rel in protected}
     ancestors = {parent for leaf in leaves for parent in leaf.parents}
 
@@ -246,8 +250,10 @@ def check_runtime_mappings(source, home, owner, protected):
                 if not part or part == '..':
                     continue
                 logical = parent / part
-                require(logical not in leaves,
-                        f'Static source maps a runtime {owner} path: {path}; preserve and review it')
+                if logical in leaves:
+                    require(stat.S_ISREG(mode) and str(path.relative_to(source)) in allowed,
+                            f'Static source maps a runtime {owner} path: {path}; preserve and review it')
+                    continue
                 if logical not in ancestors:
                     continue
                 # A literal_. entry can collapse onto the current parent
@@ -273,7 +279,7 @@ def require_existing_optional_target(target, info, evidence, source_rel, logical
             and info.st_uid == os.geteuid(),
             f'Existing optional target is not a regular unlinked user file: {target}')
     # Read only, never adopt or overwrite a different pre-existing preference.
-    # The one exception is our dedicated activation slot's two literal values.
+    # The one exception is our dedicated activation slot's literal values.
     with os.fdopen(os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME), 'rb') as stream:
         require(os.fstat(stream.fileno()) == info and not os.listxattr(stream.fileno()),
                 f'Existing optional target changed or has unsupported metadata: {target}')
@@ -326,6 +332,29 @@ def check_optional_mappings(source, home, owned, umask):
                 require_existing_optional_target(target, info, owned[rel], rel, logical, umask)
 
     walk(source)
+    return activation[0][2] == hashlib.sha256(OPENCODE_V2_ACTIVATION).hexdigest()
+
+
+def opencode_v2_publication(source, home, owned, enabled):
+    protected = [OPENCODE_V2.source, OPENCODE_V2.state,
+                 *(f'.opencode/bin/{name}' for name in OPENCODE_V2_HELPERS)]
+    allowed = []
+    if enabled:
+        shadow = Path(OPENCODE_V2.default).with_name(OPENCODE_V2.conflicting_sibling)
+        protected.extend((OPENCODE_V2.default, str(shadow), '.config/dragon/activation/opencode'))
+        allowed.extend(rel for rel in owned if normalized(rel) == ACTIVATION)
+        for name in OPENCODE_V2_HELPERS:
+            rel = f'dot_opencode/bin/executable_{name}'
+            record = owned.get(rel)
+            require(record is not None and record[:2] == ('f', '755'),
+                    OPENCODE_V2.fail(f'expected managed executable {name} is missing or unsafe'))
+            allowed.append(rel)
+    # Check the real chezmoi aliases as well as the optional-app byte checks.
+    check_runtime_mappings(source, home, OPENCODE_V2.name, protected, allowed=allowed)
+    data = selected_input(source, owned, OPENCODE_V2)
+    require((data is not None) == enabled,
+            OPENCODE_V2.fail('activation record and published input selection disagree'))
+    return Publisher(home, data, OPENCODE_V2) if enabled else None
 
 
 def main():
@@ -367,7 +396,8 @@ def main():
         # The former empty scaffold is now exclusively a personal import slot.
         check_runtime_mappings(source, home, 'Neovim personal plugin init.lua',
                                ('.config/nvim/lua/custom/plugins/init.lua',))
-        check_optional_mappings(source, home, owned, umask)
+        opencode_v2 = check_optional_mappings(source, home, owned, umask)
+        require(not opencode_v2 or args.desktop_stack == 'none', 'OpenCode V2 requires the headless dev-vm profile')
         # Retained Zoom evidence must survive subsequent deselection as well.
         check_runtime_mappings(source, home, 'Zoom preference state', (ZOOM_PREFERENCE_STATE,))
         if args.desktop_stack == 'hyprland':
@@ -378,6 +408,8 @@ def main():
         # Inspect every selected slot before bulk apply. Keep Fastfetch's
         # existing checks on prior publications even when deselected.
         publishers = []
+        if publication := opencode_v2_publication(source, home, owned, opencode_v2):
+            publishers.append(publication)
         for layout in CORE_PUBLICATIONS:
             data = selected_input(source, owned, layout)
             require(data is not None, layout.fail('input is missing from the reconciled generation'))

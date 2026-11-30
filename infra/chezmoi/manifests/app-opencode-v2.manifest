@@ -1,0 +1,8 @@
+# mode|source|dest
+required|infra/chezmoi/app-state/opencode-v2-enabled|dot_config/dragon/activation/opencode
+required|packages/opencode-v2/.config/opencode/opencode.json|.dragonarchy-opencode-v2.json
+required|packages/opencode-v2/.config/opencode/agents|dot_config/opencode/agents
+required|packages/opencode-v2/.config/opencode/commands|dot_config/opencode/commands
+required|packages/opencode-v2/.config/opencode/skills|dot_config/opencode/skills
+required|packages/opencode-v2/.opencode/bin/oc2-worker|dot_opencode/bin/oc2-worker
+required|packages/opencode-v2/.opencode/bin/oc2-mcp|dot_opencode/bin/oc2-mcp

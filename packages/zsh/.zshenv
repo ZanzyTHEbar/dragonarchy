@@ -31,14 +31,21 @@ dragon_opencode_enabled() {
   if IFS= read -r -d '' state < "$marker"; then
     return 1  # NUL-terminated data is not an activation record.
   fi
-  [[ "$state" == $'dragonarchy-opencode-enabled-v1\n' ]]
+  case "${1:-v1}" in
+    v1) [[ "$state" == $'dragonarchy-opencode-enabled-v1\n' ]] ;;
+    v2) [[ "$state" == $'dragonarchy-opencode-v2-enabled-v1\n' ]] ;;
+    *) return 1 ;;
+  esac
 }
 
-if dragon_opencode_enabled; then
+if dragon_opencode_enabled || dragon_opencode_enabled v2; then
   case ":$PATH:" in
     *":$HOME/.opencode/bin:"*) ;;
     *) export PATH="$HOME/.opencode/bin:$PATH" ;;
   esac
+fi
+
+if dragon_opencode_enabled; then
   export OPENCODE_EXPERIMENTAL=0
   export OPENCODE_EXPERIMENTAL_WORKSPACES=true
   export OPENCODE_EXPERIMENTAL_HTTPAPI=true

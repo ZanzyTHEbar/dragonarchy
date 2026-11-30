@@ -1099,7 +1099,7 @@ sys.settrace(trace)
                     remote_sync.build_bundle(ROOT, bundle, host, str(INVENTORY))
                     expected = {'devtools-core', 'git-ssh', 'session-zsh'}
                     if host == 'dev-vm':
-                        expected.update(('app-opencode', 'app-cargo-gc'))
+                        expected.update(('app-opencode-v2', 'app-cargo-gc'))
                     else:
                         expected.add('app-opencode-disabled')
                     if host in ('dev-vm', 'firedragon'):
@@ -1114,6 +1114,8 @@ sys.settrace(trace)
                         else:
                             expected.add('session-autostart-debian')
                     self.assertEqual({p.stem for p in (bundle / 'infra/chezmoi/manifests').iterdir()}, expected)
+                    self.assertFalse((bundle / 'packages/opencode').exists())
+                    self.assertEqual((bundle / 'packages/opencode-v2').exists(), host == 'dev-vm')
                     self.assertEqual((bundle / 'packages/hyprland').exists(), desktop)
                     self.assertFalse((bundle / 'infra/ansible/inventory').exists())
                     self.assertFalse((bundle / 'hosts/poco-x3-pro').exists())
@@ -1150,11 +1152,22 @@ sys.settrace(trace)
                         else:
                             self.assertFalse(cargo_source.exists())
                         self.assertFalse((source / 'dot_cargo/config.toml').exists())
-                        self.assertEqual((source / 'dot_config/opencode/opencode.json').is_file(),
-                                         host == 'dev-vm')
-                        self.assertEqual((source / 'dot_config/dragon/opencode/nvim/opencode.lua').is_file(),
-                                         host == 'dev-vm')
-                        self.assertEqual((source / 'dot_config/dragon/opencode').exists(), host == 'dev-vm')
+                        v2 = host == 'dev-vm'
+                        marker = source / 'dot_config/dragon/activation/opencode'
+                        self.assertEqual(marker.read_text(), 'dragonarchy-opencode-v2-enabled-v1\n' if v2 else
+                                         'dragonarchy-opencode-disabled-v1\n')
+                        self.assertFalse((source / 'dot_config/dragon/opencode').exists())
+                        for item in ('opencode.json', 'opencode.jsonc', 'agent', 'command', 'cli.json', 'service.json'):
+                            self.assertFalse((source / 'dot_config/opencode' / item).exists())
+                        for item in ('agents', 'commands', 'skills'):
+                            self.assertEqual((source / 'dot_config/opencode' / item).exists(), v2)
+                        self.assertEqual((source / '.dragonarchy-opencode-v2.json').is_file(), v2)
+                        for helper in ('oc2-worker', 'oc2-mcp'):
+                            file = source / 'dot_opencode/bin' / ('executable_' + helper)
+                            self.assertEqual(file.is_file(), v2)
+                            if v2:
+                                self.assertEqual(file.stat().st_mode & 0o777, 0o755)
+                        self.assertFalse((source / 'dot_opencode/bin/executable_opencode').exists())
                         self.assertFalse((source / 'dot_config/nvim/lua/custom/plugins/opencode.lua').exists())
                         self.assertFalse((source / 'dot_config/zed').exists())
                         self.assertFalse((source / 'dot_config/Typora/themes/ia_typora.css').exists())

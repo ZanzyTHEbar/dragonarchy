@@ -19,8 +19,10 @@ driver. Provisioning does not run the SDK installer or install a Rust
 toolchain.
 
 Chezmoi selects the existing headless Zsh, Git/SSH and developer configs.
-The `ubuntu` account installs and updates [OpenCode V2, Workmux, Git Twig
-and Cargo-GC](#install-and-update-user-tools) independently.
+The inventory's `host_config_opt_ins: [opencode-v2]` selects the
+[OpenCode V2 configuration and workflow package](../../packages/opencode-v2/README.md).
+The `ubuntu` account installs and updates the tools independently; see the
+package README and [user-tool setup below](#install-and-update-user-tools).
 This profile does not provision EAS CLI, Android Studio, an emulator,
 a system image or KVM; it is not full parity with the mobile VM.
 
@@ -196,8 +198,10 @@ them without the user's approval.
 
 ### PATH and command checks
 
-Activated managed Zsh adds `~/.opencode/bin` in `.zshenv`; its interactive
-profile adds `~/.local/bin`. From a fresh login, check which copy wins.
+The V2 activation record adds `~/.opencode/bin` in managed `.zshenv`; the
+interactive profile adds `~/.local/bin`. The record leaves the old V1 shell
+flags, attach and completion functions, and Neovim specs inactive even if
+their files remain. From a fresh login, check which command copy wins.
 If needed, put the user directories first in your personal login startup
 (for example `~/.zprofile` for Zsh). Use the same export explicitly for
 non-login, noninteractive jobs or SSH commands that don't inherit that PATH:
@@ -247,16 +251,8 @@ builds; no collection is needed for the version check.
    enable automatic updates until the revised config is applied. The binary
    installation and system-link retirement do not restart the service.
 
-   Guarded apply will preserve an older `~/.config/opencode/opencode.json`
-   and refuse to overwrite it. Before reconciling the new source, the
-   `ubuntu` account owner can separately approve a one-file handoff once
-   the OpenCode service and clients are idle. Recheck the file's recorded
-   identity, ownership, ancestry and metadata, and confirm its bytes match
-   the prior journal and retained source. Under the source and BoltDB
-   locks, archive the exact old file and atomically publish the approved
-   new bytes from the verified revision into the vacant slot. Stop on any
-   mismatch or new occupant. Release the locks before normal source
-   reconciliation and guarded apply; keep the existing BoltDB.
+   Review the [configuration handoff](#opencode-v2-configuration-handoff)
+   before the first V2-profile apply.
 3. Before any privileged cleanup, verify each candidate is still a
    root-owned symlink to the exact old path below. Check the payload's
    root ownership, `.dragonarchy-owner` marker and executable against
@@ -276,6 +272,38 @@ builds; no collection is needed for the version check.
    Leave the `/opt` payloads for rollback. Dragonarchy leaves all old
    artifacts in place; this transition does not move OpenCode sessions or
    credentials, Workmux worktrees or state, or Cargo caches.
+
+### OpenCode V2 configuration handoff
+
+The V2 opt-in owns the global `~/.config/opencode/opencode.json`, the
+curated definitions in `agents/`, `commands/` and `skills/`, and
+`~/.opencode/bin/{oc2-worker,oc2-mcp}`. Guarded apply publishes the server
+file as a relative link to `.dragonarchy-opencode-v2/opencode.json`.
+Later applies verify the link and its receipt before updating the private
+payload. `cli.json`, `service.json`, the OpenCode binary, credentials and
+runtime data stay with their existing owners. Use project configuration
+for project overrides and keep provider credentials user-owned.
+
+On an incumbent home, the publisher refuses any existing `opencode.json`
+without its receipt, and refuses an `opencode.jsonc` alongside it. Before
+reconciling, arrange a separately approved handoff with the owner and
+quiesce OpenCode clients and service. Verify the old regular server file's
+identity, ownership, path and metadata against the prior source and journal.
+Under the source and BoltDB locks, archive the verified old file and leave
+the public slot vacant. Review any shadow file or unknown owner separately.
+Release the locks before normal `--user-only` convergence; keep the BoltDB.
+
+Source reconciliation prunes only verified journal-owned entries. It does
+not remove home files that V2 can still discover: `agent/`, `command/`,
+`skills/`, and `AGENTS.md`. The new IDs are distinct from the committed
+[V1 catalog](../../packages/opencode/.config/opencode). Before starting V2,
+review which old definitions remain (for example `/build`, `/start`, and
+`ask`), and check skill directory IDs against your personal and project
+definitions. Archive only the exact obsolete files the owner has reviewed.
+A differing selected definition or helper blocks apply. V2 may
+also read the old `tui.json` once when creating `cli.json`. Removing the
+opt-in stops management and disables the activation record; it leaves the
+published file and other home files in place.
 
 ## Use Twig manually
 

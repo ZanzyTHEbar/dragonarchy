@@ -53,6 +53,7 @@ class PackagePlanExport(unittest.TestCase):
         self.assertEqual(capability_groups["docker"], "native_docker")
         for host, selection in hosts.items():
             with self.subTest(host=host):
+                self.assertEqual("opencode-v2" in selection.get("host_config_opt_ins", []), host == "dev-vm")
                 platform = selection["host_platform_family"]
                 desktop = selection.get("host_desktop_stack") == "hyprland"
                 features = ["hyprland"] if desktop else []

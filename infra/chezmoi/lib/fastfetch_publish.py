@@ -53,6 +53,10 @@ NVIM_SNACKS = Layout('Neovim Snacks snacks.lua', '.dragonarchy-nvim-snacks.lua',
                      private='.dragonarchy-snacks')
 CARGO_GC = Layout('Cargo-GC config', '.dragonarchy-cargo-gc.toml', '.cargo/config.toml', 'config.toml',
                   private='.dragonarchy-cargo-gc', conflicting_sibling='config')
+OPENCODE_V2 = Layout(
+    'OpenCode V2 config', '.dragonarchy-opencode-v2.json', '.config/opencode/opencode.json', 'opencode.json',
+    private='.dragonarchy-opencode-v2', conflicting_sibling='opencode.jsonc',
+)
 STATE = FASTFETCH.state
 
 
@@ -210,7 +214,7 @@ class Publisher:
     def observe(self, parent, state):
         if parent is not None and self.conflicting_sibling:
             require(entry(parent, self.conflicting_sibling) is None,
-                    self.fail(f'conflicts with legacy {self.path / self.conflicting_sibling}'))
+                    self.fail(f'conflicts with {self.path / self.conflicting_sibling}'))
         if state is None:
             require(self.data is None or parent is None or entry(parent, self.public) is None,
                     self.fail('default already exists without an ownership receipt'))
