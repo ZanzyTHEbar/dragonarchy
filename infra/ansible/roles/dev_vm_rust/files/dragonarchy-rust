@@ -1,0 +1,80 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' \
+        'Usage: dragonarchy-rust install VERSION [TARGET ...]' \
+        '       dragonarchy-rust run VERSION COMMAND [ARG ...]'
+}
+
+die() {
+    printf 'dragonarchy-rust: %s\n' "$*" >&2
+    exit 1
+}
+
+if [[ ${1-} == --help || ${1-} == -h ]]; then
+    usage
+    exit 0
+fi
+
+(( $# >= 2 )) || { usage >&2; exit 2; }
+action=$1
+version=$2
+shift 2
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "select an exact Rust release (e.g. 1.85.0), not a channel"
+case $action in
+    install)
+        for target; do
+            [[ $target =~ ^[a-z0-9_]+(-[a-z0-9_]+)+$ ]] || die "invalid Rust target: $target"
+        done
+        ;;
+    run)
+        [[ -n ${1-} && $1 != -* ]] || die "run requires a command"
+        ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+(( EUID != 0 )) || die "run as the developer, not root"
+account=$(/usr/bin/getent passwd "$EUID") || die "cannot resolve the developer account"
+IFS=: read -r _ _ _ _ _ home _ <<< "$account"
+[[ $home == /* && ${HOME-} == "$home" && -d $home && -O $home &&
+   $(/usr/bin/realpath -e -- "$home") == "$home" ]] || die "use the developer account's real, owned login home"
+
+state=$home/.dragonarchy-dev-vm-rust
+owner=$state/.dragonarchy-owner
+umask 077
+if [[ ! -e $state && ! -L $state ]]; then
+    [[ $action == install ]] || die "run install $version first"
+    /usr/bin/mkdir -- "$state" || die "cannot claim $state; inspect it before retrying"
+    /usr/bin/mkdir -- "$state/rustup" "$state/cargo"
+    (set -o noclobber; printf '%s\n' dragonarchy-dev-vm-rust-v1 > "$owner")
+fi
+
+for dir in "$state" "$state/rustup" "$state/cargo"; do
+    [[ -d $dir && ! -L $dir && -O $dir && $(/usr/bin/stat -c %a -- "$dir") == 700 ]] ||
+        die "preserving unknown or unsafe state at $dir"
+done
+[[ -f $owner && ! -L $owner && -O $owner && $(/usr/bin/stat -c '%a:%h' -- "$owner") == 600:1 ]] &&
+    /usr/bin/cmp -s -- "$owner" <(printf '%s\n' dragonarchy-dev-vm-rust-v1) ||
+    die "preserving unrecognized namespace $state"
+
+rustup=/usr/local/lib/dragonarchy-dev-vm-rust/rustup
+toolchain=$version-x86_64-unknown-linux-gnu
+export RUSTUP_HOME="$state/rustup" CARGO_HOME="$state/cargo"
+export RUSTUP_TOOLCHAIN="$toolchain" RUSTUP_AUTO_INSTALL=0
+export RUSTUP_DIST_SERVER=https://static.rust-lang.org
+unset RUSTUP_OVERRIDE_HOST_TUPLE RUSTUP_OVERRIDE_UNIX_FALLBACK_SETTINGS RUSTUP_TRACE_DIR RUST_RECURSION_COUNT
+
+if [[ $action == install ]]; then
+    # Unlike `rustup toolchain install`, this does not set a first default.
+    "$rustup" run --install "$toolchain" /usr/bin/true
+    if (( $# )); then
+        exec "$rustup" target add --toolchain "$toolchain" "$@"
+    fi
+else
+    bin=$RUSTUP_HOME/toolchains/$toolchain/bin
+    [[ -x $bin/cargo && -x $bin/rustc ]] || die "run install $version first"
+    # There are no Cargo-home proxies. Put real toolchain binaries first for child commands.
+    export PATH="$bin:$PATH"
+    exec "$rustup" run "$toolchain" "$@"
+fi

@@ -20,7 +20,10 @@ import tempfile
 def palette(path):
     if not stat.S_ISREG(path.lstat().st_mode):
         raise ValueError(f'Palette must be a regular file: {path}')
-    data = path.read_bytes()
+    return validate_palette(path.read_bytes(), path)
+
+
+def validate_palette(data, path):
     keys = set()
     # Canonical renderers use awk's $1/$3 fields, not a Hyprland parser.
     # Do not normalize Unicode whitespace/line separators that awk won't read.
@@ -56,6 +59,76 @@ def hokum_palette(data):
                 (b'accent', b'accent'))) + b'}\n')
 
 
+class PublicationConflict(ValueError):
+    def __init__(self, path):
+        self.path = path
+        super().__init__(f'Theme destination changed during preparation: {path}')
+
+
+def entry_stat(path):
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def same_entry(before, after):
+    if before is None or after is None:
+        return before is after
+    return (os.path.samestat(before, after) and before.st_mode == after.st_mode and
+            before.st_uid == after.st_uid and before.st_gid == after.st_gid and
+            before.st_nlink == after.st_nlink and before.st_size == after.st_size and
+            before.st_mtime_ns == after.st_mtime_ns and before.st_ctime_ns == after.st_ctime_ns)
+
+
+def expect_entry(path, previous):
+    if not same_entry(previous, entry_stat(path)):
+        raise PublicationConflict(path)
+
+
+def read_entry(path, previous):
+    if stat.S_ISLNK(previous.st_mode):
+        content = os.readlink(path)
+    elif stat.S_ISREG(previous.st_mode):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(fd, 'rb') as stream:
+            if not same_entry(previous, os.fstat(stream.fileno())):
+                raise PublicationConflict(path)
+            content = stream.read()
+            if not same_entry(previous, os.fstat(stream.fileno())):
+                raise PublicationConflict(path)
+    else:
+        raise ValueError(f'Conflicting runtime path: {path}')
+    expect_entry(path, previous)
+    return content
+
+
+def still_ours(path, expected, content):
+    try:
+        info = path.lstat()
+        return (os.path.samestat(info, expected) and info.st_uid == expected.st_uid
+                and info.st_gid == expected.st_gid
+                and stat.S_IMODE(info.st_mode) == stat.S_IMODE(expected.st_mode)
+                and info.st_mtime_ns == expected.st_mtime_ns
+                and info.st_size == expected.st_size and read_entry(path, info) == content)
+    except (OSError, ValueError):
+        return False
+
+
+def file_rollback_admission(path, published, content, backup, saved, prior_sha256):
+    """Check this invocation's published entry and its saved baseline, without writing."""
+    try:
+        expect_entry(backup, saved)
+        if saved is None:
+            if prior_sha256 is not None:
+                return False
+        elif hashlib.sha256(os.fsencode(read_entry(backup, saved))).hexdigest() != prior_sha256:
+            return False
+        return still_ours(path, published, content)
+    except (OSError, ValueError):
+        return False
+
+
 def protected_file(path):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -67,9 +140,9 @@ def protected_file(path):
             raise ValueError(f'Preserve and inspect unknown Hokum theme output: {path}')
         content = stream.read()
         after = os.fstat(stream.fileno())
-        if (not os.path.samestat(info, after) or info.st_size != after.st_size or
-                info.st_mtime_ns != after.st_mtime_ns):
+        if not same_entry(info, after):
             raise ValueError(f'Hokum theme output changed while reading: {path}')
+        expect_entry(path, info)
         return info, content
 
 
@@ -83,9 +156,7 @@ def same_protected(path, previous):
         return previous is None and current is None
     before, data = previous
     after, now = current
-    return (os.path.samestat(before, after) and before.st_mode == after.st_mode and
-            before.st_uid == after.st_uid and before.st_gid == after.st_gid and
-            before.st_mtime_ns == after.st_mtime_ns and before.st_size == after.st_size and data == now)
+    return same_entry(before, after) and data == now
 
 
 def directory(path, create=True):
@@ -175,7 +246,8 @@ def regular(path):
         raise ValueError(f'Conflicting runtime path: {path}')
 
 
-def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_settings=False):
+def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_settings=False,
+            undo_entries=None):
     # Do not reinterpret, overwrite or silently abandon incumbent compositor
     # inputs. Their explicit quiescent cutover is separate from publication.
     for relative in ('hyprland.conf', 'colors-theme.conf',
@@ -190,14 +262,16 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
     inputs = config / 'dragon/theme-inputs'
     current = config / 'current/theme'
     colors = config / 'hypr/colors-theme.lua'
+    gtk3_css = config / 'gtk-3.0/gtk.css'
+    gtk4_css = config / 'gtk-4.0/gtk.css'
     wallpaper = config / 'theme-manager/wallpaper.conf'
     snapshots = config / 'current/.theme-snapshots'
     published_palette = config / 'current/.published-palette'
     hokum_output = config / 'current/.dragon-hokum-theme.kdl'
     hokum_owner = config / 'current/.dragon-hokum-theme.owner'
     outputs = {colors: 'hyprland-colors.lua', config / 'kitty/colors.conf': 'kitty.conf',
-               config / 'gtk-3.0/gtk.css': 'gtk-3.0/gtk.css',
-               config / 'gtk-4.0/gtk.css': 'gtk-4.0/gtk.css',
+               gtk3_css: 'gtk-3.0/gtk.css',
+               gtk4_css: 'gtk-4.0/gtk.css',
                config / 'btop/themes/current.theme': 'btop.theme',
                config / 'clipse/custom_theme.json': 'clipse.json',
                config / 'walker/themes/current/style.css': 'walker.css',
@@ -209,7 +283,6 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
         outputs[config / 'wlogout/wlogout.css'] = 'wlogout.live'
     preferences = {wallpaper: config / 'dragon/wallpaper.defaults.conf',
                    config / 'kitty/font.conf': config / 'dragon/kitty-font.defaults.conf',
-                   config / 'alacritty/font.toml': config / 'dragon/alacritty-font.defaults.toml',
                    config / 'btop/btop.conf': config / 'dragon/btop.defaults.conf',
                    config / 'gtk-3.0/settings.base.ini': config / 'dragon/gtk-3.0.defaults.ini',
                    config / 'gtk-4.0/settings.base.ini': config / 'dragon/gtk-4.0.defaults.ini',
@@ -228,7 +301,8 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
                 raise ValueError(f'Unresolved theme recovery exists in {snapshots}; inspect it before retrying')
     except FileNotFoundError:
         pass
-    if published_palette.is_symlink():
+    prior_entries = {published_palette: entry_stat(published_palette)}
+    if prior_entries[published_palette] is not None and stat.S_ISLNK(prior_entries[published_palette].st_mode):
         raise ValueError('Published palette identity must not be a symlink')
     regular(published_palette)
     # Automatic convergence must neither consult nor create interactive history.
@@ -241,9 +315,10 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
         history = [state / name for name in ('prev-theme', 'recent-themes', 'previous-generation')]
         runtime_roots.update(path.parent for path in history)
         for path in history:
-            if path.is_symlink():
-                raise ValueError(f'History must not be a symlink: {path}')
-            regular(path)
+            previous = entry_stat(path)
+            if previous is not None and not stat.S_ISREG(previous.st_mode):
+                raise ValueError(f'History must be a regular file: {path}')
+            prior_entries[path] = previous
     renderer_dir = Path(__file__).resolve().parent.parent / 'libexec/dragon/theme-manager'
     renderers = [renderer_dir / name for name in (
         'generate-kitty-themes', 'generate-gtk-themes', 'generate-btop-themes',
@@ -254,23 +329,19 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
     walker_base = Path(os.environ.get('WALKER_BASE', '/usr/local/share/dragon-launcher/walker-2.17.2.css'))
     prepared = None
     provenance = None
-    try:
-        selection = current.lstat()
-    except FileNotFoundError:
-        selection = None
+    selection = entry_stat(current)
     old = None
     if selection is not None:
         if not stat.S_ISLNK(selection.st_mode):
             raise ValueError(f'Unsupported selection (expected a symlink): {current}')
-        old = os.readlink(current)
-        if not os.path.samestat(selection, current.lstat()):
-            raise ValueError(f'Theme selection changed during preparation: {current}')
+        old = read_entry(current, selection)
         selected = (current.parent / old).resolve(strict=True)
         active_palette = lua_palette(palette(selected / 'hyprland-palette.conf'))
         if (mode == 'bootstrap' and colors.exists() and colors.is_file() and
                 colors.read_bytes() != active_palette and not (
-                    published_palette.is_file() and published_palette.read_text() ==
-                    hashlib.sha256(colors.read_bytes()).hexdigest())):
+                     prior_entries[published_palette] is not None and
+                     read_entry(published_palette, prior_entries[published_palette]) ==
+                     hashlib.sha256(colors.read_bytes()).hexdigest().encode())):
             raise ValueError(f'Conflicting selected theme and compositor palette: {colors}')
         # Only our own snapshots carry source provenance. Never infer identity
         # from a familiar basename: an external tokyo-night may be customized.
@@ -302,7 +373,15 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
             raise ValueError(f'Unknown installed theme: {slug}')
         selected = choices[slug]
     elif mode in ('undo', 'restore', 'commit'):
-        undo = Path(history[2].read_text()) if mode == 'undo' else Path(slug)
+        if mode == 'undo':
+            previous = prior_entries[history[2]]
+            if previous is None:
+                raise FileNotFoundError(f'No previous generation: {history[2]}')
+            undo = Path(os.fsdecode(read_entry(history[2], previous)))
+            if undo_entries is not None and undo != Path(slug):
+                raise PublicationConflict(history[2])
+        else:
+            undo = Path(slug)
         if not undo.is_absolute() or undo.parent.parent != snapshots or undo.is_symlink():
             raise ValueError('Unsupported previous generation')
         assets(undo)
@@ -317,6 +396,11 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
     for runtime in runtime_roots:
         if selected == runtime or selected in runtime.parents or runtime in selected.parents:
             raise ValueError(f'Theme source overlaps runtime preparation: {selected}')
+    if undo_entries is not None:
+        # Preserve the live caller's observations, not a new baseline taken
+        # after wallpaper and preview decisions were made.
+        for path, info in undo_entries.items():
+            expect_entry(path, info)
     for parent in runtime_roots:
         directory(parent)
     protected = {path: protected_file(path) for path in (hokum_output, hokum_owner)}
@@ -324,6 +408,16 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
     if ((existing_hokum is None) != (existing_owner is None) or
             existing_hokum is not None and existing_owner[1] != hokum_receipt(existing_hokum[1])):
         raise ValueError('Unknown or changed Hokum theme output; preserve it for review')
+    # The declared runtime role permits replacing a stable generated entry, not
+    # a new arrival during rendering. Named inputs and preferences aren't outputs.
+    for path in (*outputs, *(metadata or {})):
+        if path not in prior_entries:
+            prior_entries[path] = (undo_entries[path] if undo_entries is not None and path in undo_entries
+                                   else entry_stat(path))
+    if initial_bootstrap:
+        for path, previous in prior_entries.items():
+            if previous is not None:
+                raise ValueError(f'Theme output appeared during initial preparation: {path}')
     source = undo if undo is not None else selected
     data = palette(source / 'hyprland-palette.conf')
     fingerprint = None if undo is not None else identity(selected, renderers, [walker_base])
@@ -545,7 +639,8 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
         # new user selection. Keep Undo pointing at the prior selected source.
         if ((mode in ('set', 'commit') and history_generation is not None) or
                 (not unchanged and (mode == 'undo' or mode == 'set' and provenance != str(selected)))):
-            recent = history[1].read_text().splitlines() if history[1].exists() else []
+            previous = prior_entries[history[1]]
+            recent = read_entry(history[1], previous).decode().splitlines() if previous is not None else []
             selected_id = next((key for key, path in theme_sources(config).items()
                                 if ':' in key and path.resolve() == selected), selected.name)
             publications[history[1]] = ('\n'.join(list(dict.fromkeys([selected_id, *filter(None, recent)]))[:10]) + '\n').encode()
@@ -557,67 +652,65 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
         link = stage / 'selection'
         with ExitStack() as cleanup:
             pending = {}
+            noops = {}
             previous_identities = {}
             default_pending = {}
+            witnessed = {}
             for path, content in defaults.items():
                 temporary = cleanup.enter_context(tempfile.TemporaryDirectory(prefix='.defaults-', dir=path.parent))
                 new = Path(temporary) / 'new'
                 new.write_bytes(content)
                 default_pending[path] = new
             for path, content in publications.items():
-                if initial_bootstrap and (path.exists() or path.is_symlink()):
-                    raise ValueError(f'Theme output appeared during initial preparation: {path}')
-                if (path in protected and protected[path] is not None and protected[path][1] == content or
-                        path not in protected and not initial_bootstrap and path.exists() and
-                        not path.is_symlink() and path.read_bytes() == content):
+                if path in protected:
+                    previous, previous_content = protected[path] or (None, None)
+                    if not same_protected(path, protected[path]):
+                        raise PublicationConflict(path)
+                else:
+                    previous = prior_entries[path]
+                    if previous is None:
+                        expect_entry(path, previous)
+                        previous_content = None
+                    else:
+                        previous_content = read_entry(path, previous)
+                # Byte equality only avoids a write; it is not an identity or
+                # ownership check. Link text is never compared to rendered bytes.
+                if previous_content == content:
+                    noops[path] = previous
                     continue
                 temporary = Path(tempfile.mkdtemp(prefix='.theme-recovery-', dir=path.parent))
                 recovery_dirs.append(temporary)
                 new = temporary / 'new'
                 new.write_bytes(content)
                 backup = temporary / 'old'
-                if path in protected and protected[path] is not None:
-                    if not same_protected(path, protected[path]):
-                        raise ValueError(f'Hokum theme ownership changed during backup: {path}')
-                    previous, previous_content = protected[path]
-                    backup.write_bytes(previous_content)
-                    os.chown(backup, previous.st_uid, previous.st_gid)
-                    os.chmod(backup, stat.S_IMODE(previous.st_mode))
-                    os.utime(backup, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+                # Witness the original, not whatever bytes are later found in staging.
+                witnessed[path] = (hashlib.sha256(os.fsencode(previous_content)).hexdigest()
+                                   if previous is not None else None)
+                if previous is not None:
+                    if stat.S_ISLNK(previous.st_mode):
+                        backup.symlink_to(previous_content)
+                    else:
+                        backup.write_bytes(previous_content)
+                        if path in protected:
+                            os.chown(backup, previous.st_uid, previous.st_gid)
+                        os.chmod(backup, stat.S_IMODE(previous.st_mode))
+                        os.utime(backup, ns=(previous.st_atime_ns, previous.st_mtime_ns))
                     previous_identities[path] = {'device': previous.st_dev, 'inode': previous.st_ino,
                                                  'mode': stat.S_IMODE(previous.st_mode),
                                                  'uid': previous.st_uid, 'gid': previous.st_gid,
                                                  'mtime_ns': previous.st_mtime_ns, 'size': previous.st_size}
-                elif not initial_bootstrap and path not in protected:
-                    try:
-                        previous = path.lstat()
-                    except FileNotFoundError:
-                        previous = None
-                    if previous is not None:
-                        if stat.S_ISLNK(previous.st_mode):
-                            backup.symlink_to(path.readlink())
-                        elif stat.S_ISREG(previous.st_mode):
-                            shutil.copy2(path, backup)
-                        else:
-                            raise ValueError(f'Conflicting runtime path: {path}')
-                        after = path.lstat()
-                        if (not os.path.samestat(previous, after) or previous.st_mode != after.st_mode
-                                or previous.st_uid != after.st_uid or previous.st_gid != after.st_gid
-                                or previous.st_size != after.st_size or previous.st_mtime_ns != after.st_mtime_ns):
-                            raise ValueError(f'Theme output changed during backup: {path}')
-                        previous_identities[path] = {'device': previous.st_dev, 'inode': previous.st_ino,
-                                                     'mode': stat.S_IMODE(previous.st_mode),
-                                                     'uid': previous.st_uid, 'gid': previous.st_gid,
-                                                     'mtime_ns': previous.st_mtime_ns, 'size': previous.st_size}
-                pending[path] = (new, backup)
+                pending[path] = (new, backup, previous)
             recovery_root = Path(tempfile.mkdtemp(prefix='.recovery-', dir=snapshots))
             records = []
-            for path, (_, backup) in pending.items():
-                kind = 'symlink' if backup.is_symlink() else 'file' if backup.exists() else 'absent'
+            backup_entries = {}
+            for path, (_, backup, previous) in pending.items():
+                kind = 'absent' if previous is None else 'symlink' if stat.S_ISLNK(previous.st_mode) else 'file'
                 info = backup.lstat() if kind != 'absent' else None
+                backup_entries[path] = info
                 records.append({'destination': str(path), 'prior': kind,
                                 'staging': str(backup.parent),
                                 'previous_identity': previous_identities.get(path),
+                                'prior_sha256': witnessed[path],
                                 'backup': str(backup) if info is not None else None,
                                 'backup_identity': ({'device': info.st_dev, 'inode': info.st_ino,
                                                      'mode': stat.S_IMODE(info.st_mode),
@@ -648,11 +741,13 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
             initialized = []
             selection_published = False
             selection_published_stat = None
+            # An interruption may land after a syscall but before tracking
+            # its result. Bypass ordinary rollback and retain the prepared manifest.
             retain_recovery = True
             try:
                 for path, previous in protected.items():
                     if not same_protected(path, previous):
-                        raise ValueError(f'Hokum theme ownership changed before publication: {path}')
+                        raise PublicationConflict(path)
                 # Exclusive links never overwrite personal preferences, including
                 # a file created by another writer after validation. An ordinary
                 # failure rolls back defaults created by this invocation as well.
@@ -666,37 +761,29 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
                     if selection is None:
                         os.link(link, current, follow_symlinks=False)
                     else:
+                        # Neither this check nor the output checks below are a
+                        # kernel compare-and-swap against uncooperative writers.
+                        expect_entry(current, selection)
                         os.replace(link, current)
                     selection_published = True
-                for path, (new, backup) in pending.items():
+                else:
+                    expect_entry(current, selection)
+                for path, (new, _, previous) in pending.items():
                     new_stat = new.lstat()
                     if path in protected and not same_protected(path, protected[path]):
-                        raise ValueError(f'Hokum theme ownership changed during publication: {path}')
-                    if initial_bootstrap or path in protected and protected[path] is None:
+                        raise PublicationConflict(path)
+                    if previous is None:
                         os.link(new, path)
                     else:
+                        expect_entry(path, previous)
                         os.replace(new, path)
                     published.append((path, new_stat, publications[path]))
-            except BaseException as error:
-                conflicts = []
-                def still_ours(path, expected, content=None):
-                    def matches(info):
-                        return (os.path.samestat(info, expected) and info.st_uid == expected.st_uid
-                                and info.st_gid == expected.st_gid
-                                and stat.S_IMODE(info.st_mode) == stat.S_IMODE(expected.st_mode)
-                                and info.st_mtime_ns == expected.st_mtime_ns)
-                    try:
-                        if not matches(path.lstat()):
-                            return False
-                        if content is None:
-                            return True
-                        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                        with os.fdopen(fd, 'rb') as stream:
-                            info = os.fstat(stream.fileno())
-                            return (stat.S_ISREG(info.st_mode) and matches(info)
-                                    and stream.read() == content)
-                    except FileNotFoundError:
-                        return False
+                for path, previous in noops.items():
+                    expect_entry(path, previous)
+                if unchanged:
+                    expect_entry(current, selection)
+            except Exception as error:
+                conflicts = [error.path] if isinstance(error, PublicationConflict) else []
                 for path, expected, content in reversed(initialized):
                     try:
                         if still_ours(path, expected, content):
@@ -707,11 +794,12 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
                         conflicts.append(path)
                 for path, expected, content in reversed(published):
                     try:
-                        if not still_ours(path, expected, content):
+                        backup = pending[path][1]
+                        saved = backup_entries[path]
+                        if not file_rollback_admission(path, expected, content, backup, saved, witnessed[path]):
                             conflicts.append(path)
                             continue
-                        backup = pending[path][1]
-                        if backup.exists() or backup.is_symlink():
+                        if saved is not None:
                             os.replace(backup, path)
                         else:
                             path.unlink()
@@ -719,15 +807,15 @@ def prepare(config, mode, slug, *, metadata=None, history_generation=None, live_
                         conflicts.append(path)
                 if selection_published:
                     try:
-                        if not still_ours(current, selection_published_stat):
+                        restore_link = stage / 'restore-selection'
+                        if old is not None:
+                            restore_link.symlink_to(old)
+                        if not still_ours(current, selection_published_stat, str(ready)):
                             conflicts.append(current)
                         elif old is None:
                             current.unlink()
                         else:
-                            if link.is_symlink():
-                                link.unlink()
-                            link.symlink_to(old)
-                            os.replace(link, current)
+                            os.replace(restore_link, current)
                     except OSError:
                         conflicts.append(current)
                 if conflicts:
@@ -773,23 +861,32 @@ def main():
     config = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
     if not config.is_absolute() or '..' in config.parts:
         raise ValueError('XDG_CONFIG_HOME must be absolute without parent traversal')
+    live_undo = (live_args or [])[:1] == ['undo']
+    if live_args is not None:
+        library = Path(__file__).resolve().parent.parent / 'libexec/dragon/theme-manager/lib/live.py'
+    if live_undo:
+        # Refuse unsupported history before touching either lock. The locked
+        # command must still see that same evidence and run its own admission.
+        live = runpy.run_path(str(library))
+        undo_entries = live['undo_preflight'](sys.modules[__name__], config, live_args[1:])
     # Created runtime files must remain owner-readable under masks such as
     # 0400; never grant group/other writes, and retain their read restrictions.
     old_umask = os.umask(0o077)
     try:
         os.umask((old_umask & ~0o700) | 0o022)
-        directory(config / 'current')
+        directory(config / 'current', create=not live_undo)
+        lock_flags = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
+        if not live_undo:
+            lock_flags |= os.O_CREAT
         # Serialize whole commands, including their external session effects,
         # separately from the publication lock used by theme readers.
-        operation_fd = os.open(config / 'current/.theme-operation.lock',
-                               os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        operation_fd = os.open(config / 'current/.theme-operation.lock', lock_flags, 0o600)
         with os.fdopen(operation_fd, 'a') as operation:
             info = os.fstat(operation.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
                 raise ValueError('Theme operation lock must be a user-owned regular file without hard links')
             fcntl.flock(operation, fcntl.LOCK_EX)
-            fd = os.open(config / 'current/.theme-bootstrap.lock',
-                         os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            fd = os.open(config / 'current/.theme-bootstrap.lock', lock_flags, 0o600)
             with os.fdopen(fd, 'a') as lock:
                 info = os.fstat(lock.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
@@ -799,8 +896,11 @@ def main():
                 if live_args is None:
                     prepare(config, mode, slug)
                 else:
-                    library = Path(__file__).resolve().parent.parent / 'libexec/dragon/theme-manager/lib/live.py'
-                    live = runpy.run_path(str(library))
+                    if live_undo:
+                        for path, info in undo_entries.items():
+                            expect_entry(path, info)
+                    else:
+                        live = runpy.run_path(str(library))
                     effect = live['command'](sys.modules[__name__], config, live_args)
             # Hokum and its UI may now take a shared publication lock. The
             # operation lock keeps a later command from overtaking refresh.

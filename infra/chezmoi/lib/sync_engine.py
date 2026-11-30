@@ -1,26 +1,67 @@
 """Transactional manifest sync with v2 source ownership evidence."""
 
 import argparse
+from contextlib import contextmanager
 import errno
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import stat
 import struct
+import subprocess
 import sys
 import tempfile
 
 from sync_manifest import destination, plan, relative, require, require_checkout_attrs, source_root
-from host_selection import select_manifests, validate_manifests
+from host_selection import (INVENTORY, frozen_selection, recovery_inventory, recovery_tuple,
+                            require_literal_host, selection_from_data, select_manifests, validate_manifests)
+
+
+FOREIGN_STATE_SUFFIXES = (
+    '.chezmoi-sync-cutover', '.chezmoi-sync-source-release',
+    '.chezmoi-sync-target-cutover', '.chezmoi-sync-target-ownership',
+    '.chezmoi-sync-target-release',
+)
 
 
 def failpoint(name):
     require(os.environ.get('CHEZMOI_SYNC_FAILPOINT') != name,
             f'Injected chezmoi-sync failure: {name}')
+
+
+def stat_signature(info):
+    return tuple(getattr(info, 'st_' + key) for key in
+                 ('dev', 'ino', 'mode', 'uid', 'gid', 'nlink', 'size', 'mtime_ns', 'ctime_ns'))
+
+
+def mount_id(fd):
+    with open(f'/proc/self/fdinfo/{fd}', encoding='ascii') as stream:
+        for line in stream:
+            if line.startswith('mnt_id:'):
+                return int(line.split()[1])
+    raise ValueError('Cannot establish source mount identity')
+
+
+def pin_directory(path):
+    """Pin every component of a canonical absolute directory without following links."""
+    require(path.anchor == '/' and '..' not in path.parts,
+            'Require normalized absolute source parent')
+    flags = os.O_PATH | os.O_NOFOLLOW | os.O_DIRECTORY
+    fd = os.open('/', flags)
+    try:
+        for part in path.parts[1:]:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def writable(path):
@@ -86,17 +127,6 @@ def source_tree(root, require_restorable_groups=True):
     records = {}
     groups = set(os.getgroups()) | {os.getegid()}
 
-    def mount_id(fd):
-        with open(f'/proc/self/fdinfo/{fd}', encoding='ascii') as stream:
-            for line in stream:
-                if line.startswith('mnt_id:'):
-                    return int(line.split()[1])
-        raise ValueError('Cannot establish source mount identity')
-
-    def signature(info):
-        return tuple(getattr(info, 'st_' + key) for key in
-                     ('dev', 'ino', 'mode', 'uid', 'gid', 'nlink', 'size', 'mtime_ns', 'ctime_ns'))
-
     def walk(parent_fd, name, parts, boundary):
         display = str(root.joinpath(*parts))
         before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
@@ -113,7 +143,7 @@ def source_tree(root, require_restorable_groups=True):
         except OSError as error:
             raise ValueError(f'Cannot open source entry {display!r}: {error}') from error
         try:
-            require(signature(os.fstat(fd)) == signature(before) and mount_id(fd) == boundary,
+            require(stat_signature(os.fstat(fd)) == stat_signature(before) and mount_id(fd) == boundary,
                     f'Source identity or mount changed: {display!r}')
             link_path = f'/proc/self/fd/{parent_fd}/{name}' if is_link else None
             try:
@@ -138,10 +168,10 @@ def source_tree(root, require_restorable_groups=True):
                     names = sorted((entry.name for entry in children), key=os.fsencode)
                 for child in names:
                     walk(fd, child, parts + (child,), boundary)
-            require(signature(os.fstat(fd)) == signature(before)
-                    and signature(os.stat(name, dir_fd=parent_fd, follow_symlinks=False)) == signature(before),
+            require(stat_signature(os.fstat(fd)) == stat_signature(before)
+                    and stat_signature(os.stat(name, dir_fd=parent_fd, follow_symlinks=False)) == stat_signature(before),
                     f'Source entry changed during observation: {display!r}')
-            records[parts] = {'identity': signature(before),
+            records[parts] = {'identity': stat_signature(before),
                               'metadata': (mode, before.st_uid, before.st_gid),
                               'mtime_ns': before.st_mtime_ns,
                               'content': content}
@@ -327,59 +357,38 @@ def require_no_lock_intent(root, parent=None):
     raise ValueError(f'Unexpected source lock intent; retain and inspect: {intent}')
 
 
-def target_absence_barrier(root, lock_fd, *, allow_pending=False, allow_ownership=False,
-                           allow_source_transition=False):
-    """Sync a checked absence while the caller holds the existing source lock."""
-    root = Path(root)
-    lock_name = root.name + '.chezmoi-sync-lock'
-    marker_name = root.name + '.chezmoi-sync-target-cutover'
-    ownership_names = (root.name + '.chezmoi-sync-target-ownership',
-                       root.name + '.chezmoi-sync-target-release')
-    source_names = (root.name + '.chezmoi-sync-cutover',
-                    root.name + '.chezmoi-sync-source-release')
-    flags = os.O_PATH | os.O_NOFOLLOW | os.O_DIRECTORY
-
-    def pin_parent():
-        fd = os.open('/', flags)
+def require_no_foreign_state(root, parent=None):
+    for suffix in FOREIGN_STATE_SUFFIXES:
+        marker = root.with_name(root.name + suffix)
         try:
-            for part in root.parent.parts[1:]:
-                child = os.open(part, flags, dir_fd=fd)
-                os.close(fd)
-                fd = child
-            return fd
-        except BaseException:
-            os.close(fd)
-            raise
+            os.stat(marker if parent is None else marker.name,
+                    dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        raise ValueError(f'Unknown source transaction marker: {marker}; preserve and inspect all transaction paths')
 
-    def mount(fd):
-        with open(f'/proc/self/fdinfo/{fd}', encoding='ascii') as stream:
-            for line in stream:
-                if line.startswith('mnt_id:'):
-                    return int(line.split()[1])
-        raise ValueError('Source marker mount identity unavailable')
 
-    def signature(info):
-        return tuple(getattr(info, 'st_' + field) for field in
-                     ('dev', 'ino', 'mode', 'uid', 'gid', 'nlink', 'size', 'mtime_ns', 'ctime_ns'))
-
-    parent = pin_parent()
+def foreign_state_barrier(root, lock_fd):
+    """Sync a checked absence while the caller holds the source sync lock."""
+    lock_name = root.name + '.chezmoi-sync-lock'
+    parent = pin_directory(root.parent)
     directory = None
     try:
         directory = os.open('.', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK,
                             dir_fd=parent)
         parent_info = os.fstat(parent)
         lock_info = os.fstat(lock_fd)
-        parent_mount = mount(parent)
-        lock_mount = mount(lock_fd)
+        parent_mount = mount_id(parent)
+        lock_mount = mount_id(lock_fd)
         require(stat.S_ISDIR(parent_info.st_mode)
                 and stat.S_ISREG(lock_info.st_mode) and lock_info.st_uid == os.geteuid()
                 and lock_info.st_nlink in (1, 2)
                 and os.path.samestat(parent_info, os.fstat(directory))
-                and mount(directory) == parent_mount,
+                and mount_id(directory) == parent_mount,
                 'Source marker parent, mount or held lock is unsupported')
 
         def check_binding():
-            current = pin_parent()
+            current = pin_directory(root.parent)
             named_lock = None
             try:
                 now_parent = os.fstat(parent)
@@ -389,48 +398,72 @@ def target_absence_barrier(root, lock_fd, *, allow_pending=False, allow_ownershi
                         == (parent_info.st_mode, parent_info.st_uid, parent_info.st_gid)
                         and os.path.samestat(parent_info, os.fstat(directory))
                         and os.path.samestat(parent_info, os.fstat(current))
-                        and mount(parent) == mount(directory) == mount(current) == parent_mount
-                        and mount(lock_fd) == mount(named_lock) == lock_mount
-                        and signature(os.fstat(lock_fd)) == signature(lock_info)
-                        == signature(os.fstat(named_lock))
-                        == signature(os.stat(lock_name, dir_fd=directory, follow_symlinks=False)),
+                        and mount_id(parent) == mount_id(directory) == mount_id(current) == parent_mount
+                        and mount_id(lock_fd) == mount_id(named_lock) == lock_mount
+                        and stat_signature(os.fstat(lock_fd)) == stat_signature(lock_info)
+                        == stat_signature(os.fstat(named_lock))
+                        == stat_signature(os.stat(lock_name, dir_fd=directory, follow_symlinks=False)),
                         'Source marker parent, mount or held lock changed')
             finally:
                 if named_lock is not None:
                     os.close(named_lock)
                 os.close(current)
 
-        def name_absent(name):
-            try:
-                os.stat(name, dir_fd=directory, follow_symlinks=False)
-            except FileNotFoundError:
-                return True
-            return False
-
         check_binding()
-        if not allow_source_transition:
-            require(all(name_absent(name) for name in source_names),
-                    'Source transition or release is active; retain and inspect')
-        if not allow_ownership:
-            require(all(name_absent(name) for name in ownership_names),
-                    'Target ownership or release is active; retain and inspect')
-        target_pending = not name_absent(marker_name)
-        if target_pending:
-            require(allow_pending, 'Pending target exchange; retain and inspect its marker')
+        require_no_foreign_state(root, directory)
         os.fsync(directory)
         check_binding()
-        if not target_pending:
-            require(name_absent(marker_name), 'Target exchange marker appeared during absence barrier')
-        if not allow_source_transition:
-            require(all(name_absent(name) for name in source_names),
-                    'Source transition or release appeared during absence barrier')
-        if not allow_ownership:
-            require(all(name_absent(name) for name in ownership_names),
-                    'Target ownership or release appeared during absence barrier')
-        return not target_pending
+        require_no_foreign_state(root, directory)
     finally:
         if directory is not None:
             os.close(directory)
+        os.close(parent)
+
+
+@contextmanager
+def source_lock(root, uid):
+    """Hold an already completed sync lock across apply and its post-hooks."""
+    path = Transaction(root).lock
+    parent = pin_directory(root.parent)
+    fd = None
+    try:
+        require_no_foreign_state(root, parent)
+        fd = os.open(path.name, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == uid and info.st_nlink == 1
+                and info.st_size == 0 and stat.S_IMODE(info.st_mode) == 0o600,
+                'Existing source sync lock must be an owned empty single-link 0600 file')
+        require(os.path.samestat(info, os.stat(path.name, dir_fd=parent, follow_symlinks=False)),
+                'Source lock path changed')
+        lock = stat_signature(info)
+        parent_mount, lock_mount = mount_id(parent), mount_id(fd)
+
+        def check():
+            current = pin_directory(root.parent)
+            named = None
+            try:
+                require(os.path.samestat(os.fstat(parent), os.fstat(current))
+                        and mount_id(parent) == mount_id(current) == parent_mount,
+                        'Source lock parent path or mount changed')
+                named = os.open(path.name, os.O_PATH | os.O_NOFOLLOW, dir_fd=current)
+                require(mount_id(named) == lock_mount
+                        and stat_signature(os.fstat(fd)) == lock == stat_signature(os.fstat(named))
+                        == stat_signature(os.stat(path.name, dir_fd=current, follow_symlinks=False)),
+                        'Source lock replaced while held')
+                require_no_lock_intent(root, current)
+            finally:
+                if named is not None:
+                    os.close(named)
+                os.close(current)
+
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        check()
+        foreign_state_barrier(root, fd)
+        yield lock
+        check()
+    finally:
+        if fd is not None:
+            os.close(fd)
         os.close(parent)
 
 
@@ -457,15 +490,19 @@ def lock_token(fd, root):
     return info
 
 
-def open_sync_lock(tx):
+def open_sync_lock(tx, *, allow_new=True):
     """Publish a self-bound, exclusive initial lock; retain partial evidence."""
     intent = lock_intent_path(tx.root)
     if os.path.lexists(tx.lock):
         fd = os.open(tx.lock, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
     else:
-        try:
-            fd = os.open(intent, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        except FileExistsError:
+        fd = None
+        if allow_new:
+            try:
+                fd = os.open(intent, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            except FileExistsError:
+                pass
+        if fd is None:
             fd = os.open(intent, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
         else:
             try:
@@ -482,6 +519,8 @@ def open_sync_lock(tx):
                 os.close(fd)
                 raise
         try:
+            if not allow_new:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             info = lock_token(fd, tx.root)
             require(info.st_nlink in (1, 2)
                     and os.path.samestat(info, os.stat(intent, follow_symlinks=False)),
@@ -551,30 +590,6 @@ class Transaction:
         self.status, self.old = 'absent', {}
         self.version = 'v2'
 
-    def check_cutover(self):
-        for suffix in ('.chezmoi-sync-cutover', '.chezmoi-sync-source-release'):
-            marker = Path(str(self.root) + suffix)
-            try:
-                marker.lstat()
-            except FileNotFoundError:
-                continue
-            raise ValueError(f'Pending source cutover or release: {marker}; retain and inspect all transaction paths')
-
-    def check_target_cutover(self):
-        self.check_target_ownership()
-        marker = Path(str(self.root) + '.chezmoi-sync-target-cutover')
-        require(not os.path.lexists(marker),
-                f'Pending target exchange: {marker}; retain and inspect all transaction paths')
-
-    def check_target_ownership(self):
-        for suffix in ('.chezmoi-sync-target-ownership', '.chezmoi-sync-target-release'):
-            path = Path(str(self.root) + suffix)
-            try:
-                path.lstat()
-            except FileNotFoundError:
-                continue
-            raise ValueError(f'Target ownership or release exists: {path}; retain and use the explicit ownership workflow')
-
     def validate(self):
         for name in ('state', 'stage', 'backup', 'lock'):
             path = getattr(self, name)
@@ -583,10 +598,13 @@ class Transaction:
                     f'Invalid transaction {name} path: {path}')
 
     def read(self):
-        self.check_cutover()
+        require_no_foreign_state(self.root)
         if not self.state.exists():
             return
-        fields = self.state.read_bytes().split(b'\0')
+        self.parse_journal(self.state.read_bytes())
+
+    def parse_journal(self, raw):
+        fields = raw.split(b'\0')
         require(fields[0] == b'chezmoi-sync-state-v2',
                 f'Unsupported source journal format: {self.state}. Only v2 is accepted; '
                 f'preserve and review the existing source {str(self.root)!r}, '
@@ -634,14 +652,14 @@ class Transaction:
                 stream.write(encode_v2(status, old, new))
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(name, self.state)
+                os.replace(name, self.state)
+                return stat_signature(os.fstat(stream.fileno()))
         finally:
             if os.path.exists(name):
                 os.unlink(name)
 
-    def recover(self):
-        self.check_cutover()
-        self.check_target_cutover()
+    def classify_recovery(self):
+        require_no_foreign_state(self.root)
         root, stage, backup = self.root.exists(), self.stage.exists(), self.backup.exists()
         # Recorded evidence does not authenticate a transaction tree. A stage,
         # backup or promoted root may contain intervening edits or unowned data.
@@ -662,17 +680,27 @@ class Transaction:
             require(root and not stage and not backup, 'Unknown transaction recovery topology')
         elif self.status == 'finalizing':
             require(root and not stage, 'Unknown transaction recovery topology')
-            self.write('complete', self.old)
-            self.status = 'complete'
         elif self.status in ('staging', 'staging-new'):
             require(not backup and (self.status == 'staging-new' or root),
-                    'Unknown transaction recovery topology')
-            if self.status == 'staging-new':
-                self.state.unlink()
-                self.status, self.old = 'absent', {}
-            else:
-                self.write('complete', self.old)
-                self.status = 'complete'
+                     'Unknown transaction recovery topology')
+        return self.status
+
+    def recovery_needs_lock(self):
+        """Refuse ambiguous or missing evidence before publishing any lock."""
+        status = self.classify_recovery()
+        lock_evidence = os.path.lexists(self.lock) or os.path.lexists(lock_intent_path(self.root))
+        require(lock_evidence or status == 'absent',
+                'Source transaction lock and intent are missing; retain and inspect')
+        return lock_evidence
+
+    def recover(self):
+        status = self.classify_recovery()
+        if status in ('finalizing', 'staging'):
+            self.write('complete', self.old)
+            self.status = 'complete'
+        elif status == 'staging-new':
+            self.state.unlink()
+            self.status, self.old = 'absent', {}
 
     def parent(self, path):
         rel = str(path.relative_to(self.stage))
@@ -706,7 +734,7 @@ class Transaction:
     def sync(self, entries):
         self.staging_started = False
         try:
-            self._sync(entries)
+            return self._sync(entries)
         except (ValueError, OSError, shutil.Error) as error:
             if self.staging_started or os.path.lexists(self.stage) or os.path.lexists(self.backup):
                 raise ValueError(f'{error}. Retain source {str(self.root)!r}, journal {str(self.state)!r}, '
@@ -829,27 +857,123 @@ class Transaction:
         failpoint('finalize:before-backup-delete')
         if self.backup.exists():
             remove_tree(self.backup)
-        self.write('complete', new)
+        journal = self.write('complete', new)
+        return staged, journal
+
+
+def check_complete_topology(tx, lock):
+    require_no_foreign_state(tx.root)
+    tx.validate()
+    require_no_lock_intent(tx.root)
+    require(not os.path.lexists(tx.stage) and not os.path.lexists(tx.backup),
+            'Source transaction is not complete; retain and inspect before apply')
+    require(stat_signature(tx.lock.lstat()) == lock, 'Source sync lock changed')
+
+
+def completed_generation(tx, lock, desktop_stack, zoom_external, *, published=None):
+    """Fingerprint a completed source while the caller holds the source lock.
+
+    This is evidence for the split-lock handoff, not target authorization or
+    protection against writers that disregard the source lock during apply.
+    """
+    check_complete_topology(tx, lock)
+    fd = os.open(tx.state, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(fd)
+        journal = stat_signature(info)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1
+                and journal == stat_signature(tx.state.lstat()),
+                'Invalid or replaced source journal')
+        raw = stream.read()
+        tx.parse_journal(raw)
+        require(tx.status == 'complete', 'Source transaction is not complete; retain and inspect before apply')
+        tree = source_tree(tx.root)
+        require(tree is not None, 'Completed source is missing; retain and inspect')
+        if published is not None:
+            staged_tree, written_journal = published
+            # Renaming stage to source changes only the root inode's ctime.
+            root = staged_tree[()]
+            staged_tree = {**staged_tree, (): {
+                **root, 'identity': (*root['identity'][:-1], tree[()]['identity'][-1])}}
+            require(tree == staged_tree and journal == written_journal,
+                    'Source or journal changed after publication; no apply generation emitted')
+        require(journal == stat_signature(os.fstat(fd)) == stat_signature(tx.state.lstat()),
+                'Source journal changed during observation')
+    check_complete_topology(tx, lock)
+
+    # Cover retained personal entries and all directory identities, not just
+    # owned leaves in the journal. Reading files may change atime, not evidence.
+    records = [(parts, item['identity'],
+                item['content'].hex() if isinstance(item['content'], bytes) else item['content'])
+               for parts, item in sorted(tree.items())]
+    payload = json.dumps(['chezmoi-apply-generation-v1', str(tx.root), desktop_stack, zoom_external,
+                          lock, journal, hashlib.sha256(raw).hexdigest(), records], ensure_ascii=True)
+    return 'v1:' + hashlib.sha256(payload.encode('ascii')).hexdigest()
+
+
+def admit_recovery(repo, args):
+    require_literal_host(args.host)
+    uid = os.geteuid()
+    require(uid != 0 and args.user != 'root', 'Source recovery requires the selected non-root account')
+    try:
+        account = pwd.getpwuid(uid)
+    except KeyError as error:
+        raise ValueError('Source recovery requires a known effective account') from error
+    require((account.pw_uid, account.pw_name, account.pw_dir) == (uid, args.user, args.home),
+            'Recovery user/home does not match the effective account')
+
+    inventory = repo / INVENTORY
+    data = frozen_selection(repo, args.host)
+    requested = [args.user, args.home, args.source_dir]
+    if data is None:
+        # A standalone recovery cannot inherit a normal sync's selection override.
+        require(inventory.is_file() and not inventory.is_symlink(), 'Missing or unsafe recovery inventory')
+        data = recovery_inventory(inventory, args.host, config=repo / 'infra/ansible/ansible.cfg')
+        target = recovery_tuple(repo, data, args.user)
+        require(len(target) == 5 and target[0] in ('local-profile', 'container')
+                and target[1:] == ['local', *requested],
+                'Recovery user/home/source does not match the local inventory tuple')
+        selection_from_data(data, args.host)
+    else:
+        # Only the isolated SSH recovery bundle carries a resolved recovery tuple.
+        require(not os.path.lexists(inventory), 'Recovery checkout must not have a frozen host selection')
+        require(data.get('recovery_target') == ['remote-host', 'ssh', *requested],
+                'Recovery user/home/source does not match the frozen SSH inventory tuple')
+        selection_from_data(data, args.host, frozen=True)
+
+    result = subprocess.run([sys.executable, str(repo / 'scripts/lib/target-tuple.py'),
+                             'check-paths', args.home, args.source_dir], capture_output=True, text=True)
+    require(result.returncode == 0, f'Unsafe recovery target paths: {result.stderr.strip()}')
 
 
 def main():
     parser = argparse.ArgumentParser(description='Sync manifest-declared dotfiles into chezmoi source.')
     parser.add_argument('--host', required=True)
+    parser.add_argument('--user', help='Explicit inventory user for source recovery')
+    parser.add_argument('--home', help='Explicit inventory home for source recovery')
     parser.add_argument('--profile')
     parser.add_argument('--source-dir')
     parser.add_argument('--recover-only', action='store_true')
+    parser.add_argument('--print-apply-generation', action='store_true',
+                        help='Emit only the completed apply generation on stdout; progress goes to stderr')
     args = parser.parse_args()
     if not args.host:
         parser.error('--host is required')
-    if args.recover_only and (args.profile is not None or args.source_dir is None):
-        parser.error('--recover-only requires an explicit --source-dir and no profile')
     if args.recover_only and args.host == 'poco-x3-pro':
         parser.error('--recover-only does not support the isolated mobile host')
+    if args.recover_only and (args.profile is not None or not (args.user and args.home and args.source_dir)):
+        parser.error('--recover-only requires explicit --user, --home and --source-dir, and no profile')
+    if not args.recover_only and (args.user is not None or args.home is not None):
+        parser.error('--user and --home are only for --recover-only')
+    if args.print_apply_generation and (args.recover_only or args.profile is not None or args.source_dir is None):
+        parser.error('--print-apply-generation requires normal fleet sync and an explicit --source-dir')
     if args.source_dir is None:
         args.source_dir = os.path.expanduser('~/.local/share/chezmoi')
     repo = Path(__file__).resolve().parents[3]
     manifests = repo / 'infra/chezmoi/manifests'
-    if args.profile is not None:
+    if args.recover_only:
+        admit_recovery(repo, args)
+    elif args.profile is not None:
         if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]*', args.profile):
             parser.error(f'Invalid profile name: {args.profile}')
         if args.profile != 'mobile' or args.host != 'poco-x3-pro':
@@ -859,8 +983,10 @@ def main():
         manifests /= 'mobile'
         paths = [manifests / (name + '.manifest') for name in ('common', 'mobile')]
     else:
-        paths, _ = select_manifests(repo, args.host, check_paths=False)
-    require(paths, f'No manifests found in {manifests}')
+        paths, selection = select_manifests(repo, args.host, check_paths=False)
+    if not args.recover_only:
+        require(paths, f'No manifests found in {manifests}')
+    progress = sys.stderr if args.print_apply_generation else sys.stdout
 
     def check_manifests():
         if args.profile is not None:
@@ -875,8 +1001,7 @@ def main():
         print('==> No source transaction directory exists; nothing to recover.')
         return
     transaction = Transaction(root)
-    transaction.check_cutover()
-    transaction.check_target_cutover()
+    require_no_foreign_state(root)
     transaction.validate()
     # Reject unsupported/malformed input before creating or opening a lock,
     # including recovery-only calls and sources with an existing lock.
@@ -886,11 +1011,7 @@ def main():
         # Fresh invalid inputs must fail even when the source parent exists.
         check_manifests()
         plan(repo, paths, args.host, root)
-    if (args.recover_only and transaction.status == 'absent'
-            and not os.path.lexists(transaction.lock)
-            and not os.path.lexists(lock_intent_path(root))):
-        # Do not leave an unjournaled lock behind when there is no recovery.
-        transaction.recover()
+    if args.recover_only and not transaction.recovery_needs_lock():
         print('==> No source transaction exists; nothing to recover.')
         return
     if not args.recover_only and not transaction.lock.exists():
@@ -901,20 +1022,22 @@ def main():
         if transaction.status in ('absent', 'complete'):
             transaction.recover()
             reject_hardlinks(root)
-    root.parent.mkdir(parents=True, exist_ok=True)
+    if not args.recover_only:
+        root.parent.mkdir(parents=True, exist_ok=True)
     source_root(args.source_dir)
-    fd = open_sync_lock(transaction)
+    fd = open_sync_lock(transaction, allow_new=not args.recover_only)
     with os.fdopen(fd, 'r+b') as lock:
         # Apply holds this same lock while running chezmoi and post-apply
         # helpers. Refuse recursive or concurrent sync rather than deadlock.
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         transaction = Transaction(root)
-        transaction.check_cutover()
-        transaction.check_target_cutover()
+        require_no_foreign_state(root)
         transaction.validate()
         transaction.read()
         check_sync_lock(transaction, lock.fileno())
-        target_absence_barrier(root, lock.fileno())
+        foreign_state_barrier(root, lock.fileno())
+        if args.recover_only:
+            transaction.classify_recovery()
         transaction.recover()
         if transaction.status == 'complete':
             finish_sync_lock(transaction, lock.fileno())
@@ -925,12 +1048,18 @@ def main():
         # parked. Restore an authorized transaction before validating the plan.
         check_manifests()
         entries, _ = plan(repo, paths, args.host, root)
-        print(f'==> chezmoi-sync: host={args.host} source={root}', flush=True)
-        transaction.sync(entries)
+        print(f'==> chezmoi-sync: host={args.host} source={root}', file=progress, flush=True)
+        published = transaction.sync(entries)
         transaction.read()
         require(transaction.status == 'complete', 'Source journal did not complete; retain and inspect')
         finish_sync_lock(transaction, lock.fileno())
-    print('==> Source sync complete; no home targets applied.')
+        if args.print_apply_generation:
+            generation = completed_generation(transaction, stat_signature(os.fstat(lock.fileno())),
+                                              selection['host_desktop_stack'], selection['host_zoom_external'],
+                                              published=published)
+            foreign_state_barrier(root, lock.fileno())
+            print(generation, flush=True)
+    print('==> Source sync complete; no home targets applied.', file=progress)
 
 
 if __name__ == '__main__':

@@ -2,12 +2,7 @@
 
 ## Purpose
 
-This runbook defines the repeatable Proxmox workflow for disposable branch-shift and chezmoi cutover validation.
-
-It complements:
-
-- `docs/architecture/proxmox-vm-template-strategy.md`
-- archived historical notes under `docs/archive/migration-2026-05/`
+Use this workflow for separately authorized **disposable guests only**. See the [VM template strategy](../architecture/proxmox-vm-template-strategy.md).
 
 ## Target artifacts
 
@@ -24,8 +19,8 @@ Validation templates:
 
 Disposable VMs:
 
-- `dotfiles-cutover-debian-*`
-- `dotfiles-cutover-arch-*`
+- `dotfiles-managed-debian-*`
+- `dotfiles-managed-arch-*`
 - `dotfiles-graphical-arch-*`
 
 ## Phase 1: Create or refresh the gold template
@@ -101,15 +96,7 @@ Expected result:
 
 ### Package tiers vs what a disposable VM proves
 
-Canonical package definitions live in `scripts/install/deps.manifest.toml`. Resolution tiers:
-
-| Tier | Managers | What disposable/bootstrap lanes should assume |
-|------|-----------|-----------------------------------------------|
-| **Repo-native** | `pacman` / `apt` | Safe to assert on a stock image with default repos (and optional Chaotic-AUR if your lane enables it). Ansible `packages` installs this tier via `export-package-plan.sh`. |
-| **AUR** | `paru` | Requires an AUR helper and build deps; **not** implied by `ansible.builtin.package` / pacman-only convergence. Proves only if you explicitly run `install-deps.sh`, `paru`, or a dedicated gate. |
-| **Script / vendor** | `script` | Downloaders or custom installers; treat as an explicit, separate proof. |
-
-Minimal Arch bootstrap scripts under `infra/packer/scripts/bootstrap-arch*.sh` intentionally install **small repo-native sets** for SSH/agent/desktop smoke. They do **not** prove the full manifest (including AUR or `script` groups). Full composition is validated by `scripts/install/install-deps.sh` and inventory-driven `export-package-plan.sh` output.
+The [package manifest contract](../architecture/package-manifest-contract.md) describes repo-native, AUR and script tiers. Packer installs only validation prerequisites, not the complete managed plan. For system convergence, supply mikefarah yq v4 on the controller and verify that the selected providers admit the guest distribution and version. An unprovided selected tier blocks apply. A plan or successful template build does not prove native package operation.
 
 ## Phase 3: Clone a disposable VM
 
@@ -119,7 +106,7 @@ Create a disposable Debian VM:
 ./infra/packer/scripts/create-disposable-validation-vm.sh \
   --template dotfiles-debian-14-validation-template \
   --vm-id 9401 \
-  --name dotfiles-cutover-debian-01 \
+  --name dotfiles-managed-debian-01 \
   --ssh-public-key-file ~/.ssh/id_ed25519.pub
 ```
 
@@ -129,7 +116,7 @@ Create a disposable Arch VM:
 ./infra/packer/scripts/create-disposable-validation-vm.sh \
   --template dotfiles-arch-validation-template \
   --vm-id 9402 \
-  --name dotfiles-cutover-arch-01 \
+  --name dotfiles-managed-arch-01 \
   --ssh-public-key-file ~/.ssh/id_ed25519.pub
 ```
 
@@ -145,7 +132,7 @@ Create a disposable Arch graphical VM:
   --ssh-public-key-file ~/.ssh/id_ed25519.pub
 ```
 
-The graphical Arch lane is the desktop-capable validation substrate used for the final virtualized gate before any safe non-production cutover is even considered.
+The graphical Arch lane supplies a desktop-capable guest for managed session validation.
 
 It is expected to drive a real tty-backed graphical Hyprland smoke, not only package installation or SSH reachability checks.
 
@@ -153,94 +140,42 @@ Use linked clones only for short-lived experimentation.
 
 Use full clones for any run whose artifacts or logs you want to preserve independently.
 
-## Phase 4: Normalize repo state inside the disposable VM
+## Phase 4: Prepare the guest and candidate
 
-The branch shift must be deterministic.
+In the disposable guest, clone the repository into a fresh directory and check
+out the exact candidate revision. Record the revision and guest image. Declare
+an inventory host and managed user for this guest using the
+[host model](../architecture/host-model.md). Do not reuse an incumbent's tuple.
+Use an empty managed home and confirm Stow is absent. Configure the inventory
+connection and ensure you have the prerequisites for the selected roles.
 
-Inside the guest:
+## Phase 5: Validate managed convergence
 
-```bash
-git clone --branch main https://github.com/ZanzyTHEbar/dragonarchy ~/dotfiles
-cd ~/dotfiles
-./install --host <hostname> --user-only
-git fetch origin feat/ansible-chezmoi-foundation
-git checkout -B feat/ansible-chezmoi-foundation FETCH_HEAD
-git reset --hard FETCH_HEAD
-```
-
-The hard reset is required for the disposable validation workflow because the branch shift can otherwise leave a guest-local worktree anomaly where tracked files appear deleted.
-
-## Phase 5: Run user-state convergence proof
-
-Inside the guest:
+From the candidate checkout, replace `HOST` and `USER` with the declared guest
+tuple:
 
 ```bash
-./install --host <hostname> --user-only --dry-run
-./infra/validate-parity.sh --host <hostname>
+./infra/validate-parity.sh --host HOST
+./install --host HOST --user USER --dry-run
 ```
 
-If the disposable guest is intentionally being used for apply-mode proof, run the current managed entrypoint instead of archived migration scripts:
+For authorized apply-mode proof, run `./install --host HOST --user USER` and
+repeat the same command to measure convergence. Use `--user-only` if the
+scenario is scoped to static user state; record that limitation. For interrupted
+source recovery, use a separate disposable scenario and the [managed source
+recovery procedure](../../infra/chezmoi/README.md#managed-source-recovery).
+Record interruption point, recovery evidence and any state that was preserved
+or refused. Do not treat a preview or a fresh run as recovery evidence.
 
-```bash
-./install --host <hostname> --user-only
-```
+## Evidence and stop conditions
 
-The old `infra/chezmoi/scripts/*` cutover helpers were migration scaffolding and are no longer the active architecture. Current user-state proof is based on `infra/chezmoi/bin/chezmoi-sync` through `./install`.
+| Lane | Evidence to record |
+|---|---|
+| Debian or Arch validation template | Boot, cloud-init, guest agent and validation tooling |
+| Debian or Arch disposable managed guest | Selected provider admission, clean-home convergence, repeat behavior and managed interruption/recovery |
+| Arch graphical guest | A tty-backed Hyprland session and observed compositor/runtime state |
 
-## Phase 6: Run host-specific parity probes when applicable
-
-After the disposable host has been converged to the relevant target shape, run any host-specific read-only proof scripts needed for the parity surface you just changed.
-
-Current example:
-
-```bash
-./tests/vm/proxmox-validation/firedragon-suspend-verify.sh
-```
-
-Use this after the firedragon laptop stack has been converged to verify:
-
-- AMD GPU suspend/resume services
-- ASUS sleep/logind policy
-- hibernation and resume state
-- Hypridle sleep-session policy
-- ASUS profile state
-
-## Decision table
-
-| Need | Best choice | Why |
-|---|---|---|
-| Fast, repeatable Debian or Arch base | official cloud image + `create-cloud-base-template.sh` | cloud-init-native and simpler than ISO installers |
-| Bake reusable validation tooling into a template | `packer build` with `proxmox-clone` | layers repo prerequisites without rebuilding the gold image |
-| Run a disposable cutover experiment | `create-disposable-validation-vm.sh` | keeps the risky stateful work disposable |
-| Test a distro with no usable cloud image | `proxmox-iso` | only use when cloud-image flow is unavailable |
-
-## Acceptance matrix
-
-| Lane | Must prove | Notes |
-|---|---|---|
-| Debian 14 validation template | template boots, cloud-init works, `git`/`python`/`chezmoi`/`stow` are present | primary branch-shift and cutover lane |
-| Debian disposable VM | `main -> feature` checkout is normalized by hard reset and cutover sequence stays clean | first blocker-clearing lane |
-| Arch validation template | template boots, guest agent works, Arch repo prerequisites are present | session-adjacent validation substrate |
-| Arch disposable VM | Hyprland/session-adjacent validation is stable enough before any safe non-production cutover is considered | required before parity-complete Arch cutover work |
-| Arch graphical validation template | template boots with a desktop-capable virtual VGA and graphical prerequisites | substrate for the real graphical Hyprland/session gate |
-| Arch graphical disposable VM | Hyprland can start on a real tty-backed graphical path and expose sane compositor state | final virtualized gate before the first safe non-production cutover |
-
-## Stop conditions
-
-Stop immediately if:
-
-- the gold template is not cloud-init-ready
-- Packer build succeeds but the guest agent or SSH path is broken
-- branch shift still leaves unexpected repo dirtiness after `git reset --hard FETCH_HEAD`
-- cutover dry-run surfaces blockers that widen ownership boundaries
-- the graphical disposable lane cannot hold a real Hyprland session long enough to query compositor state
-
-## Promotion rule
-
-Do not promote directly from the virtualized lanes to any real host.
-
-The next step after Debian, Arch, and graphical validation is:
-
-1. consult the current inventory and `hosts/README.md` for the target's declared capabilities; the old host bringup catalog is historical
-2. establish current managed clean-home, cutover, recovery and repeat-convergence qualification for the exact target; the archived rollout gate is historical reference only
-3. obtain separate authorization before any native validation or cutover
+Stop if the guest tuple, checkout, prerequisites, provider admission or source
+ownership are unresolved. A VM cannot qualify the incumbent hardware, and
+these results do not authorize a live action. See the [incumbent completion
+gate](../architecture/managed-lifecycle.md#qualification-and-operating-boundary).

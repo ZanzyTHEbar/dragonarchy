@@ -1,23 +1,16 @@
 #!/usr/bin/env python3
-"""Single per-user Clipse Wayland watchers and persistence; no state migration."""
-import fcntl
-import json
+"""Legacy Stow-only clipboard activation; never selected for managed delivery."""
 import os
 from pathlib import Path
+import runpy
 import stat
 import subprocess
 import sys
 
 
-UNITS = {
-    'text': 'clipse-text.service',
-    'image': 'clipse-image.service',
-    'persist': 'wl-clip-persist.service',
-}
-
-
-def fail(message):
-    raise RuntimeError(message)
+shared = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'libexec/dragon/clipboard-session'))
+UNITS = shared['UNITS']
+fail = shared['fail']
 
 
 def systemctl(*args):
@@ -30,8 +23,10 @@ def unit_states(starting=False):
     for listing in (systemctl('list-unit-files', '--no-legend', '--no-pager'),
                     systemctl('list-units', '--all', '--plain', '--no-legend', '--no-pager')):
         for line in listing.splitlines():
+            if not line.strip():
+                continue
             name = line.split()[0]
-            if ('clipse' in name or 'wl-clip-persist' in name) and name not in UNITS.values():
+            if shared['conflicting_unit'](name):
                 fail(f'conflicting unit {name}; approved quiescent cutover required')
     states = {}
     config = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
@@ -53,88 +48,7 @@ def unit_states(starting=False):
 def check_processes(states):
     allowed = {int(state['MainPID']) for state in states.values()
                if state['ActiveState'] in ('active', 'activating') and int(state['MainPID'])}
-    for process in Path('/proc').iterdir():
-        if not process.name.isdecimal() or int(process.name) == os.getpid():
-            continue
-        try:
-            if process.stat().st_uid != os.getuid():
-                continue
-            args = [os.fsdecode(arg) for arg in (process / 'cmdline').read_bytes().split(b'\0') if arg]
-            if not args:
-                continue
-            program = Path(args[0]).name
-            listener = (program == 'wl-clip-persist' or
-                        (program == 'clipse' and any(arg in (
-                            '-listen', '--listen', '-listen-shell', '--listen-shell',
-                            '-listen-x11', '--listen-x11', '-listen-darwin', '--listen-darwin',
-                            '-pause', '--pause') or arg.startswith((
-                                '-listen=', '--listen=', '-listen-shell=', '--listen-shell=',
-                                '-listen-x11=', '--listen-x11=', '-listen-darwin=', '--listen-darwin=',
-                                '-pause=', '--pause='))
-                            for arg in args[1:])) or
-                        (program == 'wl-paste' and any(arg in ('--watch', '-w') for arg in args) and
-                         any(Path(arg).name == 'clipse' for arg in args[1:])))
-            if listener and int(process.name) not in allowed:
-                fail('unmanaged Clipse watcher/listener or persistence process; approved quiescent cutover required')
-        except (FileNotFoundError, ProcessLookupError):
-            continue
-
-
-def config_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            fail(f'Clipse config.json has duplicate key {key!r}; approved repair required')
-        result[key] = value
-    return result
-
-
-def invalid_constant(value):
-    fail(f'Clipse config.json contains non-JSON number {value}; approved repair required')
-
-
-def check_config_fields(value, fields, name):
-    # Go's encoding/json also matches struct fields case-insensitively. Refuse
-    # alternate spellings rather than validate one field while Clipse uses another.
-    canonical = {key.casefold(): key for key in fields}
-    for key, item in value.items():
-        expected_key = canonical.get(key.casefold())
-        if expected_key is not None and key != expected_key:
-            fail(f'Clipse config.json has ambiguous {name}{key}; use {expected_key} after review')
-        if key not in fields:
-            continue
-        expected = fields[key]
-        if type(item) is not expected:
-            fail(f'Clipse config.json has incompatible {name}{key}; approved repair required')
-        # Clipse uses Go int on both selected 64-bit architectures. Python
-        # otherwise accepts integers that Go rejects after partially decoding.
-        if expected is int and not -(1 << 63) <= item < (1 << 63):
-            fail(f'Clipse config.json has out-of-range {name}{key}; approved repair required')
-
-
-def require_config():
-    config = Path(os.environ.get('XDG_CONFIG_HOME') or str(Path.home() / '.config')) / 'clipse/config.json'
-    # Do not invoke Clipse's default-creating Init on absent/broken preferences.
-    with config.open() as stream:
-        value = json.load(stream, object_pairs_hook=config_object, parse_constant=invalid_constant)
-    if not isinstance(value, dict) or not value:
-        fail('existing Clipse config.json must be a nonempty JSON object; no preferences were changed')
-    types = {
-        'allowDuplicates': bool, 'historyFile': str, 'maxHistory': int,
-        'deleteAfter': int, 'logFile': str, 'pollInterval': int, 'maxEntryLength': int,
-        'themeFile': str, 'tempDir': str, 'keyBindings': dict, 'imageDisplay': dict,
-        'excludedApps': list, 'autoPaste': dict, 'enableMouse': bool, 'enableDescription': bool,
-    }
-    check_config_fields(value, types, '')
-    nested = {
-        'imageDisplay': {'type': str, 'scaleX': int, 'scaleY': int, 'heightCut': int},
-        'autoPaste': {'enabled': bool, 'keybind': str, 'buffer': int},
-    }
-    for group, fields in nested.items():
-        check_config_fields(value.get(group, {}), fields, group + '.')
-    if (any(type(item) is not str for item in value.get('excludedApps', []))
-            or any(type(item) is not str for item in value.get('keyBindings', {}).values())):
-        fail('Clipse config.json has incompatible app exclusions/key bindings; approved repair required')
+    shared['check_processes'](allowed)
 
 
 def main():
@@ -154,35 +68,15 @@ def main():
     info = runtime.stat()
     if not runtime.is_absolute() or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
         fail('a private per-user XDG_RUNTIME_DIR is required')
-    # Cooperative guards, not authentication against arbitrary same-UID writers.
-    name = f'dragon-clipboard-{args[1] if running else "control"}.lock'
-    fd = os.open(runtime / name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    require_config()
-    for binary in ('/usr/local/bin/clipse', '/usr/bin/wl-paste'):
-        if not os.path.isfile(binary) or not os.access(binary, os.X_OK):
-            fail(f'required managed provider missing or not executable: {binary}')
-    # Established providers: Debian's pinned source recipe vs Arch's native
-    # package. Never silently prefer one if an old second install remains.
-    persist_paths = [path for path in ('/usr/local/bin/wl-clip-persist', '/usr/bin/wl-clip-persist')
-                     if os.path.lexists(path)]
-    if len(persist_paths) != 1 or not os.path.isfile(persist_paths[0]) or not os.access(persist_paths[0], os.X_OK):
-        fail('exactly one known wl-clip-persist provider is required; inspect missing/conflicting installs')
-    states = unit_states(starting=running)
-    if running and int(states[args[1]]['MainPID']) != os.getpid():
-        fail('--run must be the curated unit MainPID')
-    check_processes(states)
-    if running:
-        os.set_inheritable(fd, True)
-        if args[1] == 'persist':
-            os.execv(persist_paths[0], ['wl-clip-persist', '--clipboard', 'regular',
-                     '--all-mime-type-regex', '^(?!x-kde-passwordManagerHint).+'])
-        # These are precisely Clipse 1.2.1 shell.RunWaylandListener's two
-        # watchers, foreground and owned by systemd instead of detached by -listen.
-        mime = 'text' if args[1] == 'text' else 'image/png'
-        os.execv('/usr/bin/wl-paste', ['wl-paste', '--type', mime, '--watch',
-                                    '/usr/local/bin/clipse', '--wl-store'])
-    else:
+    with shared['clipboard_lock'](runtime, args[1] if running else 'control') as fd:
+        commands = shared['provider_commands']()
+        states = unit_states(starting=running)
+        if running and int(states[args[1]]['MainPID']) != os.getpid():
+            fail('--run must be the curated unit MainPID')
+        check_processes(states)
+        if running:
+            os.set_inheritable(fd, True)
+            os.execv(*commands[args[1]])
         if args[0] == '--restart':
             # Finish all owned stops before parallel starts; no peer can still
             # be deactivating while a new watcher checks ownership.

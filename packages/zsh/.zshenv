@@ -24,8 +24,31 @@ case ":$PATH:" in
 esac
 # pnpm end
 
-# opencode
-export PATH=$HOME/.opencode/bin:$PATH
+# Read data, never source it or treat a missing file as consent.
+dragon_opencode_enabled() {
+  local marker="$HOME/.config/dragon/activation/opencode" state
+  [[ -f "$marker" && ! -L "$marker" && -r "$marker" ]] || return 1
+  if IFS= read -r -d '' state < "$marker"; then
+    return 1  # NUL-terminated data is not an activation record.
+  fi
+  [[ "$state" == $'dragonarchy-opencode-enabled-v1\n' ]]
+}
+
+if dragon_opencode_enabled; then
+  case ":$PATH:" in
+    *":$HOME/.opencode/bin:"*) ;;
+    *) export PATH="$HOME/.opencode/bin:$PATH" ;;
+  esac
+  export OPENCODE_EXPERIMENTAL=0
+  export OPENCODE_EXPERIMENTAL_WORKSPACES=true
+  export OPENCODE_EXPERIMENTAL_HTTPAPI=true
+  export OPENCODE_EXPERIMENTAL_SMART_RULES=true
+  export OPENCODE_EXPERIMENTAL_BASH_BACKGROUND=true
+  export OPENCODE_EXPERIMENTAL_LSP_TOOL=true
+  export OPENCODE_EXPERIMENTAL_PLAN_MODE=true
+  export OPENCODE_EXPERIMENTAL_FILEWATCHER=true
+  export OPENCODE_EXPERIMENTAL_NATIVE_LLM=false
+fi
 
 if [[ -d /opt/SEGGER/JLink ]]; then
   case ":${LD_LIBRARY_PATH-}:" in
@@ -38,18 +61,6 @@ if [[ -d /opt/SEGGER/JLink ]]; then
   esac
 fi
 
-# Master toggle (enables many experiments at once)
-export OPENCODE_EXPERIMENTAL=0
-
-# Specific high-value undocumented / experimental features
-export OPENCODE_EXPERIMENTAL_WORKSPACES=true          # Git worktrees as isolated workspaces
-export OPENCODE_EXPERIMENTAL_HTTPAPI=true             # Experimental HTTP API routes (workspaces + more)
-export OPENCODE_EXPERIMENTAL_SMART_RULES=true         # Context-aware instruction injection
-export OPENCODE_EXPERIMENTAL_BASH_BACKGROUND=true     # Background / non-blocking long bash commands (if available in your build)
-export OPENCODE_EXPERIMENTAL_LSP_TOOL=true            # Model-facing LSP tool support
-export OPENCODE_EXPERIMENTAL_PLAN_MODE=true           # Enhanced plan mode behavior
-export OPENCODE_EXPERIMENTAL_FILEWATCHER=true         # Full directory file watching
-export OPENCODE_EXPERIMENTAL_NATIVE_LLM=false
 if [[ -r "$HOME/.cargo/env" ]]; then
   . "$HOME/.cargo/env"
 fi

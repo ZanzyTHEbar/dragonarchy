@@ -1,0 +1,102 @@
+---
+- name: Require the canonical headless Ubuntu amd64 developer guest
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'dev-vm'
+      - host_role | default('') == 'server'
+      - host_desktop_stack | default('') == 'none'
+      - host_platform_family | default('') == 'debian'
+      - "'dev_vm_toolchain' in (host_profile_packages | default([]))"
+      - ansible_facts.system | default('') == 'Linux'
+      - ansible_facts.distribution | default('') == 'Ubuntu'
+      - ansible_facts.distribution_version | default('') == '26.04'
+      - ansible_facts.architecture | default('') == 'x86_64'
+      - ansible_facts.virtualization_role | default('') == 'guest'
+      - >-
+        ([ansible_facts.virtualization_type | default('')] + (ansible_facts.virtualization_tech_guest | default([])))
+        | intersect(['docker', 'podman', 'containerd', 'container', 'lxc', 'lxc-libvirt', 'lxd',
+                     'systemd-nspawn', 'openvz', 'chroot']) | length == 0
+    fail_msg: "Agent tools are only supported on the headless dev-vm profile in an Ubuntu 26.04 x86_64 VM."
+
+- name: Inspect system publication directories without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+  loop: [/opt, /usr, /usr/bin, /usr/local, /usr/local/bin]
+  register: dev_vm_agent_tools_system_dirs
+
+- name: Refuse redirected or writable system publication directories
+  ansible.builtin.assert:
+    that:
+      - item.stat.isdir | default(false)
+      - item.stat.uid == 0
+      - not (item.stat.wgrp or item.stat.woth)
+    fail_msg: "{{ item.item }} is not a safe root-owned directory."
+  loop: "{{ dev_vm_agent_tools_system_dirs.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Inspect versioned release directories without following links
+  ansible.builtin.stat:
+    path: "{{ item.root }}"
+    follow: false
+    get_checksum: false
+  loop: "{{ dev_vm_agent_tools_release_sets }}"
+  loop_control:
+    label: "{{ item.root }}"
+  register: dev_vm_agent_tools_existing
+
+- name: Require safe versioned release directories when present
+  ansible.builtin.assert:
+    that:
+      - item.stat.isdir | default(false)
+      - item.stat.uid == 0
+      - item.stat.gid == 0
+      - item.stat.mode == '0755'
+    fail_msg: "{{ item.item.root }} has an unknown or unsafe owner; explicit review is required."
+  loop: "{{ dev_vm_agent_tools_existing.results }}"
+  loop_control:
+    label: "{{ item.item.root }}"
+  when: item.stat.exists
+
+- name: Verify the owner marker and installed bytes of each existing release set
+  ansible.builtin.include_tasks: verify.yml
+  vars:
+    dev_vm_agent_tools_set: "{{ release_dir.item }}"
+    dev_vm_agent_tools_verify_root: "{{ release_dir.item.root }}"
+  loop: "{{ dev_vm_agent_tools_existing.results }}"
+  loop_control:
+    loop_var: release_dir
+    label: "{{ release_dir.item.root }}"
+  when: release_dir.stat.exists
+
+- name: Inspect distribution and local command entries without following links
+  ansible.builtin.stat:
+    path: "{{ command_path }}"
+    follow: false
+    get_checksum: false
+  vars:
+    command_path: "{{ item[1] }}/{{ item[0][1].name }}"
+  loop: "{{ dev_vm_agent_tools_release_sets | subelements('releases') | product(['/usr/bin', '/usr/local/bin']) | list }}"
+  loop_control:
+    label: "{{ command_path }}"
+  register: dev_vm_agent_tools_command_paths
+
+- name: Preserve foreign commands and refuse dangling or repointed links
+  ansible.builtin.assert:
+    that: >-
+      not item.stat.exists or
+      (item.item[1] == '/usr/local/bin' and release_root in present_roots
+       and item.stat.islnk | default(false) and item.stat.uid == 0 and item.stat.gid == 0
+       and item.stat.lnk_target == (release_root ~ '/' ~ command_name))
+    fail_msg: "{{ command_path }} has an unknown owner; explicit cutover is required."
+  vars:
+    release_root: "{{ item.item[0][0].root }}"
+    command_name: "{{ item.item[0][1].name }}"
+    command_path: "{{ item.item[1] }}/{{ command_name }}"
+    present_roots: >-
+      {{ dev_vm_agent_tools_existing.results | selectattr('stat.exists') | map(attribute='item.root') | list }}
+  loop: "{{ dev_vm_agent_tools_command_paths.results }}"
+  loop_control:
+    label: "{{ command_path }}"

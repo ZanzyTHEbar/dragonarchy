@@ -40,7 +40,7 @@ main() {
       if grep -qw "$p" /proc/cmdline; then
         log_success "present: $p"
       else
-        log_warning "missing: $p (apply via hosts/goldendragon/setup.sh then reboot)"
+        log_warning "missing: $p (archived payload; no supported install route)"
       fi
     done
   fi
@@ -112,4 +112,3 @@ EOF
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   main "$@"
 fi
-

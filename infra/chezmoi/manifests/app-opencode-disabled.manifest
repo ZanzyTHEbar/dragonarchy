@@ -1,0 +1,2 @@
+# mode|source|dest
+required|infra/chezmoi/app-state/opencode-disabled|dot_config/dragon/activation/opencode

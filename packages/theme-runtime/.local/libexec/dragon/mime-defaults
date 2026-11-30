@@ -368,12 +368,14 @@ def publish(config, data, state, previous, result, snapshots, paths):
     for path, snapshot in snapshots.items():
         if not unchanged(snapshot, personal(path)):
             raise ValueError('Preferences changed before publication')
-    if (directory_identity(config) != config_binding or directory_identity(root) != root_binding
-            or topology(target, tx, record) != 'prior'):
-        raise ValueError('MIME transaction topology changed')
-    if (set(os.listdir(tx)) != {'intent.json', 'stage'}
+    # A matching pending marker is not enough if the on-disk intent was
+    # replaced or the transaction no longer owns this directory.
+    _, _, saved_digest = transaction(root, name, config, data, state)
+    if (saved_digest != digest or set(os.listdir(tx)) != {'intent.json', 'stage'}
             or read_control(root / 'pending') != pending_data(name, digest, 'publish')):
         raise ValueError('Unexpected MIME publication artifacts')
+    if topology(target, tx, record) != 'prior':
+        raise ValueError('MIME transaction topology changed')
     rename(tx / 'stage', target, 1 if old is None else 2)  # NOREPLACE or EXCHANGE
     sync_dir(config)
     sync_dir(tx)
@@ -383,7 +385,8 @@ def publish(config, data, state, previous, result, snapshots, paths):
     return name
 
 
-def recover(command, name, config, data, state):
+def recovery_admission(command, name, config, data, state):
+    """Inspect or admit a MIME recovery operation without modifying files."""
     root = state_root(state)
     if root is None:
         raise ValueError('No MIME transaction state')
@@ -442,14 +445,23 @@ def recover(command, name, config, data, state):
     if command == 'resume':
         if marker != publish_marker or observed != 'published':
             raise ValueError('Only an already-published pending update can be resumed')
+    elif command != 'rollback':
+        raise ValueError('Unknown MIME recovery operation')
+    return root, tx, target, record, observed, marker, rollback_marker
+
+
+def recover(command, name, config, data, state):
+    admission = recovery_admission(command, name, config, data, state)
+    if admission is None:  # inspect reports without admitting a mutation
+        return
+    root, tx, target, record, observed, marker, rollback_marker = admission
+    if command == 'resume':
         end_pending(root, tx, 'published')
         return
-    if command != 'rollback':
-        raise ValueError('Unknown MIME recovery operation')
     if marker is None:
         # A complete pre-pending intent in the prior orientation can also be
         # explicitly cancelled, without publishing or deleting its stage.
-        write_control(pending, rollback_marker)
+        write_control(root / 'pending', rollback_marker)
         sync_dir(root)
         marker = rollback_marker
     if observed == 'published':

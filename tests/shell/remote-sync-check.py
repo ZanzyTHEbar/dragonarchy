@@ -22,12 +22,18 @@ INVENTORY = ROOT / 'infra/ansible/inventory/hosts.yml'
 spec = importlib.util.spec_from_file_location("remote_sync", ROOT / "scripts/lib/remote-sync.py")
 remote_sync = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(remote_sync)
+from fastfetch_publish import ZSHENV, ZSHRC, Publisher
 
 
 def fixture_inventory(root, variables):
     path = root / 'inventory.json'
     path.write_text(json.dumps({'all': {'hosts': {'fixture': variables}}}))
     return path
+
+
+def fixture_activation(manifests):
+    shutil.copy2(ROOT / 'infra/chezmoi/manifests/app-opencode-disabled.manifest', manifests)
+    shutil.copytree(ROOT / 'infra/chezmoi/app-state', manifests.parent / 'app-state')
 
 
 class RemoteSyncTest(unittest.TestCase):
@@ -228,16 +234,12 @@ fi
             mappings = config / 'kitty/mappings.conf'
             mappings.parent.mkdir(parents=True)
             mappings.write_text('map super+v paste_from_clipboard\n')
-            stow = root / 'stow'
-            legacy = stow / 'hyprland/.config/hypr/local/personal.lua'
-            legacy.parent.mkdir(parents=True)
+            personal_source = root / 'personal.lua'
             personal_binding = 'hl.bind("ALT + K", hl.dsp.exec_cmd("personal-command"), { description = "Personal keybinding" })\n'
-            legacy.write_text(personal_binding)
-            subprocess.run(['/usr/bin/stow', '--no-folding', '--dir', str(stow),
-                            '--target', str(home), 'hyprland'], check=True,
-                           cwd=root, env=environment, capture_output=True)
-            legacy_link = bindings.parent / 'personal.lua'
-            self.assertTrue(legacy_link.is_symlink())
+            personal_source.write_text(personal_binding)
+            personal_link = bindings.parent / 'personal.lua'
+            personal_link.symlink_to(os.path.relpath(personal_source, personal_link.parent))
+            self.assertTrue(personal_link.is_symlink())
             picker_env = dict(environment, PATH=str(pickerbin), CAPTURE=str(capture))
             subprocess.run(['/bin/sh', '-c', keybindings_action], check=True,
                            cwd=home, env=picker_env, timeout=10)
@@ -249,8 +251,9 @@ fi
             self.assertEqual(entries.count('super-clipboard'), 1)
             self.assertIn('│  Clipboard menu\n', entries)
             self.assertIn('│  Personal keybinding\n', entries)
-            self.assertTrue(legacy_link.is_symlink())
-            self.assertEqual(legacy.read_text(), personal_binding)
+            self.assertTrue(personal_link.is_symlink())
+            self.assertEqual(personal_link.resolve(), personal_source)
+            self.assertEqual(personal_source.read_text(), personal_binding)
             self.assertIn('MOUSE BUTTON 275', entries)
             self.assertIn('│  volume-up\n', entries)
 
@@ -1068,9 +1071,17 @@ sys.settrace(trace)
                                env=env, check=True, capture_output=True, text=True)
 
             # Start with journal-owned desktop files, as an existing all-manifest
-            # source would, plus personal state that narrowing scope must retain.
+            # source would, plus optional apps and personal state that narrowing
+            # scope must distinguish by the completed journal.
             seed = root / 'seed'
-            sync(ROOT, 'firedragon', seed)
+            desktop_vars = json.loads(subprocess.run(
+                ['ansible-inventory', '-i', str(INVENTORY), '--host', 'firedragon'],
+                env=environment, check=True, capture_output=True, text=True).stdout)
+            desktop_vars['host_config_opt_ins'] = ['opencode', 'zed-ai', 'zed', 'typora', 'xournalpp']
+            sync(ROOT, 'firedragon', seed, {**environment, 'INVENTORY_JSON': json.dumps(desktop_vars)})
+            self.assertTrue((seed / 'dot_config/zed/settings.json').is_file())
+            self.assertTrue((seed / 'dot_config/Typora/themes/ia_typora.css').is_file())
+            self.assertTrue((seed / 'dot_config/dragon/defaults/xournalpp/settings.xml').is_file())
             (seed / 'dot_config/hypr/personal.conf').write_text('personal monitors\n')
             (seed / 'dot_personal').write_text('unowned\n')
             no_inventory = root / 'bin'
@@ -1079,18 +1090,29 @@ sys.settrace(trace)
             query_guard.write_text('#!/bin/sh\necho "target queried controller inventory" >&2\nexit 99\n')
             query_guard.chmod(0o755)
             isolated_env = {**environment, 'PATH': str(no_inventory) + ':' + environment['PATH']}
+            cargo_config = (ROOT / 'hosts/dev-vm/dotfiles/.cargo/config.toml').read_bytes()
             for host, desktop in (('firedragon', True), ('microdragon', False),
-                                  ('ubuntu-mobile-dev', True), ('opencode-runtime', False)):
+                                  ('ubuntu-mobile-dev', True),
+                                  ('dev-vm', False)):
                 with self.subTest(host=host):
                     bundle = root / (host + '-bundle')
                     remote_sync.build_bundle(ROOT, bundle, host, str(INVENTORY))
                     expected = {'devtools-core', 'git-ssh', 'session-zsh'}
+                    if host == 'dev-vm':
+                        expected.update(('app-opencode', 'app-cargo-gc'))
+                    else:
+                        expected.add('app-opencode-disabled')
+                    if host in ('dev-vm', 'firedragon'):
+                        expected.add('app-lazygit')
                     if desktop:
                         expected |= {'devtools-desktop', 'session-core', 'session-shell',
                                      'session-notifications-hokum', 'session-hyprlock-password',
+                                     'app-fastfetch', 'app-yazi',
                                      'session-polkit-arch' if host == 'firedragon' else 'session-polkit-debian'}
                         if host == 'firedragon':
                             expected.add('session-battery')
+                        else:
+                            expected.add('session-autostart-debian')
                     self.assertEqual({p.stem for p in (bundle / 'infra/chezmoi/manifests').iterdir()}, expected)
                     self.assertEqual((bundle / 'packages/hyprland').exists(), desktop)
                     self.assertFalse((bundle / 'infra/ansible/inventory').exists())
@@ -1111,12 +1133,32 @@ sys.settrace(trace)
                         self.assertEqual((source / 'dot_config/hypr/hyprland.lua').exists(), desktop)
                         self.assertFalse((source / 'dot_config/hypr/hyprland.conf').exists())
                         self.assertEqual((source / 'dot_config/autostart').exists(), desktop)
+                        self.assertEqual((source / 'dot_config/autostart/arch-update-tray.desktop').exists(),
+                                         host == 'firedragon')
                         for helper in ('walker-clipboard', 'clipse-wrapper', 'keyboard-layout', 'disk-usage', 'thermals'):
                             self.assertEqual((source / ('dot_local/bin/executable_' + helper)).exists(), desktop)
                         self.assertEqual((source / 'dot_config/hypr/personal.conf').read_text(), 'personal monitors\n')
                         self.assertEqual((source / 'dot_personal').read_text(), 'unowned\n')
-                        self.assertTrue((source / 'dot_zshrc').is_file())
+                        self.assertTrue((source / ZSHRC.source).is_file())
+                        self.assertFalse((source / 'dot_zshrc').exists())
+                        self.assertTrue((source / ZSHENV.source).is_file())
+                        self.assertFalse((source / 'dot_zshenv').exists())
                         self.assertTrue((source / 'dot_gitconfig').is_file())
+                        cargo_source = source / '.dragonarchy-cargo-gc.toml'
+                        if host == 'dev-vm':
+                            self.assertEqual(cargo_source.read_bytes(), cargo_config)
+                        else:
+                            self.assertFalse(cargo_source.exists())
+                        self.assertFalse((source / 'dot_cargo/config.toml').exists())
+                        self.assertEqual((source / 'dot_config/opencode/opencode.json').is_file(),
+                                         host == 'dev-vm')
+                        self.assertEqual((source / 'dot_config/dragon/opencode/nvim/opencode.lua').is_file(),
+                                         host == 'dev-vm')
+                        self.assertEqual((source / 'dot_config/dragon/opencode').exists(), host == 'dev-vm')
+                        self.assertFalse((source / 'dot_config/nvim/lua/custom/plugins/opencode.lua').exists())
+                        self.assertFalse((source / 'dot_config/zed').exists())
+                        self.assertFalse((source / 'dot_config/Typora/themes/ia_typora.css').exists())
+                        self.assertFalse((source / 'dot_config/dragon/defaults/xournalpp').exists())
                         self.assertTrue((source / 'dot_local/bin/executable_dragon-git-pager').is_file())
                         self.assertFalse((source / 'dot_config/omalauncher').exists())
                         outputs.append({str(p.relative_to(source)): (p.stat().st_mode & 0o7777,
@@ -1139,17 +1181,17 @@ sys.settrace(trace)
                 Path(env[key]).mkdir(parents=True, exist_ok=True)
             bundle, archive, extracted = root / 'bundle', root / 'bundle.tar', root / 'extracted'
             with patch.dict(os.environ, env, clear=True):
-                remote_sync.build_bundle(ROOT, bundle, 'opencode-runtime', str(INVENTORY))
+                remote_sync.build_bundle(ROOT, bundle, 'microdragon', str(INVENTORY))
             remote_sync.create_archive(bundle, archive)
             extracted.mkdir()
             subprocess.run(['/usr/bin/tar', '-xf', str(archive), '-C', str(extracted)],
                            check=True, cwd=root, env=env)
             source = root / 'source'
             subprocess.run(['/bin/bash', str(extracted / 'infra/chezmoi/bin/chezmoi-sync'),
-                            '--host', 'opencode-runtime', '--source-dir', str(source)],
+                            '--host', 'microdragon', '--source-dir', str(source)],
                            check=True, cwd=root, env=env, capture_output=True)
-            shutil.copy2(source / 'dot_zshrc', home / '.zshrc')
-            shutil.copy2(source / 'dot_zshenv', home / '.zshenv')
+            for layout in (ZSHRC, ZSHENV):
+                Publisher(home, (source / layout.source).read_bytes(), layout).publish()
             fakebin = root / 'bin'
             fakebin.mkdir()
             git = fakebin / 'git'
@@ -1207,6 +1249,7 @@ sys.settrace(trace)
             repo = root / 'repo'
             manifests = repo / 'infra/chezmoi/manifests'
             manifests.mkdir(parents=True)
+            fixture_activation(manifests)
             selection = {'host_desktop_stack': 'hyprland', 'host_platform_family': 'arch',
                          'host_capabilities': []}
             inventory = fixture_inventory(root, selection)
@@ -1281,6 +1324,7 @@ sys.settrace(trace)
             repo = root / 'repo'
             manifests = repo / 'infra/chezmoi/manifests'
             manifests.mkdir(parents=True)
+            fixture_activation(manifests)
             for relative in remote_sync.REMOTE_COMPONENTS:
                 target = repo / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -1396,6 +1440,7 @@ sys.settrace(trace)
 
     def test_transport_plan_uses_selected_user_and_cleans_staging(self):
         archive_path = None
+        validation_root = None
         temporary_directory = tempfile.TemporaryDirectory
         temporary_root = tempfile.gettempdir()
 
@@ -1414,8 +1459,10 @@ sys.settrace(trace)
                 'host_capabilities': [], 'host_zoom_external': False}))
 
         def run_mock(argv):
-            nonlocal archive_path
+            nonlocal archive_path, validation_root
             if argv[0] == "ansible-playbook":
+                self.assertIsNotNone(validation_root)
+                self.assertEqual(argv[4:], ["--limit", "fixture", "--connection", "ssh"])
                 play, = json.loads(Path(argv[3]).read_text())
                 self.assertTrue(play["become"])
                 self.assertEqual(play["become_user"], "remoteuser")
@@ -1441,6 +1488,7 @@ sys.settrace(trace)
                 self.assertNotIn("mode", extract)
                 archive_path = Path(extract["src"])
                 self.assertTrue(archive_path.is_file())
+                self.assertEqual(archive_path.parent, validation_root)
                 check, preflight, reconcile, apply = [
                     task["ansible.builtin.command"]["argv"] for task in transaction["block"][1:]]
                 stage_root = "{{ dotfiles_remote_stage.path }}"
@@ -1452,12 +1500,22 @@ sys.settrace(trace)
                            "--source", source, "--desktop-stack", "none"]
                 self.assertEqual(preflight, guarded + ["--preflight-only"])
                 self.assertEqual(reconcile, ["bash", stage_root + "/infra/chezmoi/bin/chezmoi-sync",
-                                             "--host", "fixture", "--source-dir", source])
-                self.assertEqual(apply, guarded)
+                                              "--host", "fixture", "--source-dir", source,
+                                              "--print-apply-generation"])
+                register = transaction["block"][-2]["register"]
+                self.assertEqual(register, "dotfiles_source_reconciliation")
+                self.assertEqual(apply, guarded + ["--source-generation", "{{ " + register + ".stdout }}"])
                 cleanup, = transaction["always"]
                 self.assertEqual(cleanup["ansible.builtin.command"]["argv"], [
                     "python3", "-c", remote_sync.CLEANUP_CODE, "{{ dotfiles_remote_stage.path }}"])
                 return subprocess.CompletedProcess(argv, 42)
+            self.assertIsNone(validation_root)
+            source = Path(argv[-1])
+            self.assertTrue(source.is_relative_to(temporary_root))
+            validation_root = source.parent
+            self.assertEqual(argv, [str(validation_root / "repo/infra/chezmoi/bin/chezmoi-sync"),
+                                    "--host", "fixture", "--source-dir",
+                                    str(validation_root / "validation")])
             return subprocess.CompletedProcess(argv, 0)
 
         argv = ["remote-sync.py", "--inventory", "fixture.yml", "--host", "fixture",
@@ -1482,8 +1540,8 @@ sys.settrace(trace)
             build.assert_not_called()
 
     def test_remote_recovery_works_without_desired_payload(self):
-        # Real install/tuple/bundle/engine, with only Ansible's SSH transport
-        # replaced by a fixture-local executor. No actual remote or apply.
+        # Real install/tuple/bundle/engine, with fixture-local SSH transport
+        # and a synthetic account for admission. No actual remote or apply.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             repo, home = root / 'controller', root / 'target-home'
@@ -1500,6 +1558,7 @@ sys.settrace(trace)
             ansible_config.write_text('[defaults]\nretry_files_enabled = False\n')
             manifests = repo / 'infra/chezmoi/manifests'
             manifests.mkdir()
+            fixture_activation(manifests)
             for name in ('git-ssh', 'session-zsh'):
                 (manifests / (name + '.manifest')).touch()
             manifest = manifests / 'devtools-core.manifest'
@@ -1528,6 +1587,8 @@ sys.settrace(trace)
             transport = fakebin / 'ansible-playbook'
             transport.write_text('''#!/usr/bin/python3
 import json, os, pathlib, pwd, subprocess, sys, tarfile, tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 play, = json.loads(pathlib.Path(sys.argv[3]).read_text())
 assert play['hosts'] == 'fixture' and play['become_user'] == 'fixtureuser'
 assert play['pre_tasks'][0]['ansible.builtin.assert']['that'] == ['ansible_play_hosts_all == ["fixture"]']
@@ -1555,9 +1616,24 @@ with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as temporary:
     for item in (check, recover):
         argv = [arg.replace('{{ dotfiles_remote_stage.path }}', str(root))
                 for arg in item['ansible.builtin.command']['argv']]
-        if item is recover:
-            assert argv[2:] == ['--recover-only', '--host', 'fixture', '--source-dir', os.environ['TEST_SOURCE']]
-        subprocess.run(argv, check=True, env={**os.environ, 'HOME': play['environment']['HOME']})
+        if item is check:
+            subprocess.run(argv, check=True)
+            continue
+        home = play['environment']['HOME']
+        assert argv[2:] == ['--recover-only', '--host', 'fixture', '--user', 'fixtureuser',
+                            '--home', home, '--source-dir', os.environ['TEST_SOURCE']]
+        sys.path.insert(0, str(root / 'infra/chezmoi/lib'))
+        import sync_engine
+        admit = sync_engine.admit_recovery
+        def admit_fixture(*args):
+            account = SimpleNamespace(pw_uid=42001, pw_name='fixtureuser', pw_dir=home)
+            with patch.object(os, 'geteuid', return_value=account.pw_uid), patch.object(pwd, 'getpwuid', return_value=account):
+                return admit(*args)
+        with patch.object(sync_engine, 'admit_recovery', side_effect=admit_fixture), patch.object(sys, 'argv', argv[1:]):
+            try:
+                sync_engine.main()
+            except (ValueError, OSError) as error:
+                sys.exit(str(error))
 with open(os.environ['TRANSPORT_CAPTURE'], 'a') as f:
     f.write('recovery only\\n')
 ''')
@@ -1696,6 +1772,7 @@ with open(os.environ['TRANSPORT_CAPTURE'], 'a') as f:
             repo = root / "repo"
             manifests = repo / "infra/chezmoi/manifests"
             manifests.mkdir(parents=True)
+            fixture_activation(manifests)
             (repo / "infra/chezmoi/bin").mkdir()
             (repo / "scripts/lib").mkdir(parents=True)
             for name in ("target-tuple.py",):

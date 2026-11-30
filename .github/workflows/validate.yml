@@ -73,15 +73,10 @@ jobs:
 
           while IFS= read -r -d '' script; do
             scripts+=("$script")
-          done < <(find hosts/ -maxdepth 2 -name setup.sh -type f -print0)
-
-          while IFS= read -r -d '' script; do
-            scripts+=("$script")
           done < <(find infra/ -maxdepth 1 -name '*.sh' -type f -print0)
 
           for script in \
             install \
-            install.sh \
             infra/ansible/run-playbook.sh \
             infra/chezmoi/bin/chezmoi-sync \
             scripts/tools/sync-bin-links \
@@ -117,6 +112,9 @@ jobs:
       - name: Check isolated remote source transport and reconciliation
         run: python3 tests/shell/remote-sync-check.py
 
+      - name: Check checkout ACL normalization and managed bundle parity (no apply)
+        run: python3 -B tests/shell/checkout-acl-check.py
+
       - name: Syntax check full site playbook
         working-directory: infra/ansible
         run: ansible-playbook -i inventory/hosts.yml playbooks/site.yml --syntax-check
@@ -136,6 +134,9 @@ jobs:
         run: |
           ./tests/shell/vendor/bin/bats tests/shell/*.bats
 
+      - name: Check managed desktop source ownership (source-only)
+        run: python3 -B tests/shell/managed-desktop-source-check.py
+
       - name: Check Zsh syntax
         run: |
           zsh -n \
@@ -148,6 +149,17 @@ jobs:
 
       - name: Check battery profile receipt transitions with fake hardware
         run: python3 tests/shell/battery-profile-check.py
+
+      - name: Check desktop owner admission and scoped restart (mocked)
+        run: |
+          python3 -B tests/shell/desktop-outputs-check.py \
+            OutputChecks.test_start_admission_precedes_manager_changes_and_restart_is_scoped \
+            OutputChecks.test_active_enabled_or_queued_fixed_monitor_is_refused_not_adopted \
+            OutputChecks.test_uncertain_creation_never_submits_a_second_monitor \
+            OutputChecks.test_restart_does_not_replace_a_worker_if_stop_is_unconfirmed
+
+      - name: Check managed source generation, marker refusal and guarded apply handoff (no apply)
+        run: python3 -B tests/shell/chezmoi-apply-generation-check.py
 
       - name: Check that live Wayle refresh requires a palette import (mocked)
         run: python3 -B tests/shell/wayle-live-refresh-check.py
@@ -181,103 +193,16 @@ jobs:
           done
           exit "$exit_code"
 
-  validate:
-    name: Legacy System Diagnostics (JSON)
-    runs-on: ubuntu-latest
-    needs: [syntax-check, shell-test-suite]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install runtime dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq jq stow zsh git
-
-      - name: Collect legacy runner findings
-        id: validate
-        run: |
-          stdout="$RUNNER_TEMP/validate-stdout.log"
-          stderr="$RUNNER_TEMP/validate-stderr.log"
-          report="$RUNNER_TEMP/validate.json"
-
-          # Host findings are in the report; a nonzero exit means collection failed.
-          rc=0
-          bash scripts/install/validate.sh --json >"$stdout" 2>"$stderr" || rc=$?
-          if (( rc != 0 )); then
-            echo "::error::validate.sh exited with status $rc; see the validation-results artifact."
-            exit "$rc"
-          fi
-
-          if ! metrics=$(python3 - "$stdout" <<'PY'
-          import json
-          import sys
-
-          def reject_constant(value):
-              raise ValueError(f"Invalid JSON constant: {value}")
-
-          try:
-              with open(sys.argv[1], encoding="utf-8") as stream:
-                  report = json.load(stream, parse_constant=reject_constant)
-          except (OSError, ValueError) as error:
-              sys.exit(str(error))
-
-          if not isinstance(report, dict):
-              sys.exit("Expected a JSON report object")
-          status = report.get("status")
-          counts = [report.get(key) for key in ("passed", "failed", "warnings")]
-          if (status not in ("pass", "warn", "fail")
-                  or any(type(count) is not int or count < 0 for count in counts)
-                  or not isinstance(report.get("results"), list)):
-              sys.exit("Unexpected JSON report fields")
-          print(status, *counts)
-          PY
-          ); then
-            echo "::error::validate.sh did not produce a valid JSON report; see the validation-results artifact."
-            exit 1
-          fi
-          mv -- "$stdout" "$report"
-
-          read -r status passed failed warnings <<<"$metrics"
-
-          echo "status=$status" >> "$GITHUB_OUTPUT"
-          echo "passed=$passed" >> "$GITHUB_OUTPUT"
-          echo "failed=$failed" >> "$GITHUB_OUTPUT"
-          echo "warnings=$warnings" >> "$GITHUB_OUTPUT"
-
-          echo "### Legacy system diagnostics" >> "$GITHUB_STEP_SUMMARY"
-          echo "Findings describe the CI runner, not an installed-host acceptance gate." >> "$GITHUB_STEP_SUMMARY"
-          echo >> "$GITHUB_STEP_SUMMARY"
-          echo "| Metric | Count |" >> "$GITHUB_STEP_SUMMARY"
-          echo "|--------|-------|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Passed | $passed |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Failed | $failed |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Warnings | $warnings |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Reported status | $status |" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload validation results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: validation-results
-          path: |
-            ${{ runner.temp }}/validate.json
-            ${{ runner.temp }}/validate-stdout.log
-            ${{ runner.temp }}/validate-stderr.log
-
   manifest-check:
     name: Validate TOML Manifest
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check manifest dependencies on PATH
+      - name: Check manifest parser on PATH
         run: |
           source scripts/lib/manifest-toml.sh
           yq_bin=$(manifest_yq_resolve_bin) || exit 1
-          if ! command -v jq >/dev/null 2>&1; then
-            echo "ERROR: jq is required on PATH" >&2
-            exit 1
-          fi
           echo "YQ_BIN=$yq_bin" >> "$GITHUB_ENV"
 
       - name: Install Ansible for managed inventory resolution
@@ -312,26 +237,3 @@ jobs:
 
       - name: Check managed package plans for active hosts (no provisioning)
         run: /usr/bin/python3 -B tests/shell/package-plan-export-check.py
-
-  debian-headless-smoke:
-    name: Debian Headless Smoke (${{ matrix.name }})
-    runs-on: ubuntu-latest
-    needs: [syntax-check, manifest-check, pkgsolve]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: debian-bookworm
-            base_image: debian:bookworm-slim
-          - name: ubuntu-24-04
-            base_image: ubuntu:24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build headless smoke container
-        run: |
-          docker build \
-            --progress=plain \
-            --build-arg BASE_IMAGE="${{ matrix.base_image }}" \
-            -f tests/docker/debian-headless/Dockerfile \
-            .

@@ -6,7 +6,9 @@ See the full handoff in the pangolin-vpn checkout:
 
 This covers the intertwined issues: Pangolin VPN client routes/NFS not working on goldendragon + repeated PAM/sudo breakage from fingerprint auth setup.
 
-Key: Use the structure and scripts here (FINGERPRINT.md, scripts/fingerprint/, setup.sh as ref only -- Ansible preferred) for any PAM/fprintd fixes. Do not use ad-hoc or history scripts that mangle /etc/pam.d/sudo.
+Historical references: `docs/FINGERPRINT.md`, `scripts/fingerprint/`, and the
+retired host setup in Git history. GoldenDragon has no supported install
+route. Do not use ad-hoc or historical scripts that modify `/etc/pam.d/sudo`.
 
 After PAM fixed (via proper dotfiles method + pkexec for root), re-run pangolin-vpn recovery.
 

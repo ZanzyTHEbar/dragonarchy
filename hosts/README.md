@@ -12,19 +12,17 @@ Current runtime authority lives in:
 - `infra/ansible/inventory/host_vars/<host>.yml`
 - `infra/ansible/inventory/group_vars/*.yml`
 
-Use `./install --host <hostname>` for managed-host convergence. Use `./infra/validate-parity.sh --host <hostname>` for read-only parity checks.
+Use `./install --host HOST --user USER` for managed-host convergence. Use
+`./infra/validate-parity.sh --host HOST` for read-only source coverage checks.
 
 ## Directory Structure
 
 ```bash
 hosts/
-├── desktop/          # Generic desktop / Hyprland validation profile
-├── dragon/           # AMD desktop workstation
 ├── firedragon/       # ASUS VivoBook AMD laptop
-├── goldendragon/     # Lenovo ThinkPad P16s (Intel/NVIDIA)
-├── headless/         # Generic terminal-only/headless profile
-├── microdragon/      # Debian server profile
-├── opencode-runtime/ # Headless OpenCode container runtime
+├── legacy/
+│   ├── dragon/       # Archived AMD desktop workstation
+│   └── goldendragon/ # Archived Lenovo ThinkPad P16s (Intel/NVIDIA)
 └── shared/           # Shared host resources
 ```
 
@@ -36,16 +34,12 @@ hosts/
 4. Put host-specific user payloads under `hosts/<host>/dotfiles/` only when a chezmoi manifest consumes them explicitly.
 5. Validate with `ansible-inventory` and `./infra/validate-parity.sh --host <host>`.
 
-## Legacy Reference Files
+## Archived Hosts
 
-These files can remain useful for parity analysis and emergency recovery, but they are not runtime authority in the new architecture:
-
-- `hosts/<host>/.traits`
-- `hosts/<host>/.hyprland`
-- `hosts/<host>/HYPRLAND`
-- `hosts/<host>/setup.sh`
-
-Do not add new behavior by teaching scripts to infer state from these files. Add explicit inventory variables, groups, role defaults, or manifest entries instead.
+Archived hosts are not install targets. A file under `hosts/` does not declare
+a capability: use explicit inventory variables, role defaults or manifest
+entries. Older installations are handled manually under separate authorization;
+the repository does not supply an onboarding or conversion path for them.
 
 ## Capability Model
 
@@ -146,7 +140,6 @@ reboot and renewed header admission before convergence can finish.
 System payloads:
 
 - Must be copied, templated, enabled, or validated by an Ansible role.
-- Must not rely on `hosts/<host>/setup.sh` as the active owner.
 
 User payloads:
 
@@ -161,8 +154,8 @@ Runtime-generated files:
 ## Verification
 
 ```bash
-ansible-inventory -i infra/ansible/inventory/hosts.yml --host <hostname>
-./infra/validate-parity.sh --host <hostname>
+ansible-inventory -i infra/ansible/inventory/hosts.yml --host HOST
+./infra/validate-parity.sh --host HOST
 ```
 
 For syntax-only Ansible validation:
@@ -182,4 +175,4 @@ If a managed host receives the wrong behavior, inspect these first:
 3. Role defaults and validation for the role that should own the behavior.
 4. Chezmoi manifests if the issue is user state.
 
-Only use legacy host setup scripts for historical diagnosis or explicit recovery work.
+Consult Git history for retired host setup behavior; use the managed owners above for current configuration.

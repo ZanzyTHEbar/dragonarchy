@@ -1,0 +1,205 @@
+Subject: Reserve the private Elephant socket before starting providers
+Upstream-base: 8f1e21d6efe40b8b3953f95b9574f99f717caf91
+
+Source candidate only; the package role still selects upstream release assets.
+Use a fresh controller-owned namespace for each pair generation. This patch
+does not attest the controller, provider initialization, or terminal state.
+
+--- a/cmd/elephant/elephant.go
++++ b/cmd/elephant/elephant.go
+@@ -8,9 +8,7 @@
+ 	"log/slog"
+ 	"os"
+ 	"os/exec"
+-	"os/signal"
+ 	"path/filepath"
+-	"syscall"
+ 	"time"
+ 
+ 	"github.com/abenz1267/elephant/v2/internal/comm"
+@@ -27,6 +25,11 @@
+ var version string
+ 
+ func main() {
++	socket, err := comm.PrivateSocket(os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("DRAGON_LAUNCHER_SOCKET_DIR"))
++	if err != nil {
++		log.Fatal(err)
++	}
++	client.SetSocketPath(socket)
+ 	cmd := &cli.Command{
+ 		Name:                   "Elephant",
+ 		Usage:                  "Data provider and executor",
+@@ -322,21 +325,13 @@
+ 
+ 			start := time.Now()
+ 
+-			common.LoadGlobalConfig()
++			listener, err := comm.BindPrivate(socket)
++			if err != nil {
++				return err
++			}
++			defer listener.Close()
+ 
+-			signalChan := make(chan os.Signal, 1)
+-			signal.Notify(signalChan,
+-				syscall.SIGHUP,
+-				syscall.SIGINT,
+-				syscall.SIGTERM,
+-				syscall.SIGKILL,
+-				syscall.SIGQUIT, syscall.SIGUSR1)
+-
+-			go func() {
+-				<-signalChan
+-				os.Remove(comm.Socket)
+-				os.Exit(0)
+-			}()
++			common.LoadGlobalConfig()
+ 
+ 			if cmd.Bool("debug") {
+ 				logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+@@ -353,9 +348,7 @@
+ 
+ 			slog.Info("elephant", "startup", time.Since(start))
+ 
+-			comm.StartListen()
+-
+-			return nil
++			return comm.Serve(listener)
+ 		},
+ 	}
+ 
+--- a/internal/comm/comm.go
++++ b/internal/comm/comm.go
+@@ -3,20 +3,19 @@
+ 
+ import (
+ 	"encoding/binary"
++	"fmt"
+ 	"io"
+ 	"log/slog"
+ 	"net"
+ 	"os"
+ 	"path/filepath"
++	"strings"
++	"syscall"
+ 
+ 	"github.com/abenz1267/elephant/v2/internal/comm/handlers"
+ )
+ 
+-// connection id
+-var (
+-	cid    uint32
+-	Socket string
+-)
++var cid uint32
+ 
+ var registry []MessageHandler
+ 
+@@ -35,17 +34,6 @@
+ )
+ 
+ func init() {
+-	rd := os.Getenv("XDG_RUNTIME_DIR")
+-
+-	if rd == "" {
+-		slog.Error("socket", "runtimedir", "XDG_RUNTIME_DIR not set. falling back to /tmp")
+-		Socket = filepath.Join(os.TempDir(), "elephant", "elephant.sock")
+-	} else {
+-		Socket = filepath.Join(rd, "elephant", "elephant.sock")
+-	}
+-
+-	os.MkdirAll(filepath.Dir(Socket), 0o755)
+-
+ 	registry = make([]MessageHandler, 255)
+ 
+ 	registry[QueryRequestHandlerPos] = &handlers.QueryRequest{}
+@@ -55,23 +43,52 @@
+ 	registry[StateRequestHandlerPos] = &handlers.StateRequest{}
+ }
+ 
+-func StartListen() {
+-	os.Remove(Socket)
++// PrivateSocket validates the path supplied by the controller.
++// Wayland, the session bus and provider actions keep the real XDG_RUNTIME_DIR.
++func PrivateSocket(runtime, namespace string) (string, error) {
++	if !filepath.IsAbs(runtime) || filepath.Clean(runtime) != runtime ||
++		!filepath.IsAbs(namespace) || filepath.Clean(namespace) != namespace ||
++		filepath.Dir(namespace) != runtime || !strings.HasPrefix(filepath.Base(namespace), "dragon-launcher-") {
++		return "", fmt.Errorf("a private launcher namespace under XDG_RUNTIME_DIR is required")
++	}
++	for _, dir := range []string{runtime, namespace} {
++		resolved, err := filepath.EvalSymlinks(dir)
++		if err != nil || resolved != dir {
++			return "", fmt.Errorf("launcher runtime directory is missing or redirected: %s", dir)
++		}
++		info, err := os.Lstat(dir)
++		if err != nil {
++			return "", err
++		}
++		owner, ok := info.Sys().(*syscall.Stat_t)
++		if !ok || owner.Uid != uint32(os.Getuid()) || info.Mode() != os.ModeDir|0o700 {
++			return "", fmt.Errorf("launcher runtime directory must be owned by the user with mode 0700: %s", dir)
++		}
++	}
++	return filepath.Join(namespace, "elephant.sock"), nil
++}
+ 
++func BindPrivate(socket string) (*net.UnixListener, error) {
++	// Bind, never unlink. Even a stale-looking socket is not deletion authority.
+ 	l, err := net.ListenUnix("unix", &net.UnixAddr{
+-		Name: Socket,
++		Net: "unix", Name: socket,
+ 	})
+ 	if err != nil {
+-		slog.Error("comm", "socket", err)
++		return nil, fmt.Errorf("bind private Elephant socket: %w", err)
+ 	}
+-	defer l.Close()
++	// A pathname can outlive or cease to name this particular listener.
++	// Leave it untouched on close; replacement uses a new namespace.
++	l.SetUnlinkOnClose(false)
++	return l, nil
++}
+ 
++func Serve(l *net.UnixListener) error {
+ 	slog.Info("comm", "listen", "starting")
+ 
+ 	for {
+ 		conn, err := l.AcceptUnix()
+ 		if err != nil {
+-			slog.Error("comm", "accept", err)
++			return fmt.Errorf("accept private Elephant connection: %w", err)
+ 		}
+ 
+ 		slog.Info("comm", "connection", "new")
+--- a/internal/comm/client/query.go
++++ b/internal/comm/client/query.go
+@@ -8,10 +8,8 @@
+ 	"encoding/json"
+ 	"fmt"
+ 	"io"
+-	"log/slog"
+ 	"net"
+ 	"os"
+-	"path/filepath"
+ 	"strconv"
+ 	"strings"
+ 
+@@ -20,15 +18,8 @@
+ 
+ var socket string
+ 
+-func init() {
+-	rd := os.Getenv("XDG_RUNTIME_DIR")
+-
+-	if rd == "" {
+-		slog.Error("socket", "runtimedir", "XDG_RUNTIME_DIR not set. falling back to /tmp")
+-		socket = filepath.Join(os.TempDir(), "elephant", "elephant.sock")
+-	} else {
+-		socket = filepath.Join(rd, "elephant", "elephant.sock")
+-	}
++func SetSocketPath(path string) {
++	socket = path
+ }
+ 
+ func Query(data string, async, j bool) {

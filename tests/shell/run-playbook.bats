@@ -302,7 +302,7 @@ EOF
 }
 
 @test "rejects a short -l alternate target before playbook execution" {
-  run "${WRAPPER}" playbooks/site.yml --limit microdragon --extra-vars "$REMOTE_TUPLE" -l opencode-runtime
+  run "${WRAPPER}" playbooks/site.yml --limit microdragon --extra-vars "$REMOTE_TUPLE" -l firedragon
   [ "$status" -eq 2 ]
   [[ "$output" == *"Short -l options are unsupported"* ]]
   [[ "$output" != *"ANSIBLE_PLAYBOOK_ARGS"* ]]
@@ -323,7 +323,7 @@ EOF
 }
 
 @test "rejects attached short target-affecting options before playbook execution" {
-  for option in -lopencode-runtime -l=opencode-runtime -uroot -ialternate; do
+  for option in -lfiredragon -l=firedragon -uroot -ialternate; do
     run "${WRAPPER}" playbooks/site.yml --limit microdragon --extra-vars "$REMOTE_TUPLE" "$option"
     [ "$status" -eq 2 ]
     [[ "$output" != *"ANSIBLE_PLAYBOOK_ARGS"* ]]
@@ -347,7 +347,7 @@ EOF
 }
 
 @test "rejects attached reviewed long option aliases before playbook execution" {
-  for option in --lim=opencode-runtime --use=root --inventory-file=alternate --extra-var=ansible_connection=local; do
+  for option in --lim=firedragon --use=root --inventory-file=alternate --extra-var=ansible_connection=local; do
     run "${WRAPPER}" playbooks/site.yml --limit microdragon --extra-vars "$REMOTE_TUPLE" "$option"
     [ "$status" -eq 2 ]
     [[ "$output" == *"Unsupported long option"* ]]

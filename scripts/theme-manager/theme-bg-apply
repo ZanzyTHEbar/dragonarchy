@@ -1,2 +1,6 @@
 #!/bin/sh
+if [ "${1:-}" = --startup ]; then
+    shift
+    exec "$HOME/.local/bin/theme-bootstrap" live background-start "$@"
+fi
 exec "$HOME/.local/bin/theme-bootstrap" live background-apply "$@"

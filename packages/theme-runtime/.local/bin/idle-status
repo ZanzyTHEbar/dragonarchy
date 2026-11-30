@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "$HOME/.local/bin/dragon-session-outputs" idle-status

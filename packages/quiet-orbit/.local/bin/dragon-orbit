@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Named scene control; never starts a fallback or chooses a different shell."""
 import os
+from pathlib import Path
 import sys
 
-commands = {
-    "peek": ["/usr/local/bin/pleamar", "--say", "orbit", "emit", "peek"],
-    "reload": ["systemctl", "--user", "try-restart", "dragon-quiet-orbit.service"],
-}
-if len(sys.argv) != 2 or sys.argv[1] not in commands:
-    sys.exit("usage: dragon-orbit peek|reload")
-command = commands[sys.argv[1]]
-os.execvp(command[0], command)
+usage = "usage: dragon-orbit peek|reload|status (current compositor owner only)"
+if sys.argv[1:] == ["--help"]:
+    print(usage)
+    sys.exit(0)
+if len(sys.argv) != 2 or sys.argv[1] not in ("peek", "reload", "status"):
+    sys.exit(usage)
+controller = Path.home() / ".local/bin/dragon-session-outputs"
+os.execv(controller, [str(controller), "orbit-" + sys.argv[1]])

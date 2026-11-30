@@ -72,12 +72,9 @@ SCRIPT_PAYLOADS = frozenset({
     'scripts/hardware/thermal-profile-cycle',
     'scripts/hardware/battery-monitor',
     'scripts/hardware/power-saving-mode',
-    'scripts/theme-manager/toggle-idle',
-    'scripts/theme-manager/idle-status',
     'scripts/theme-manager/power-menu',
     'scripts/theme-manager/lib/live.py',
     'scripts/theme-manager/lib/wallpaper-utils.sh',
-    'scripts/theme-manager/wallpaper-run',
     'scripts/theme-manager/wallpaper-apply',
     'scripts/theme-manager/wayle-theme-apply',
     'scripts/theme-manager/theme-apply',
@@ -103,8 +100,6 @@ SCRIPT_PAYLOADS = frozenset({
     'scripts/theme-manager/keybindings-menu',
     'scripts/theme-manager/lib/theme-utils.sh',
     'scripts/walker/walker-clipboard',
-    'scripts/walker/restart-walker.sh',
-    'scripts/theme-manager/restart-walker-elephant',
     'scripts/utilities/clipboard-menu',
     'scripts/utilities/clipse-wrapper',
     'scripts/utilities/launch-clipse.sh',
@@ -122,28 +117,15 @@ REMOTE_COMPONENTS = (
     'infra/chezmoi/bin/chezmoi-sync',
     'infra/chezmoi/lib/sync_manifest.py', 'infra/chezmoi/lib/sync_engine.py',
     'infra/chezmoi/lib/host_selection.py', 'infra/chezmoi/lib/guarded_apply.py',
-    'infra/chezmoi/lib/target_exchange.py', 'infra/chezmoi/lib/target_recovery.py',
-    'infra/chezmoi/lib/cutover_plan.py', 'infra/chezmoi/lib/cutover_review.py',
-    'infra/chezmoi/lib/source_recovery.py', 'scripts/lib/target-tuple.py',
-)
-REVIEW_COMPONENTS = (
-    'infra/chezmoi/bin/chezmoi-cutover-plan', 'infra/chezmoi/bin/chezmoi-cutover-review',
-    'infra/chezmoi/bin/chezmoi-source-recovery', 'infra/chezmoi/bin/chezmoi-source-render',
-    'infra/chezmoi/bin/chezmoi-source-candidate', 'infra/chezmoi/bin/chezmoi-source-merge',
-    'infra/chezmoi/bin/chezmoi-source-transition', 'infra/chezmoi/bin/chezmoi-target-recovery',
-    'infra/chezmoi/bin/chezmoi-target-exchange',
-    'infra/chezmoi/lib/review_bundle.py', 'infra/chezmoi/lib/source_render.py',
-    'infra/chezmoi/lib/source_candidate.py', 'infra/chezmoi/lib/source_merge.py',
-    'infra/chezmoi/lib/source_transition.py',
+    'infra/chezmoi/lib/fastfetch_publish.py',
+    'scripts/lib/target-tuple.py',
 )
 
 
-def bundle_paths(repo, manifests, entries, reviewed):
+def bundle_paths(repo, manifests, entries):
     paths = {str(path.relative_to(repo)) for path in manifests}
     paths.update(str(path.relative_to(repo)) for path, _ in entries.values())
     paths.update(REMOTE_COMPONENTS)
-    if reviewed:
-        paths.update(REVIEW_COMPONENTS)
     paths.add('infra/chezmoi/host-selection.json')
     for path in tuple(paths):
         parts = path.split('/')
@@ -151,7 +133,7 @@ def bundle_paths(repo, manifests, entries, reviewed):
     return paths
 
 
-def capture_bundle_inventory(repo, expected, *, allow_receipt=False):
+def capture_bundle_inventory(repo, expected):
     """Inspect exactly the allowlisted names without following bundle links."""
     found = set()
     records = []
@@ -165,8 +147,6 @@ def capture_bundle_inventory(repo, expected, *, allow_receipt=False):
             names = sorted((item.name for item in scan), key=os.fsencode)
         for name in names:
             rel = prefix + '/' + name if prefix else name
-            if allow_receipt and rel == 'infra/chezmoi/review-bundle.json':
-                continue
             require(rel in expected, 'Unknown bundle artifact; retain and inspect')
             before = os.stat(name, dir_fd=fd, follow_symlinks=False)
             item = {'path': rel, 'mode': stat.S_IMODE(before.st_mode)}
@@ -223,12 +203,19 @@ def allowed_source(source, host):
         for size in (16, 24, 32, 48, 64, 96, 128, 192, 256, 512)
     }
     return (source.startswith(('packages/', f'hosts/{host}/dotfiles/')) or
-            source in SCRIPT_PAYLOADS or source in dragon_icons)
+            source in SCRIPT_PAYLOADS or source in dragon_icons or source in {
+                'infra/chezmoi/app-state/opencode-enabled',
+                'infra/chezmoi/app-state/opencode-disabled',
+            })
 
 
 def manifest_records(manifest, host):
+    yield from parse_manifest_records(manifest.read_bytes(), manifest, host)
+
+
+def parse_manifest_records(data, manifest, host):
     # Only literal LF separates records; do not translate or consume CR.
-    for number, line in enumerate(manifest.read_bytes().decode('utf-8', 'surrogateescape').split('\n'), 1):
+    for number, line in enumerate(data.decode('utf-8', 'surrogateescape').split('\n'), 1):
         require('\r' not in line, f'Manifest record contains CR at {manifest}:{number}')
         if not line or line.startswith('#'):
             continue
@@ -288,7 +275,10 @@ def direct(name):
 def prefix(path, entry_kind):
     if entry_kind == 'symlink':
         return 'symlink_'
-    info = path.stat()
+    return regular_or_directory_prefix(path.stat(), entry_kind)
+
+
+def regular_or_directory_prefix(info, entry_kind):
     result = 'private_' if info.st_mode & 0o077 == 0 else ''
     if info.st_mode & 0o222 == 0:
         result += 'readonly_'
@@ -330,12 +320,13 @@ ASSIGNMENT = re.compile(
 JSON_SECRET = re.compile(r'"(' + SECRET_KEY + r')"\s*:\s*"[^${"]+"', re.I | re.ASCII)
 
 
-def safe_entry(path, entry_kind, target, root):
+def safe_entry(path, entry_kind, target, root, *, content=None):
     name = path.name.lower()
     unsafe = any(fnmatch.fnmatchcase(name, pattern) for pattern in UNSAFE_NAMES)
     unsafe |= entry_kind == 'directory' and name in UNSAFE_DIRS
     if entry_kind == 'regular':
-        content = path.read_bytes()
+        if content is None:
+            content = path.read_bytes()
         text = content.decode('latin1')
         unsafe |= bool(PRIVATE_KEY.search(content) or JSON_SECRET.search(text))
         unsafe |= any(ASSIGNMENT.search(line) and not re.search(r'^[^:=]*[:=]\s*\$\{\{', line)

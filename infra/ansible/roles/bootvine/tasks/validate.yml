@@ -2,7 +2,6 @@
 - name: Require an explicitly selected native VT host and supported staging mode
   ansible.builtin.assert:
     that:
-      - inventory_hostname != 'opencode-runtime'
       - "'bootvine' in (host_capabilities | default([]))"
       - target_profile | default('') == 'remote-host'
       - platform_container_policy | default('') == 'forbidden'

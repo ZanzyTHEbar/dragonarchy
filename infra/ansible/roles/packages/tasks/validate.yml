@@ -34,17 +34,25 @@
 - name: Reject unknown capability declarations before package actions
   ansible.builtin.assert:
     that:
-      - host_capabilities | difference((packages_capability_groups.keys() | list) + (dotfiles_group_capability_map.keys() | list) + ['battery', 'apple_keyboard', 'docker']) | length == 0
+      - host_capabilities | difference((packages_capability_groups.keys() | list) + (dotfiles_group_capability_map.keys() | list) + ['battery', 'apple_keyboard']) | length == 0
     fail_msg: >-
       Host '{{ inventory_hostname }}' declares unrecognized capabilities:
-      {{ host_capabilities | difference((packages_capability_groups.keys() | list) + (dotfiles_group_capability_map.keys() | list) + ['battery', 'apple_keyboard', 'docker']) | join(', ') }}.
+      {{ host_capabilities | difference((packages_capability_groups.keys() | list) + (dotfiles_group_capability_map.keys() | list) + ['battery', 'apple_keyboard']) | join(', ') }}.
       No package or role owner has been selected for them.
 
 - name: Reject duplicate manual selectors for inventory-derived package groups
   ansible.builtin.assert:
     that:
       - host_profile_packages | intersect((packages_capability_groups.values() | list) + ['hardware_amd_gpu', 'sddm']) | length == 0
-    fail_msg: "Select optional hardware and display-manager groups through inventory capabilities, GPU stack and display_manager, not host_profile_packages."
+    fail_msg: >-
+      Select derived groups (including native_docker) through inventory
+      capabilities, GPU stack and display_manager, not host_profile_packages.
+
+- name: Restrict Plymouth provisioning to declared Arch desktops
+  ansible.builtin.assert:
+    that: host_platform_family == 'arch' and host_desktop_stack == 'hyprland'
+    fail_msg: "Plymouth has a managed package provider only for declared Arch Hyprland desktops."
+  when: "'plymouth' in host_capabilities"
 
 - name: Reject contradictory hardware selections before package actions
   ansible.builtin.assert:

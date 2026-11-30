@@ -8,8 +8,9 @@ from pathlib import Path
 import shutil
 import sys
 
-from sync_engine import (Transaction, check_sync_lock, require_no_lock_intent,
-                         restore_stage_ownership, source_tree, target_absence_barrier,
+from sync_engine import (Transaction, check_sync_lock, foreign_state_barrier,
+                         require_no_foreign_state, require_no_lock_intent,
+                         restore_stage_ownership, source_tree,
                          verify_retained_source)
 from sync_manifest import require, source_root
 
@@ -21,6 +22,7 @@ def snapshot(source, output):
     require(not target.is_relative_to(root) and not root.is_relative_to(target),
             'Preview and original source paths must not overlap')
     transaction = Transaction(root)
+    require_no_foreign_state(root)
     transaction.validate()
 
     # Never create a lock in the user's home just to preview. If one already
@@ -37,11 +39,10 @@ def snapshot(source, output):
             require(not os.path.lexists(transaction.lock), 'Source transaction lock appeared during preview')
             require_no_lock_intent(root)
         transaction.validate()
-        transaction.check_target_cutover()
         transaction.read()
         if opened is not None:
             check_sync_lock(transaction, opened.fileno())
-            target_absence_barrier(root, opened.fileno())
+            foreign_state_barrier(root, opened.fileno())
         require(transaction.status in ('absent', 'complete'),
                 'Source transaction requires recovery before preview')
         require(not transaction.stage.exists() and not transaction.backup.exists(),
@@ -61,8 +62,7 @@ def snapshot(source, output):
             shutil.copyfile(transaction.state, Path(str(target) + '.chezmoi-sync-state'))
         if opened is None:
             transaction.validate()
-            transaction.check_cutover()
-            transaction.check_target_cutover()
+            require_no_foreign_state(root)
             require_no_lock_intent(root)
             require(not os.path.lexists(transaction.lock) and not transaction.state.exists()
                     and not transaction.stage.exists() and not transaction.backup.exists(),

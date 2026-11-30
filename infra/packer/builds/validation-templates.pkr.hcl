@@ -49,7 +49,10 @@ build {
       "PACKER_SSH_USERNAME=${var.ssh_username}",
     ]
     execute_command = "chmod +x '{{ .Path }}' && sudo -E bash '{{ .Path }}'"
-    script          = "./scripts/bootstrap-arch-graphical-validation.sh"
+    scripts = [
+      "./scripts/bootstrap-arch-validation.sh",
+      "./scripts/bootstrap-arch-graphical-validation.sh",
+    ]
   }
 
   provisioner "shell" {

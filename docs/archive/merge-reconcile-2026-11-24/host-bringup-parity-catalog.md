@@ -11,9 +11,9 @@ history retains the original. No native qualification is implied.
 
 ## Current-scope amendment — 2026-10-18 (authoritative)
 
-- Active Ansible inventory membership is exactly `firedragon`, `microdragon`,
-  `opencode-runtime`, and `ubuntu-mobile-dev`, as declared in
-  `infra/ansible/inventory/hosts.yml`. Active payload naming stays `hosts/<host>/`.
+- The incumbent acceptance hosts are `firedragon`, `microdragon`, and
+  `ubuntu-mobile-dev`. `dev-vm` is a separate inventory profile. Active payload
+  naming stays `hosts/<host>/`.
 - `dragon` and `goldendragon` are **archived, not active targets**. Keep their
   payloads in `hosts/legacy/{dragon,goldendragon}/`; their archived `host_vars.yml`
   files are outside the automatically loaded `inventory/host_vars/` tree.
@@ -49,8 +49,8 @@ this catalog is its human-facing reconciliation.
 ## Historical r2 baseline boundary
 
 - The historical catalog modeled four hosts (`dragon`, `firedragon`,
-  `goldendragon`, `microdragon`). The r2 snapshot contained six, adding
-  `opencode-runtime` and `ubuntu-mobile-dev`; all six historical rows are below.
+  `goldendragon`, `microdragon`). The retained r2 rows below also include
+  `ubuntu-mobile-dev`.
 - `AUDIT.md` remains immutable. Its recorded SHA-256 is checked by the leaf
   test. Corrections and current observations belong in the contract baseline,
   not in the audit.
@@ -91,13 +91,12 @@ That means most parity analysis is:
 
 ## Historical r2 host scope (superseded above)
 
-Inventory hosts recorded in the historical r2 snapshot:
+Inventory hosts retained in this copy of the historical r2 snapshot:
 
 - `dragon`
 - `firedragon`
 - `goldendragon`
 - `microdragon`
-- `opencode-runtime`
 - `ubuntu-mobile-dev`
 
 ## Historical r2 new-architecture host mapping
@@ -125,13 +124,6 @@ Inventory hosts recorded in the historical r2 snapshot:
 - groups: `debian`, `server`
 - host vars: `infra/ansible/inventory/host_vars/microdragon.yml`
 - capabilities: none listed
-
-### `opencode-runtime`
-
-- groups: `debian`, `server`
-- host vars: `infra/ansible/inventory/host_vars/opencode-runtime.yml`
-- capabilities: explicit local-connection runtime targeting; no host
-  capability list is selected in the current inventory
 
 ### `ubuntu-mobile-dev`
 
@@ -729,21 +721,8 @@ Chezmoi:
 
 ## Inventory extensions
 
-The two inventory hosts that were absent from the historical four-host
-catalog are baseline rows, not silent approvals:
-
-### `opencode-runtime`
-
-- source: `hosts/opencode-runtime/setup.sh`, `hosts/opencode-runtime/.traits`
-- current selectors: `debian`, `server`, `ansible_connection: local`,
-  `managed_users: coder`
-- proposed producer: `infra/ansible/playbooks/site.yml` with an explicit
-  local-runtime target contract
-- proposed writer: Ansible system state; chezmoi only after target binding
-- proposed verifier: `leaf-1.6.7`, then `leaf-1.7.5`
-- recovery owner: opencode-runtime operator with local container/host recovery
-- pending decision: **PENDING — leaf-1.1.2** must confirm release,
-  architecture, target, user and home binding
+The retained inventory extension below was absent from the historical
+four-host catalog. Its baseline row is not an approval.
 
 ### `ubuntu-mobile-dev`
 
@@ -774,7 +753,6 @@ proposed ownership tuple does not apply.
 | `firedragon` | `baseline-system`, `platform-arch`, `profile-desktop`, `profile-laptop`, `desktop-hyprland`, `desktop-sddm`, `desktop-session-stack`, `desktop-audio-services`, `desktop-visual-integration`, `package-core-cli`, `package-development`, `package-host`, `package-fonts`, `package-aur`, `package-vendor`, `package-runtimes`, `optional-gui`, `optional-sharing`, `optional-creative`, `optional-gaming`, `optional-input`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `gpu-amd`, `hardware-asus`, `power-tlp`, `power-hibernation`, `network-resolved`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `sddm-ownership`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `generated-state`, `theme-runtime`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml plus the capability-specific producer in capabilities` | `Ansible system writer plus selected chezmoi/runtime writers after decisions` | `leaf-1.6.4 qualification and leaf-1.7.2 cutover evidence` | `firedragon cutover operator with physical/console recovery` | `leaf-1.1.2` |
 | `goldendragon` | `baseline-system`, `platform-arch`, `profile-desktop`, `profile-laptop`, `desktop-hyprland`, `desktop-sddm`, `desktop-session-stack`, `desktop-audio-services`, `desktop-visual-integration`, `package-core-cli`, `package-development`, `package-host`, `package-fonts`, `package-aur`, `package-vendor`, `package-runtimes`, `optional-gui`, `optional-sharing`, `optional-creative`, `optional-gaming`, `optional-input`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `user-host-watchdog`, `gpu-intel`, `gpu-nvidia`, `hardware-v4l2loopback`, `power-tlp`, `power-sleep`, `power-acpi`, `auth-fingerprint`, `network-resolved`, `network-iwd`, `network-networkmanager`, `network-fortinet`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `sddm-ownership`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `generated-state`, `theme-runtime`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml plus the capability-specific producer in capabilities` | `Ansible system writer plus selected chezmoi/runtime writers after decisions` | `leaf-1.6.5 qualification and leaf-1.7.3 cutover evidence` | `goldendragon cutover operator with physical/console recovery` | `leaf-1.1.2` |
 | `microdragon` | `baseline-system`, `platform-debian`, `profile-server`, `package-core-cli`, `package-runtimes`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml plus the capability-specific producer in capabilities` | `Ansible server writer plus selected chezmoi/runtime writers after decisions` | `leaf-1.6.6 qualification and leaf-1.7.4 cutover evidence` | `microdragon cutover operator with console recovery` | `leaf-1.1.2` |
-| `opencode-runtime` | `baseline-system`, `platform-debian`, `profile-server`, `package-core-cli`, `package-runtimes`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml with explicit local-runtime target binding` | `Ansible local-runtime writer plus chezmoi only after target resolution` | `leaf-1.6.7 qualification and leaf-1.7.5 cutover evidence` | `opencode-runtime operator with local container/host recovery` | `leaf-1.1.2` |
 | `ubuntu-mobile-dev` | `baseline-system`, `platform-debian`, `profile-desktop`, `desktop-hyprland`, `desktop-sddm`, `desktop-session-stack`, `desktop-audio-services`, `desktop-visual-integration`, `package-core-cli`, `package-development`, `package-fonts`, `package-runtimes`, `optional-gui`, `optional-sharing`, `optional-creative`, `optional-gaming`, `optional-input`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `sddm-ownership`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `generated-state`, `theme-runtime`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `infra/ansible/playbooks/site.yml plus Ubuntu-specific package/session providers` | `Ansible system writer plus selected chezmoi/runtime writers after decisions` | `leaf-1.6.8 qualification and leaf-1.7.6 cutover evidence` | `ubuntu-mobile-dev operator with physical/console recovery` | `leaf-1.1.2` |
 | `generic-desktop` | `generic-desktop`, `profile-desktop`, `desktop-hyprland`, `desktop-sddm`, `desktop-session-stack`, `desktop-audio-services`, `desktop-visual-integration`, `package-core-cli`, `package-fonts`, `package-aur`, `package-vendor`, `optional-gui`, `optional-sharing`, `optional-creative`, `optional-gaming`, `optional-input`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `sddm-ownership`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `generated-state`, `theme-runtime`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `leaf-1.1.4-selected generic desktop composition` | `install-selected Ansible/chezmoi composition` | `leaf-1.7.14 generic desktop final acceptance` | `generic desktop maintainer with disposable recovery procedure` | `leaf-1.1.4` |
 | `generic-headless` | `generic-headless`, `profile-server`, `package-core-cli`, `package-runtimes`, `user-static`, `user-devtools`, `user-git-ssh`, `user-zsh`, `boot-plymouth`, `boot-parameters`, `firewall-polkit`, `source-encoding`, `source-sync`, `source-target`, `source-migration`, `source-cutover`, `secrets`, `pkgsolve`, `validation-ci`, `validation-idempotency` | `leaf-1.1.4-selected generic headless composition` | `install-selected Ansible composition` | `leaf-1.7.15 generic headless final acceptance` | `generic headless maintainer with disposable recovery procedure` | `leaf-1.1.4` |
@@ -792,7 +770,6 @@ table cross-checks that historical snapshot, not current inventory membership.
 | `legacy-host-firedragon` | source | `hosts/firedragon/**` | `leaf-1.1.6` |
 | `legacy-host-goldendragon` | source | `hosts/goldendragon/**` | `leaf-1.1.6` |
 | `legacy-host-microdragon` | source | `hosts/microdragon/setup.sh` | `leaf-1.1.6` |
-| `legacy-host-opencode-runtime` | platform | `hosts/opencode-runtime/setup.sh`, `hosts/opencode-runtime/.traits` | `leaf-1.1.2` |
 | `legacy-host-ubuntu-mobile-dev` | platform | `hosts/ubuntu-mobile-dev/**` *(intentionally missing in this checkout)* | `leaf-1.1.2` |
 | `generic-profile-sources` | generic | `hosts/desktop/**`, `hosts/headless/**` | `leaf-1.1.4` |
 | `package-manifest` | package | `scripts/install/deps.manifest.toml`, `scripts/install/export-package-plan.sh`, `scripts/install/install-deps.sh` | `leaf-1.1.5` |

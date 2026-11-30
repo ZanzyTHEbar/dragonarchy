@@ -1,0 +1,299 @@
+#!/usr/bin/python3 -I
+"""Guard and use the developer VM's native caches without changing login defaults."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+
+USER = "ubuntu"
+UID = GID = 1000
+HOME = Path("/home/ubuntu")
+WORKSPACES = Path("/workspaces")
+CACHE = WORKSPACES / ".dev-cache"
+IDENTITY = Path("/etc/dev-vm-storage.json")
+CHECKER = Path("/usr/local/bin/dev-vm-storage-check")
+COREPACK = Path("/usr/local/lib/dragonarchy-dev-vm-corepack-0.36.0/package/dist/corepack.js")
+SYSTEM_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+PNPM_PIN = re.compile(r"pnpm@(9|10)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+                      r"(?:\+sha(?:224\.[0-9a-f]{56}|256\.[0-9a-f]{64}|384\.[0-9a-f]{96}|512\.[0-9a-f]{128}))?")
+FICLONE = 0x40049409  # Linux _IOW(0x94, 9, int)
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def protected_file(path, mode):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0
+            and stat.S_IMODE(info.st_mode) == mode and info.st_nlink == 1
+            and path.resolve(strict=True) == path,
+            f"expected a root-owned regular file at {path} with mode {mode:04o}")
+
+
+def identity(path):
+    protected_file(path, 0o644)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    require(isinstance(data, dict) and data.keys() == {"workspace_uuid", "uid", "gid"}
+            and type(data["uid"]) is int and type(data["gid"]) is int
+            and (data["uid"], data["gid"]) == (UID, GID)
+            and isinstance(data["workspace_uuid"], str) and UUID.fullmatch(data["workspace_uuid"])
+            and data["workspace_uuid"] != "00000000-0000-0000-0000-000000000000",
+            f"invalid storage identity at {path}; provision the definitive dev-vm storage first")
+    return data["workspace_uuid"]
+
+
+def storage_guard(mode, *, preflight=False):
+    account = pwd.getpwnam(USER)
+    require((account.pw_uid, account.pw_gid, account.pw_dir) == (UID, GID, str(HOME)),
+            f"expected {USER} with UID:GID {UID}:{GID} and home {HOME}")
+    if preflight:
+        require(os.geteuid() == 0, "installation preflight requires root")
+        argv = ["/usr/sbin/runuser", "-u", USER, "--"]
+    else:
+        require((os.geteuid(), os.getegid(), os.environ.get("HOME")) == (UID, GID, str(HOME)),
+                f"run as {USER} with the account's real login home (not with sudo)")
+        argv = []
+    uuid = identity(IDENTITY)
+    protected_file(CHECKER, 0o755)
+    return [*argv, str(CHECKER), mode, uuid, str(UID), str(GID)]
+
+
+def cache_root(*, preflight=False):
+    # Require the checker that knows the managed ccache policy at installation.
+    result = subprocess.run(
+        storage_guard("ccache" if preflight else "cache", preflight=preflight),
+        env=SYSTEM_ENV, stdout=subprocess.PIPE, text=True, check=False,
+    )
+    require(result.returncode == 0 and result.stdout == f"{CACHE}\n",
+            "storage checker did not confirm the approved developer cache mount; no fallback")
+    private_dir(CACHE)
+    return CACHE
+
+
+def private_dir(path, *, create=False, device=None):
+    if create:
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and (info.st_uid, info.st_gid) == (UID, GID)
+            and stat.S_IMODE(info.st_mode) == 0o700
+            and (device is None or info.st_dev == device),
+            f"preserving unsafe cache path {path}; expected a private directory on the approved mount")
+    return info
+
+
+def cache_child(parent, name):
+    path = parent / name
+    private_dir(path, create=True, device=parent.stat().st_dev)
+    return path
+
+
+def default_cache(env, variable, root, name):
+    if variable in env:
+        require(env[variable], f"unset empty {variable} or specify a nonempty override")
+    else:
+        env[variable] = str(cache_child(root, name))
+
+
+def cargo_home(env):
+    default = HOME / ".cargo"
+    selection = Path(env.get("CARGO_HOME") or default).absolute()
+    require(".." not in selection.parts and selection != HOME and selection != WORKSPACES
+            and not selection.is_relative_to(CACHE), "unsafe CARGO_HOME")
+    require(selection.resolve() == selection, "CARGO_HOME must not traverse symlinks")
+    # Do not create a custom hierarchy, or use another account's/shared state.
+    if selection == default:
+        try:
+            selection.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+    for path in (selection, *selection.parents):
+        info = path.lstat()
+        require(stat.S_ISDIR(info.st_mode) and not info.st_mode & 0o022
+                and info.st_uid in ({UID} if path == selection else {0, UID}),
+                f"preserving unsafe CARGO_HOME path {path}")
+    return selection
+
+
+def cargo_links(root, home, *, migrate=False):
+    fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        # Serializes our setup only; an explicit migration requires raw Cargo to be idle too.
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        info = os.fstat(fd)
+        key = hashlib.sha256(os.fsencode(home) + b"\0" + str(info.st_ino).encode()).hexdigest()
+        dest = root / "cargo" / key
+        missing, legacy = [], []
+        for name in ("registry", "git"):
+            path = home / name
+            try:
+                current = path.lstat()
+            except FileNotFoundError:
+                missing.append(name)
+                continue
+            if stat.S_ISLNK(current.st_mode):
+                require(current.st_uid == UID and os.readlink(path) == str(dest / name),
+                        f"preserving unknown Cargo link {path}")
+            else:
+                require(stat.S_ISDIR(current.st_mode) and current.st_uid == UID
+                        and not current.st_mode & 0o022 and current.st_dev == info.st_dev,
+                        f"preserving unsafe Cargo state at {path}")
+                legacy.append(name)
+        require(not legacy or migrate,
+                f"existing Cargo cache in {home}; stop Cargo jobs and use cargo-adopt --cargo-idle")
+        dest = cache_child(cache_child(root, "cargo"), key)
+        for name in ("registry", "git"):
+            cache_child(dest, name)
+
+        if legacy:
+            # Keep the originals on the same filesystem; no recursive copying or deleting.
+            backup = Path(tempfile.mkdtemp(prefix=".dragonarchy-cache-backup-", dir=home))
+            print(f"Saving legacy Cargo cache directories to {backup}", file=sys.stderr, flush=True)
+            for name in legacy:
+                subprocess.run(["/usr/bin/mv", "--no-clobber", "--no-target-directory", "--",
+                                str(home / name), str(backup / name)], env=SYSTEM_ENV, check=True)
+                require(not os.path.lexists(home / name),
+                        f"Cargo backup did not move {home / name}; inspect {backup}")
+        for name in missing + legacy:
+            # symlink() never replaces an entry that appeared since validation.
+            os.symlink(dest / name, name, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
+def project_file(path):
+    require(stat.S_ISREG(path.lstat().st_mode), f"expected a regular project file: {path}")
+    return path
+
+
+def check_reflink(store, output):
+    # pnpm may skip optional imports; independently fail on an unsupported filesystem.
+    try:
+        with tempfile.TemporaryFile(dir=store) as src, tempfile.TemporaryFile(dir=output) as dst:
+            src.write(b"dragonarchy reflink probe\n")
+            src.flush()
+            fcntl.ioctl(dst.fileno(), FICLONE, src.fileno())
+    except OSError as error:
+        raise ValueError(f"strict pnpm clone from {store} to {output} is unavailable: {error}") from error
+
+
+def pnpm_command(root, env, args):
+    project = Path.cwd()
+    require(WORKSPACES in project.parents and CACHE not in (project, *project.parents),
+            f"run from the project/workspace root under {WORKSPACES}, outside the cache")
+    require(not any(os.path.lexists(p / "pnpm-workspace.yaml") for p in project.parents),
+            "run from the pnpm workspace root, not from a member")
+    project_file(project / "pnpm-lock.yaml")
+    manifest = json.loads(project_file(project / "package.json").read_text(encoding="utf-8"))
+    pin = manifest.get("packageManager") if isinstance(manifest, dict) else None
+    match = PNPM_PIN.fullmatch(pin) if isinstance(pin, str) else None
+    require(match, "package.json must declare an exact pnpm 9.x or 10.x packageManager version (strict clone)")
+    output = project
+    for path in (project / "node_modules", project / "node_modules/.pnpm"):
+        if os.path.lexists(path):
+            require(stat.S_ISDIR(path.lstat().st_mode) and path.stat().st_dev == project.stat().st_dev,
+                    f"preserving redirected project output at {path}")
+            output = path
+    require(COREPACK.is_file(), "the dev-vm Corepack provider is missing; run the managed update")
+    store = cache_child(root, "pnpm-store")
+    check_reflink(store, output)
+    default_cache(env, "COREPACK_HOME", root, "corepack")
+    env.update(COREPACK_DEFAULT_TO_LATEST="0", COREPACK_ENABLE_AUTO_PIN="0",
+               COREPACK_ENABLE_UNSAFE_CUSTOM_URLS="0", COREPACK_ENV_FILE="0",
+               COREPACK_ENABLE_PROJECT_SPEC="1", COREPACK_ENABLE_STRICT="1")
+    if args.offline:
+        env["COREPACK_ENABLE_NETWORK"] = "0"
+    options = [
+        f"--store-dir={store}", f"--cache-dir={cache_child(root, 'pnpm-metadata')}",
+        "--package-import-method=clone", "--lockfile-dir=.",
+        "--modules-dir=node_modules", "--virtual-store-dir=node_modules/.pnpm",
+        "--no-global", "--lockfile", "--frozen-lockfile", "--verify-store-integrity",
+        "--no-side-effects-cache", "--no-side-effects-cache-readonly",
+        "--no-use-store-server", "--no-use-running-store-server", "--config.update-notifier=false",
+    ]
+    if match[1] == "10":
+        options.append("--config.enable-global-virtual-store=false")
+    if args.offline:
+        options.append("--offline")
+    if args.ignore_scripts:
+        options.append("--ignore-scripts")
+    return ["node", str(COREPACK), pin, "install", *options]
+
+
+def command(args, root, env):
+    mode = args.mode
+    if mode == "pnpm":
+        return pnpm_command(root, env, args)
+    if mode in {"cargo", "cargo-adopt"}:
+        cargo_links(root, cargo_home(env), migrate=mode == "cargo-adopt")
+    elif mode == "go":
+        default_cache(env, "GOMODCACHE", root, "go-mod")
+        default_cache(env, "GOCACHE", root, "go-build")
+    elif mode == "bun":
+        default_cache(env, "BUN_INSTALL_CACHE_DIR", root, "bun")
+    elif mode == "uv":
+        default_cache(env, "UV_CACHE_DIR", root, "uv")
+    if mode == "cargo-adopt":
+        return None
+    return [mode, *args.argv]
+
+
+def exec_ccache(args):
+    argv = args.argv
+    if args.mode == "ccache-run":
+        require(argv and not argv[0].startswith("-"), "ccache-run requires a command")
+    else:
+        argv = ["ccache", *argv]
+    os.execve(CHECKER, [*storage_guard("ccache"), "--", *argv], os.environ)
+
+
+def main():
+    if sys.argv[1:] == ["--preflight"]:
+        cache_root(preflight=True)
+        return
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="mode", required=True)
+    for name in ("bun", "go", "cargo", "ccache", "ccache-run", "uv"):
+        sub.add_parser(name, add_help=False).add_argument("argv", nargs=argparse.REMAINDER)
+    pnpm = sub.add_parser("pnpm", help="strict, frozen-lockfile install of the project's pinned pnpm")
+    pnpm.add_argument("--offline", action="store_true")
+    pnpm.add_argument("--ignore-scripts", action="store_true")
+    sub.add_parser("cargo-adopt", help="back up old registry/git directories and start a fresh cache"
+                   ).add_argument("--cargo-idle", action="store_true", required=True)
+    # Native command flags (e.g. `ccache --show-stats`, `go -C …`) belong to the child.
+    if len(sys.argv) > 1 and sys.argv[1] in {"bun", "go", "cargo", "ccache", "ccache-run", "uv"}:
+        args = argparse.Namespace(mode=sys.argv[1], argv=sys.argv[2:])
+    else:
+        args = parser.parse_args()
+    if args.mode in {"ccache", "ccache-run"}:
+        return exec_ccache(args)
+    root = cache_root()
+    env = os.environ.copy()
+    argv = command(args, root, env)
+    if argv:
+        program = shutil.which(argv[0])
+        require(program, f"command not found: {argv[0]}")
+        os.execve(program, argv, env)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(f"dragonarchy-cache: {error}")

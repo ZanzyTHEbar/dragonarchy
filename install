@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# install — Managed host convergence and read-only cutover planning
+# install — Managed host convergence
 #
 # Usage: ./install --host <hostname> --user <username> [target options]
 #
@@ -8,8 +8,6 @@
 #   1. System state via Ansible (packages, services, hardware config)
 #   2. User state via chezmoi (dotfiles, shell config, applications)
 #
-# Existing-home convergence requires reviewed ownership and recovery authority.
-
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -48,9 +46,6 @@ USER_ONLY=false
 DRY_RUN=false
 UPDATE=false
 RECOVER_USER_SOURCE=false
-CUTOVER_PLAN=false
-OFFLINE_LOCAL_INSPECTION=false
-CUTOVER_INVENTORY=""
 
 # ---------------------------------------------------------------------------
 # Argument parsing
@@ -75,12 +70,7 @@ Options:
     --system-only      Apply only Ansible system state
     --user-only        Apply only chezmoi user state
     --recover-user-source
-                        Recover an interrupted remote source transaction only
-    --cutover-plan      Emit read-only existing-home cutover JSON; never apply
-    --cutover-inventory <file>
-                        Explicit offline ansible-inventory --list JSON for plan
-    --offline-local-inspection
-                        Assert this local filesystem is the selected remote host
+                        Recover only a managed source transaction (remote-host SSH)
     --dry-run          Show what would change without applying
     -h, --help         Show this help
 
@@ -159,21 +149,6 @@ while [[ $# -gt 0 ]]; do
             RECOVER_USER_SOURCE=true
             shift
             ;;
-        --cutover-plan)
-            CUTOVER_PLAN=true
-            shift
-            ;;
-        --offline-local-inspection)
-            OFFLINE_LOCAL_INSPECTION=true
-            shift
-            ;;
-        --cutover-inventory)
-            if [[ $# -lt 2 || -z "${2}" || "${2}" == -* ]]; then
-                log_fatal "--cutover-inventory requires an offline inventory JSON path."
-            fi
-            CUTOVER_INVENTORY="$2"
-            shift 2
-            ;;
         --dry-run)
             DRY_RUN=true
             shift
@@ -189,25 +164,6 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
-
-# Separate inspection API: resolve the exact inventory tuple before ordinary
-# dependency checks, source sync, preview staging, or provisioning. No SSH route.
-if [[ "${CUTOVER_PLAN}" == true ]]; then
-    if [[ "${SYSTEM_ONLY}" == true || "${UPDATE}" == true || "${DRY_RUN}" == true || "${RECOVER_USER_SOURCE}" == true ]]; then
-        log_fatal "--cutover-plan cannot be combined with system/update/dry-run/recovery modes."
-    fi
-    [[ -n "${CUTOVER_INVENTORY}" ]] || log_fatal "--cutover-plan requires --cutover-inventory; the planner never launches Ansible or SSH."
-    plan_args=(--inventory-json "${CUTOVER_INVENTORY}" --host "${HOST_NAME}" --user "${TARGET_USER}")
-    [[ -z "${TARGET_PROFILE}" ]] || plan_args+=(--target "${TARGET_PROFILE}")
-    [[ -z "${TARGET_CONNECTION}" ]] || plan_args+=(--connection "${TARGET_CONNECTION}")
-    [[ -z "${TARGET_HOME}" ]] || plan_args+=(--home "${TARGET_HOME}")
-    [[ -z "${TARGET_SOURCE}" ]] || plan_args+=(--source-dir "${TARGET_SOURCE}")
-    [[ "${OFFLINE_LOCAL_INSPECTION}" != true ]] || plan_args+=(--offline-local-inspection)
-    exec python3 -B "${REPO_ROOT}/infra/chezmoi/lib/cutover_plan.py" "${plan_args[@]}"
-fi
-if [[ "${OFFLINE_LOCAL_INSPECTION}" == true || -n "${CUTOVER_INVENTORY}" ]]; then
-    log_fatal "--offline-local-inspection and --cutover-inventory are only valid with --cutover-plan."
-fi
 
 # ---------------------------------------------------------------------------
 # Host detection
@@ -324,12 +280,6 @@ resolve_target_tuple() {
             log_fatal "Target profile '${TARGET_PROFILE}' and connection '${TARGET_CONNECTION}' are inconsistent."
             ;;
     esac
-    if [[ "${HOST_NAME}" == opencode-runtime && ( "${TARGET_PROFILE}" != container || "${TARGET_CONNECTION}" != local ) ]]; then
-        log_fatal "opencode-runtime is a forced local container target."
-    fi
-    if [[ "${HOST_NAME}" != opencode-runtime && "${TARGET_PROFILE}" == container ]]; then
-        log_fatal "Only opencode-runtime may use the container target profile."
-    fi
 
     if [[ -n "${TARGET_HOME}" && "${TARGET_HOME}" != "${inventory_home}" ]]; then
         log_fatal "Target home '${TARGET_HOME}' does not match inventory home '${inventory_home}'."
@@ -542,7 +492,7 @@ apply_user_state() {
         )
         log_success "User state previewed"
     else
-        local desktop_stack zoom_external
+        local desktop_stack zoom_external source_generation
         desktop_stack="$(INVENTORY_JSON="${INVENTORY_JSON}" python3 -c 'import json, os; print(json.loads(os.environ["INVENTORY_JSON"])["host_desktop_stack"])')"
         zoom_external="$(INVENTORY_JSON="${INVENTORY_JSON}" python3 -c 'import json, os; print(json.loads(os.environ["INVENTORY_JSON"]).get("host_zoom_external", False))')"
         local -a apply_args=(--user "${TARGET_USER}" --home "${TARGET_HOME}" --source "${chezmoi_source}" --desktop-stack "${desktop_stack}")
@@ -550,12 +500,14 @@ apply_user_state() {
         python3 -B "${REPO_ROOT}/infra/chezmoi/lib/guarded_apply.py" "${apply_args[@]}" --preflight-only
         # Sync manifest-declared dotfiles into chezmoi source
         log_info "Syncing dotfiles from repo to chezmoi source..."
-        INVENTORY_JSON="${INVENTORY_JSON}" "${CHEZMOI_SYNC_COMMAND}" \
+        source_generation="$(INVENTORY_JSON="${INVENTORY_JSON}" "${CHEZMOI_SYNC_COMMAND}" \
             --host "${HOST_NAME}" \
-            --source-dir "${chezmoi_source}"
+            --source-dir "${chezmoi_source}" \
+            --print-apply-generation)"
 
         log_info "Applying chezmoi state under the source lock..."
-        python3 -B "${REPO_ROOT}/infra/chezmoi/lib/guarded_apply.py" "${apply_args[@]}"
+        python3 -B "${REPO_ROOT}/infra/chezmoi/lib/guarded_apply.py" "${apply_args[@]}" \
+            --source-generation "${source_generation}"
         log_success "User state applied"
     fi
 }

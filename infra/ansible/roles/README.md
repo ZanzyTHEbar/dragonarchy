@@ -74,7 +74,7 @@ them for inspection rather than removing them automatically.
 Even a complete anchored helper does **not** authorize a repeat managed
 package transaction or Debian upgrade: both currently refuse before package
 actions until native-package collision and recovery policy is established.
-This includes `microdragon`, `opencode-runtime`, and `ubuntu-mobile-dev`;
+This includes `microdragon` and `ubuntu-mobile-dev`;
 Arch's native Git helper is unchanged. The build assumes trusted root, stable
 mounts and account lookup, and no concurrent process using the dedicated build
 UID. This source implementation has not been runtime or crash qualified.

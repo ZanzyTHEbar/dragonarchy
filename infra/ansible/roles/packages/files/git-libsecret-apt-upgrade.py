@@ -242,7 +242,7 @@ def dpkg_state_file(name, required=True):
     return os.fdopen(fd, "r", encoding="utf-8")
 
 
-def require_fresh_dependency(name):
+def require_fresh_package(name):
     # A version-2 old-version field does not prove absence of residual dpkg
     # state. Do not attempt to predict obsolete-file removal on an upgrade.
     import apt_pkg
@@ -255,14 +255,14 @@ def require_fresh_dependency(name):
                 continue
             if (not re.fullmatch(r"(?:unknown|install|hold|deinstall|purge) ok not-installed",
                                  section["Status"]) or "Conffiles" in section):
-                raise ValueError(f"dependency {name} has installed or residual dpkg state")
+                raise ValueError(f"package {name} has installed or residual dpkg state")
     directory = "/var/lib/dpkg/info"
     info = os.lstat(directory)
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022):
         raise ValueError("unsafe dpkg information directory")
     prefix = re.compile(r"^" + re.escape(name) + r"(?::[A-Za-z0-9-]+)?\.")
     if any(prefix.match(item) for item in os.listdir(directory)):
-        raise ValueError(f"dependency {name} has residual dpkg information")
+        raise ValueError(f"package {name} has residual dpkg information")
 
 
 def require_clean_dpkg_updates():
@@ -598,7 +598,7 @@ def check_transaction(witness=None, helper=None, fresh=False):
             break
     else:
         raise ValueError("incomplete APT hook configuration")
-    if fresh:
+    if fresh or helper is not None:
         require_clean_dpkg_updates()
     vivaldi_unpack = False
     helper_unpack = False
@@ -635,7 +635,7 @@ def check_transaction(witness=None, helper=None, fresh=False):
                     else:
                         if fields[1:3] != ["-", "<"]:
                             raise ValueError("ambiguous dependency unpack action")
-                        require_fresh_dependency(fields[0])
+                        require_fresh_package(fields[0])
                     entries, binding = inspect_dependency(fields[4], fields[0], fields[3], installed)
                     if installed:
                         retained = {path for path, kind, _, _, _, _ in entries if kind == "directory"}
@@ -662,6 +662,7 @@ def check_transaction(witness=None, helper=None, fresh=False):
                 digest, identity = helper
                 if fields[1:4] != ["-", "<", VERSION] or helper_unpack:
                     raise ValueError("unexpected fresh Git helper unpack")
+                require_fresh_package(PACKAGE)
                 if (verify_helper_file(HELPER_DEB, digest, original=True) != identity or
                         verify_helper_file(fields[4], digest) != identity):
                     raise ValueError("APT did not select the freshly built Git archive")
@@ -1029,6 +1030,8 @@ def install_helper():
     require_matching_state_config(apt_pkg)
     require_host_dpkg_config()
     require_simple_dpkg_config()
+    require_clean_dpkg_updates()
+    require_fresh_package(PACKAGE)
     workspace = os.lstat(os.path.dirname(HELPER_DEB))
     if (not stat.S_ISDIR(workspace.st_mode) or workspace.st_uid != 0 or
             stat.S_IMODE(workspace.st_mode) != 0o700):

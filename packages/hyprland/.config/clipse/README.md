@@ -2,29 +2,33 @@
 
 The retained fast clipboard path is Super+V → Kitty `clipse-enhanced` →
 `clipse-wrapper` → `clipse -enable-real-time`. After graphical environment
-import, `dragon-desktop-session` requests `dragon-clipboard-session`.
-The same owner handles wrapper startup, compatibility `launch-clipse.sh` and
-explicit restart. Clipse 1.2.1 `-listen` detaches text and image `wl-paste --watch`
-processes; instead, `clipse-text.service` and `clipse-image.service` own those
-exact foreground watchers (`--type text` / `--type image/png`, `--watch clipse
---wl-store`). `wl-clip-persist.service` separately owns 0.5.0 regular-clipboard
-persistence and retains the password-manager MIME exclusion. No service has
-independent enablement or automatic restart. `-listen-shell` is not a Wayland
+import, `dragon-desktop-session` requests a single transient clipboard group
+from the compositor's `dragon-session-outputs` owner. It runs Clipse 1.2.1's two
+exact foreground watchers (`wl-paste --type text` / `--type image/png`, `--watch
+clipse --wl-store`) and 0.5.0 regular-clipboard persistence with the
+password-manager MIME exclusion. There is no detached `-listen` invocation or
+automatic restart. The TUI and compatibility `launch-clipse.sh` require the
+running group; the Hyprland Lua restart binding replaces only the recorded
+group. Legacy Stow fixed units are not delivered by the managed manifest.
+`-listen-shell` is not a Wayland
 listener; `-p` prints clipboard content, and `-pause` stops monitoring. Neither
 is a readiness/search API. Search mode opens the native TUI and explains `/`;
 there is no invented positional query or automatic input injection.
 Walker/Elephant remains the separate advanced path;
 this change neither changes its release nor claims its integration is qualified.
 
-The cooperative helper refuses unexpected unit fragments/drop-ins, legacy unit
-names and unmanaged Clipse listeners/watchers or persistence processes. It never
-kills/adopts them or touches unrelated wl-paste watchers. Existing owners require
-separately approved quiescent cutover before startup/restart; no automatic cleanup
-or history/config migration is performed. Runtime `config.json` must already be
+The cooperative helper refuses non-quiescent fixed units, conflicts, unexpected
+drop-ins, and unmanaged Clipse listeners/watchers or persistence processes.
+It neither kills nor adopts them and does not touch unrelated `wl-paste`
+watchers. A lost group submission closes its start gate and blocks retry for
+that compositor; compositor exit or any provider exit tears down the entire
+group. No automatic cleanup of incumbent files or history/config migration is
+performed. Runtime `config.json` must already be
 a readable nonempty JSON object (fresh homes use the existing bootstrap below).
 The helper only validates preferences, never creates/rewrites them or reads
 history. Upstream alone owns history/image/log runtime writes when actually run.
-Active/Type=exec is not clipboard readiness; native acceptance remains deferred.
+Group activation confirms provider exec, not clipboard readiness; native
+acceptance remains deferred.
 The existing providers install Clipse under `/usr/local/bin`; persistence uses
 Debian's `/usr/local/bin/wl-clip-persist` or Arch's `/usr/bin/wl-clip-persist`.
 Missing or simultaneous persistence installs fail rather than selecting a fallback.

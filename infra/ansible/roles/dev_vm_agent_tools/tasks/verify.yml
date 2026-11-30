@@ -1,0 +1,27 @@
+---
+- name: Read agent tool owner marker and executable checksums without following links
+  ansible.builtin.stat:
+    path: "{{ dev_vm_agent_tools_verify_root }}/{{ item.name }}"
+    follow: false
+    checksum_algorithm: sha256
+  loop: >-
+    {{ dev_vm_agent_tools_set.releases +
+       [{'name': '.dragonarchy-owner', 'mode': '0644',
+         'binary_sha256': (dev_vm_agent_tools_set.owner | hash('sha256'))}] }}
+  loop_control:
+    label: "{{ item.name }}"
+  register: dev_vm_agent_tools_verified_files
+
+- name: Refuse missing, unsafe or modified agent tool files
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+      - item.stat.uid == 0
+      - item.stat.gid == 0
+      - item.stat.nlink == 1
+      - item.stat.mode == (item.item.mode | default('0755'))
+      - item.stat.checksum == item.item.binary_sha256
+    fail_msg: "{{ dev_vm_agent_tools_verify_root }}/{{ item.item.name }} does not match the managed release; preserve it for review."
+  loop: "{{ dev_vm_agent_tools_verified_files.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"

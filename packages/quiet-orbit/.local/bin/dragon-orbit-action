@@ -32,12 +32,14 @@ commands = {
     "2": ["kitty", "--class=termfloat", "nmtui"],
     "3": ["blueman-manager"],
     "4": [str(bin / "keyboard-layout"), "switch"],
-    "5": [str(bin / "toggle-idle")],
+    "5": [str(bin / "dragon-session-outputs"), "idle-toggle"],
     "6": [str(bin / "thermal-profile-cycle")],
     "7": ["kitty", "--class=Btop", "btop"],
     "8": [str(bin / "power-menu")],
-    "9": ["kitty", "--class=Dragon", "--title=Dragon", "-e", str(bin / "dragon-cli")],
-    "10": ["systemctl", "--user", "start", "--no-block", "dragon-desktop-restart.service"],
+    # Settings is a visible terminal launcher. The Dragon class is reserved
+    # for Hyprland's scratchpad and does not reveal it when a window opens.
+    "9": ["kitty", "--class=termfloat", "--title=Dragon", "-e", str(bin / "dragon-cli")],
+    "10": [str(bin / "dragon-desktop-session"), "restart"],
     "11": [str(bin / "power-saving-mode"), "status"],
     "12": [str(bin / "power-saving-mode"), "disable"],
     "13": ["walker", "-m", "windows"],

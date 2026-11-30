@@ -2,12 +2,9 @@
 
 set -euo pipefail
 
-# Adds a small **Wayland/Hyprland** repo-native set for graphical smoke tests.
+# Runs after the common Arch bootstrap to add a small repo-native
+# Wayland/Hyprland set for graphical smoke tests.
 # This is not a full manifest bundle; AUR/vendor tiers remain out-of-band.
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-"${SCRIPT_DIR}/bootstrap-arch-validation.sh"
 
 while fuser /var/lib/pacman/db.lck >/dev/null 2>&1
 do

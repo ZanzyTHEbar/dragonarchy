@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-# Wait for Walker teardown, restart its sole backend owner, then the UI owner.
-systemctl --user stop walker.service
-systemctl --user restart elephant.service
-exec systemctl --user start walker.service

@@ -8,7 +8,8 @@ On Arch-family installs, `scripts/install/install-deps.sh --host dragon` install
 - **Monitoring/tuning**: `radeontop`, `lm_sensors`, `corectrl`
 - **Microcode**: `amd-ucode`
 
-`hosts/dragon/setup.sh` is now legacy/reference for package installation; packages are owned by `deps.manifest.toml` and the Ansible `packages` role.
+Dragon is archived. Its package and hardware notes are historical; neither
+installer provisions this profile.
 
 ### Verify GPU driver + Vulkan
 

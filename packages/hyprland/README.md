@@ -1,6 +1,6 @@
 # Hyprland Package
 
-This package contains Hyprland window manager configurations and system-level setup files.
+This package contains Hyprland configuration payloads.
 
 ## Structure
 
@@ -12,31 +12,17 @@ This package contains Hyprland window manager configurations and system-level se
   - `hypridle.conf` - Native idle-daemon grammar, separate from compositor Lua
   - `hyprlock.conf` - Native lock-screen grammar, separate from compositor Lua
 
-### System Configurations
-- `hyprlock.pam` - PAM authentication configuration for hyprlock (installed by system-config.sh)
+## Managed setup
 
-## Setup Process
+Declare `host_desktop_stack: hyprland` in inventory and use `./install --host
+HOST --user USER` from the repository root. Ansible owns system policy, and
+chezmoi installs the selected static configuration. Put personal compositor
+overrides in `~/.config/hypr/local/*.lua`.
 
-### 1. Package Installation
-The managed desktop installs curated static payloads through the
-`session-core` chezmoi manifest. Personal compositor overrides belong in
-`~/.config/hypr/local/*.lua`; shared payloads are not personal settings.
-
-### 2. System Configuration
-System-level configurations (PAM) are installed via the system configuration script:
-
-```bash
-# This runs automatically if you have sudo privileges
-sudo ./scripts/install/system-config.sh
-```
-
-### 3. Manual Setup (if needed)
-If you need to manually set up the PAM configuration:
-
-```bash
-sudo cp packages/hyprland/hyprlock.pam /etc/pam.d/hyprlock
-sudo chmod 644 /etc/pam.d/hyprlock
-```
+Do not copy the retained `hyprlock.pam` payload into `/etc/pam.d/`. Existing
+package and host PAM policy is not replaced by this package; the
+[closure ledger](../../docs/architecture/managed-lifecycle.md#numbered-closure-rows)
+tracks authentication qualification.
 
 ## Features
 
@@ -51,6 +37,37 @@ sudo chmod 644 /etc/pam.d/hyprlock
 - **Theme integration** with current Hyprland theme
 - Configuration: `~/.config/hypr/hyprlock.conf`
 
+### Wallpaper ownership
+
+Managed Hyprland starts and refreshes `swaybg` through its compositor-bound
+output controller. `theme-bg-apply` requires a committed managed theme
+generation and the running controller; it does not fall back to the fixed
+`dragon-wallpaper.service`.
+
+Chezmoi installs `theme-bg-apply` for the managed desktop. The Lua
+`hyprland.start` event calls the installed `dragon-desktop-session start`;
+there is no managed Hyprlang autostart or checkout restart hook.
+
+The fixed unit and launcher are no longer shipped. An active or ambiguous
+incumbent unit or renderer blocks managed wallpaper rather than being adopted
+or stopped. `auto` uses owned `swaybg` even if swww is installed. Explicit
+`swww` refuses without daemon IPC or fallback until an invocation-owned
+endpoint is qualified.
+
+### Polkit authentication agent
+
+Ansible owns the native MATE package and system Polkit policy. The Arch and
+Debian desktop manifests install one exact executable declaration at
+`~/.config/dragon/polkit-agent`; headless hosts do not select it. On Hyprland
+startup the managed controller requests one transient agent tied to the verified
+compositor, with no retry or fallback. This does not certify registration or
+authentication. A fixed legacy unit, an agent already running, or a visible
+competing autostart is a cutover blocker; the controller does not deactivate it
+or change autostart, system policy, or PAM.
+
+Managed sync neither delivers the fixed unit and drop-in nor removes existing
+copies.
+
 ## Troubleshooting
 
 ### Common Issues
@@ -58,27 +75,27 @@ sudo chmod 644 /etc/pam.d/hyprlock
 1. **Hyprlock password rejection**:
    - Ensure PAM configuration is installed: `ls /etc/pam.d/hyprlock`
    - Check PAM configuration: `cat /etc/pam.d/hyprlock`
-   - Inspect the single idle owner: `systemctl --user status hypridle.service`
+   - Inspect the recorded compositor-owned idle worker.
 
 2. **Hypridle not starting**:
    - Check configuration: `cat ~/.config/hypr/hypridle.conf`
    - Verify hypridle is installed: `which hypridle`
-   - Check logs: `journalctl --user -u hypridle.service`
+   - Check logs: `journalctl --user -u UNIT` for the recorded transient idle unit.
 
 3. **Sleep/suspend not working**:
    - Check systemd services: `systemctl status sleep.target suspend.target`
    - Verify logind configuration: `cat /etc/systemd/logind.conf`
-   - Test manual suspend: `systemctl suspend`
 
 4. **Notifications (Hokum) not working after reboot/update**:
    - Inspect the selected owner: `systemctl --user status dragon-hokum.service` and `journalctl --user -u dragon-hokum.service`.
    - Inspect aggregate state with `dragon-notifications status`. Request a configuration refresh with `dragon-notifications reload`; do not start a competing notification daemon.
-   - Request the selected desktop-owner restart: `systemctl --user start dragon-desktop-restart.service`. Applying this source selection and quiescing incumbent owners requires a separately approved cutover.
+   - From the current Hyprland session, request a restart of its monitor watcher and workspace indicator with `~/.local/bin/dragon-desktop-session restart` (Quiet Orbit: **Restart display helpers**). This leaves other owners alone. The display helpers follow the compositor's process lifetime; this does not establish full desktop teardown. Older installed owners require separately authorized manual handling.
    - To see what claims the name: `busctl --user list | grep -i notif`. An incumbent owner is a cutover blocker, not permission to kill or replace it.
 
 5. **Quiet Orbit not appearing**:
-   - Inspect `systemctl --user status dragon-quiet-orbit.service` and `journalctl --user -u dragon-quiet-orbit.service`.
-   - In the active session, Super+O requests the bar to show or hide. Service status alone does not certify display or input readiness.
+   - In the active Hyprland session, `dragon-orbit status` reports the exact transient unit recorded by the compositor controller. Inspect that unit's journal with `journalctl --user -u UNIT`. Unit state does not certify display or input readiness.
+   - Super+O targets the recorded scene. `dragon-orbit reload` (also used after a live theme commit) only restarts that running scene and does not start an inactive or unrecorded one. Startup and reload require a committed managed palette and the selected scene inputs; they do not replace personal files or start a fallback.
+   - The scene follows the compositor's lifetime. A remaining `dragon-quiet-orbit.service`, a conflicting unit, or a live incumbent command socket is a cutover blocker, not permission to stop or adopt it. Source removal does not clean the unit from an existing home.
 
 ### Debug Tools
 
@@ -93,14 +110,7 @@ Run the debug script to diagnose issues:
 Test individual components:
 
 ```bash
-# Test hyprlock manually
 hyprlock
-
-# Test hypridle configuration
-hypridle -c ~/.config/hypr/hypridle.conf
-
-# Test suspend manually
-systemctl suspend
 ```
 
 ## Customization
@@ -129,15 +139,6 @@ input-field {
     size = 400, 50
     # ... other options
 }
-```
-
-### Modifying PAM Configuration
-Edit `/etc/pam.d/hyprlock` (requires sudo):
-
-```bash
-# Add additional authentication methods
-auth    sufficient pam_fprintd.so  # Fingerprint
-auth    required   pam_unix.so      # Password
 ```
 
 ## Integration

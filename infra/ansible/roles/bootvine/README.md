@@ -12,8 +12,8 @@ The role builds and stages a real pinned provider, config and upstream units on
 explicitly selected native Arch/CachyOS/Debian/Ubuntu hosts. **Only
 `bootvine_activation: staged` is accepted.** Units are installed but never
 enabled, started or reloaded. Initrd hooks are inert payloads outside generator
-search paths. No current fleet host is selected. `opencode-runtime`, declared or
-detected containers, non-systemd PID 1 and missing real tty12 fail closed before
+search paths. No current fleet host is selected. Declared or detected
+containers, non-systemd PID 1 and missing real tty12 fail closed before
 mutation. No Nix/NixOS dependency is introduced.
 
 **Activation blocker:** v0.1.3's `console_takeover.rs::QuietKernelConsole` writes

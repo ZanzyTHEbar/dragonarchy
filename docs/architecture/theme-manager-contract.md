@@ -29,12 +29,12 @@ publisher.
 | Concern | Runtime path under `${XDG_CONFIG_HOME:-~/.config}` | Owner and scope |
 | --- | --- | --- |
 | Selection and recovery | `current/theme`, `current/.theme-snapshots/`, `current/.published-palette` | Theme engine; retains generations and recovery records |
-| Native Hyprland palette | `hypr/colors-theme.lua` | Theme engine; old Hyprlang inputs are refused pending reviewed cutover |
+| Native Hyprland palette | `hypr/colors-theme.lua` | Theme engine; old Hyprlang inputs block publication and are preserved |
 | Applications | `kitty/colors.conf`, `gtk-3.0/gtk.css`, `gtk-4.0/gtk.css`, `btop/themes/current.theme`, `clipse/custom_theme.json`, `walker/themes/current/style.css` | Theme engine; Clipse's `theme.toml` is not the published JSON theme |
 | Quiet Orbit | `quiet-orbit/palette.plm` | Theme engine generates Pleamar palette; the static Orbit scene imports it |
 | Hokum | `current/.dragon-hokum-theme.kdl` and `.dragon-hokum-theme.owner` | Theme engine generates a palette and cooperative ownership receipt; `hokum-prepare` seeds an absent native config only after checking them |
 | Optional live settings | GTK `settings.ini`, `zsh/autosuggest-theme.zsh`, `wlogout/wlogout.css` | Explicit live selection derives settings; absent wlogout asset preserves the existing file |
-| Preferences and background | `theme-manager/wallpaper.conf`, `current/background`, GTK `settings.base.ini`, font and other preferences | The engine seeds designated defaults only when absent; live commands manage background selection and state |
+| Preferences and background | `theme-manager/wallpaper.conf`, `current/background`, GTK `settings.base.ini`, `kitty/font.conf` and other preferences | The engine seeds designated defaults only when absent; `font-menu` changes the personal Kitty family, and live commands manage background selection and state |
 | SDDM | System theme payload and selection | Ansible `roles/sddm`; not a desktop theme-runtime writer |
 
 Interactive history and background records are under
@@ -44,6 +44,13 @@ the generated and personal paths identified in `session-core.manifest`,
 those files for the exact current exclusions. Exclusion protects incumbent
 state from static reconciliation; it does not prove that a live runtime writer
 will preserve every existing output.
+
+Kitty is the only managed desktop terminal. Neither theme bootstrap nor
+`font-menu` writes Alacritty preferences. Existing Alacritty configurations
+can still import `current/theme/alacritty.toml`; the shipped palette files
+remain available for that compatibility, not as managed terminal settings.
+The separate Omalauncher phone profile also consumes the Gruvbox palette in
+that format; see [mobile ownership](../mobile/architecture.md).
 
 Hokum is the selected notification server and Quiet Orbit is the selected
 desktop surface. There is no SwayNC or Waybar fallback. Their excluded

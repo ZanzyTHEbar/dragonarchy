@@ -432,7 +432,7 @@ acquire_owner() {
 }
 
 watch_layout() {
-  [[ "${INVOCATION_ID:-}" ]] || { log_error 'Start through dynamic-monitors.service'; return 1; }
+  [[ "${INVOCATION_ID:-}" ]] || { log_error 'The managed desktop session starts the monitor worker'; return 1; }
   acquire_owner || return 1
   local last_signature="" last_power_source="" source=ac signature retry_source="" retry_keys=both retries=0 result recorded
   local permanent_panel="" permanent_keyboard="" transition_output="" key outcome detail retry_panel retry_keyboard

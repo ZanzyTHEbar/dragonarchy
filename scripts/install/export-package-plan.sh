@@ -11,7 +11,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Reuse only yq discovery, not the legacy query helpers.
+# Share the installer's controller-side yq check.
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../lib/manifest-toml.sh"
 
@@ -30,10 +30,9 @@ fail() {
 usage() {
 	cat <<'EOF'
 Usage: export-package-plan.sh --platform <arch|debian> --groups <comma-separated> \
-  [--host <name>] [--feature-csv <csv>] [--manifest <path>] [--format json] \
-  [--no-bootstrap]
+  [--host <name>] [--feature-csv <csv>] [--manifest <path>] [--format json]
 
-The caller must provide yq v4. --no-bootstrap remains accepted for compatibility.
+The caller must provide yq v4.
 
 Outputs JSON with resolved groups, flat lists by manager tier, and ansible_install hints.
 EOF
@@ -69,9 +68,6 @@ while [[ $# -gt 0 ]]; do
 	--format)
 		FORMAT="${2:-}"
 		shift 2
-		;;
-	--no-bootstrap)
-		shift
 		;;
 	-h | --help)
 		usage

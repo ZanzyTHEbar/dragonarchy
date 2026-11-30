@@ -100,9 +100,3 @@ text = "Cursors (terminal controls)"
 icon = "preferences-desktop-theme"
 [entries.actions]
 "menus:default" = 'kitty -e "$HOME/.local/bin/dragon-cli" cursors'
-
-[[entries]]
-text = "Unsupported Legacy Actions (status only)"
-icon = "dialog-warning"
-[entries.actions]
-"menus:default" = 'kitty --hold -e "$HOME/.local/bin/dragon-cli" unmigrated'

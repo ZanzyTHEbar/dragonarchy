@@ -1,0 +1,52 @@
+---
+- name: Bind native caches to the declared definitive developer guest account
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'dev-vm'
+      - dotfiles_target_user | default('') == 'ubuntu'
+      - dotfiles_target_home | default('') == '/home/ubuntu'
+      - target_home | default('') == '/home/ubuntu'
+    fail_msg: "Definitive dev-vm storage requires the pre-existing ubuntu account and /home/ubuntu."
+
+- name: Validate provisioned developer VM storage without creating any caches
+  become: true
+  become_user: root
+  ansible.builtin.script:
+    cmd: dragonarchy-cache --preflight
+    executable: /usr/bin/python3 -I
+  changed_when: false
+  check_mode: false
+
+- name: Inspect native cache system publication parents without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: [/usr, /usr/local, /usr/local/bin, /usr/local/lib]
+  register: dev_vm_cache_system_parents
+
+- name: Require protected native cache system publication parents
+  ansible.builtin.assert:
+    that:
+      - item.stat.isdir | default(false)
+      - item.stat.uid == 0
+      - item.stat.gid == 0
+      - not (item.stat.wgrp or item.stat.woth)
+    fail_msg: "Unsafe system publication directory {{ item.item }}."
+  loop: "{{ dev_vm_cache_system_parents.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Inspect the wrapper without replacing incumbents
+  ansible.builtin.import_tasks: wrapper.yml
+
+- name: Inspect the pinned Corepack namespace
+  ansible.builtin.stat:
+    path: "{{ dev_vm_cache_corepack_root }}"
+    follow: false
+  register: dev_vm_cache_corepack_existing
+
+- name: Verify every existing Corepack publication path
+  ansible.builtin.include_tasks: verify-corepack.yml
+  vars:
+    dev_vm_cache_corepack_verify_root: "{{ dev_vm_cache_corepack_root }}"
+  when: dev_vm_cache_corepack_existing.stat.exists

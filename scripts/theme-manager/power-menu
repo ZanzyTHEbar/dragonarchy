@@ -11,6 +11,12 @@ import tempfile
 
 ACTIONS = ('lock', 'logout', 'suspend', 'hibernate', 'reboot', 'shutdown')
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
+OUTPUTS = Path.home() / '.local/bin/dragon-session-outputs'
+LOGOUT_PROCESS = 'DRAGON_POWER_MENU_COMPOSITOR'
+
+
+class LogoutError(RuntimeError):
+    """An unverified session must not receive even a failure notification."""
 
 
 def require_file(path):
@@ -18,7 +24,18 @@ def require_file(path):
         raise RuntimeError(f'missing or unreadable required configuration: {path}')
 
 
-def action(name):
+def logout_process():
+    if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+        return ''
+    try:
+        return subprocess.run([OUTPUTS, 'identify'], check=True, capture_output=True,
+                              text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        # Unavailable logout need not disable lock, suspend or shutdown.
+        return ''
+
+
+def action(name, *, compositor=''):
     if name == 'lock':
         config = CONFIG / 'hypr/hyprlock.conf'
         require_file(config)
@@ -28,7 +45,13 @@ def action(name):
             require_file(Path.home() / '.config/current/theme/hyprlock.conf')
         command = ['hyprlock', '-c', str(config)]
     elif name == 'logout':
-        command = ['uwsm', 'stop']
+        if not compositor:
+            raise LogoutError('Logout requires a power menu opened in a verified Hyprland session')
+        try:
+            subprocess.run([OUTPUTS, 'logout', compositor], check=True)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise LogoutError(f'Logout not confirmed: {error}') from error
+        return
     else:
         if name == 'hibernate':
             support = subprocess.run([
@@ -48,12 +71,13 @@ def main():
     parser.add_argument('--action', choices=ACTIONS, help='perform one selected action')
     args = parser.parse_args()
     if args.action:
-        action(args.action)
+        action(args.action, compositor=os.environ.get(LOGOUT_PROCESS, ''))
         return
     if args.tui or os.environ.get('DRAGON_TUI_ONLY'):
         if not shutil.which('gum'):
             raise RuntimeError('explicit TUI requires optional gum; no runtime was installed by this command')
         labels = {name.capitalize(): name for name in ACTIONS}
+        compositor = logout_process()
         result = subprocess.run(['gum', 'choose', '--header=Power Menu'],
                                 input='\n'.join((*labels, 'Cancel')) + '\n', text=True, capture_output=True)
         if result.returncode in (1, 130) or result.stdout.strip() == 'Cancel':
@@ -62,7 +86,7 @@ def main():
         choice = result.stdout.strip()
         if choice not in labels:
             raise RuntimeError('unrecognized power menu choice')
-        action(labels[choice])
+        action(labels[choice], compositor=compositor)
         return
     if not shutil.which('wlogout'):
         raise RuntimeError('selected native UI wlogout is missing; install managed dependencies '
@@ -81,7 +105,8 @@ def main():
                 css.write(f'@import url("{source.absolute().as_uri()}");\n')
         css.flush()
         subprocess.run(['wlogout', '--layout', str(layout), '-C', css.name,
-                        '--buttons-per-row', '3'], check=True)
+                        '--buttons-per-row', '3'], check=True,
+                       env={**os.environ, LOGOUT_PROCESS: logout_process()})
 
 
 if __name__ == '__main__':
@@ -90,6 +115,6 @@ if __name__ == '__main__':
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
         message = f'power-menu: {error}'
         print(message, file=sys.stderr)
-        if os.environ.get('WAYLAND_DISPLAY') and shutil.which('notify-send'):
+        if not isinstance(error, LogoutError) and os.environ.get('WAYLAND_DISPLAY') and shutil.which('notify-send'):
             subprocess.run(['notify-send', '--app-name=Power', '--urgency=critical', 'Power action unavailable', message])
         sys.exit(1)

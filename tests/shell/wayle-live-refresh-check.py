@@ -29,6 +29,16 @@ class WayleLiveRefresh(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.check_refresh(Path(tmp), 'imports = ["palette.toml"]\n', True, fail=True)
 
+    def test_quiet_orbit_failure_keeps_post_commit_warning(self):
+        orbit = Path.home() / '.local/bin/dragon-orbit'
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(live.shutil, 'which', side_effect=lambda cmd: None if cmd == 'gsettings' else cmd), \
+             patch.object(live.subprocess, 'run', side_effect=lambda args, **kw:
+                          subprocess.CompletedProcess(args, int(args[0] == orbit))) as run:
+            with self.assertRaisesRegex(RuntimeError, 'Generation committed; live refresh.*dragon-orbit'):
+                live.refresh(Path(tmp), Path(tmp))
+            self.assertIn([orbit, 'reload'], [call.args[0] for call in run.call_args_list])
+
     def check_refresh(self, config, config_text, selected, *, fail=False):
         wayle = config / 'wayle'
         wayle.mkdir()
@@ -50,17 +60,17 @@ class WayleLiveRefresh(unittest.TestCase):
             run.side_effect = dispatch
             if fail:
                 with self.assertRaisesRegex(RuntimeError, 'live refresh.*wayle-theme-apply'):
-                    live.refresh(config, current, restart_walker=False)
+                    live.refresh(config, current)
             else:
-                live.refresh(config, current, restart_walker=False)
+                live.refresh(config, current)
 
             calls = [call.args[0] for call in run.call_args_list]
             wayle_calls = [args for args in calls if Path(args[0]).name == 'wayle-theme-apply']
             self.assertEqual(wayle_calls, [[str(live.HELPERS / 'wayle-theme-apply'),
                                             str(current / 'hyprland-palette.conf')]] if selected else [])
-            self.assertIn([str(live.HELPERS / 'wallpaper-apply')], calls)
+            self.assertIn([str(live.HELPERS / 'wallpaper-apply'), '--generation', str(current)], calls)
             self.assertIn(['hyprctl', 'reload'], calls)
-            self.assertIn(['systemctl', '--user', 'try-restart', 'dragon-quiet-orbit.service'], calls)
+            self.assertIn([Path.home() / '.local/bin/dragon-orbit', 'reload'], calls)
 
         self.assertEqual(main.read_text() if main.exists() else None, config_text)
         for path, data in personal.items():

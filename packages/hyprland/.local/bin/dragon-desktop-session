@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""The selected desktop's bounded startup/restart/stop sequence, never a fallback."""
+"""Selected desktop startup and scoped, compositor-bound recovery."""
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import secrets
 import stat
 import subprocess
 import sys
+import tempfile
 
 BIN = Path.home() / ".local/bin"
+OUTPUTS = BIN / "dragon-session-outputs"
 ENVIRONMENT = (
     "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS",
     "XDG_RUNTIME_DIR", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_SESSION_ID",
@@ -27,11 +32,210 @@ ENVIRONMENT = (
     "mesa_glthread", "MESA_NO_ERROR", "__GL_THREADED_OPTIMIZATION",
     "__GL_SHADER_DISK_CACHE", "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP",
 )
+SHARED_ACTIVATION = 3
+REQUESTS_RECORDED = SHARED_ACTIVATION + 1
+AUTH_SOCKETS = {
+    "gnome-keyring-daemon.socket": "keyring/control",
+    "gcr-ssh-agent.socket": "gcr/ssh",
+}
+AUTH_PULLS = ("Wants", "Requires", "BindsTo", "Upholds", "Requisite")
+AUTH_CONFLICTS = ("Conflicts", "ConflictedBy")
+AUTH_STOP = ("RequiredBy", "RequisiteOf", "BoundBy", "ConsistsOf", "PropagatesStopTo")
+AUTH_PROPERTIES = (
+    "Id", "LoadState", "ActiveState", "UnitFileState", "Job", "Transient",
+    "FragmentPath", "SourcePath", "DropInPaths", "NeedDaemonReload", "Following",
+    "OnSuccess", "OnFailure", *AUTH_PULLS, *AUTH_CONFLICTS, *AUTH_STOP,
+)
+AUTH_SLICES = {"app.slice", "-.slice"}
+AUTH_SHUTDOWN = "shutdown.target"
+
+
+def auth_unit_state(unit, *extra):
+    properties = (*AUTH_PROPERTIES, *extra)
+    result = subprocess.run(
+        ["systemctl", "--user", "show", "--all",
+         *(f"--property={prop}" for prop in properties), "--", unit],
+        check=True, capture_output=True, text=True, timeout=8,
+    )
+    fields = {}
+    for line in result.stdout.splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or key not in properties or key in fields:
+            raise ValueError(f"{unit}: unexpected manager reply")
+        fields[key] = value
+    if fields.keys() != set(properties):
+        raise ValueError(f"{unit}: incomplete manager reply")
+    vendor = (not fields["FragmentPath"] and not fields["UnitFileState"] if unit == "-.slice"
+              else fields["FragmentPath"] in {f"{base}/systemd/user/{unit}"
+                                               for base in ("/usr/lib", "/lib")}
+              and fields["UnitFileState"] in ("static", "disabled", "enabled", "enabled-runtime", "indirect"))
+    if (not vendor or fields["Id"] != unit or fields["LoadState"] != "loaded"
+            or fields["Transient"] != "no" or fields["NeedDaemonReload"] != "no"
+            or fields["SourcePath"] or fields["DropInPaths"] or fields["Following"]):
+        raise ValueError(f"{unit}: loaded definition is not confirmed as the canonical vendor unit")
+    if fields["Job"] not in ("", "0") or fields["ActiveState"] not in ("active", "inactive"):
+        raise ValueError(f"{unit}: queued job or unsettled unit state")
+    return fields
+
+
+def auth_relations(fields, properties):
+    return {name for prop in properties for name in fields[prop].split()}
+
+
+def auth_socket_needs_start(unit, runtime):
+    endpoint = runtime / AUTH_SOCKETS[unit]
+    service = unit.removesuffix(".socket") + ".service"
+    socket_state = auth_unit_state(unit, "Listen", "Accept", "Triggers")
+    if (socket_state["Listen"] != f"{endpoint} (Stream)" or socket_state["Accept"] != "no"
+            or socket_state["Triggers"].split() != [service]):
+        raise ValueError(f"{unit}: unexpected socket or activation target")
+    service_state = auth_unit_state(service)
+    if socket_state["ActiveState"] == "active":
+        return False  # Do not submit a new job for an incumbent.
+    if service_state["ActiveState"] != "inactive":
+        raise ValueError(f"{service}: active without the vendor socket; leaving it alone")
+
+    pending = {unit: socket_state, service: service_state}
+    checked = set()
+    while pending:
+        name, fields = pending.popitem()
+        checked.add(name)
+        pulls = auth_relations(fields, AUTH_PULLS)
+        conflicts = auth_relations(fields, AUTH_CONFLICTS)
+        allowed = AUTH_SLICES | ({unit} if name == service else set())
+        if (pulls - allowed or conflicts - {AUTH_SHUTDOWN}
+                or fields["OnSuccess"] or fields["OnFailure"]):
+            raise ValueError(f"{name}: unreviewed activation dependency or conflict")
+        # The socket's default shutdown conflict can enqueue a stop even with
+        # job-mode=fail. Permit it only against the quiescent vendor target.
+        for dependency in sorted(pulls | conflicts):
+            if dependency in checked or dependency in pending:
+                continue
+            state = auth_unit_state(dependency)
+            if dependency == AUTH_SHUTDOWN:
+                if (state["ActiveState"] != "inactive"
+                        or auth_relations(state, (*AUTH_STOP, "OnSuccess", "OnFailure"))):
+                    raise ValueError(f"{dependency}: conflict could stop active or dependent units")
+                checked.add(dependency)
+            else:
+                if state["ActiveState"] != "active":
+                    raise ValueError(f"{dependency}: refusing to start a shared dependency")
+                pending[dependency] = state
+
+    # Do not ask systemd to bind over an unmanaged or stale endpoint. Inspect
+    # only the directory entry, never connect to a socket or follow its link.
+    try:
+        endpoint.lstat()
+    except FileNotFoundError:
+        return True
+    raise ValueError(f"{unit}: endpoint already exists without an active vendor socket")
+
+
+def save_startup(path, startup):
+    # The runtime record survives a caller crash, not a reboot. Replace it
+    # atomically so interruption cannot erase an earlier activation fence.
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as staging:
+        try:
+            json.dump(startup, staging)
+            staging.flush()
+            os.replace(staging.name, path)
+        finally:
+            Path(staging.name).unlink(missing_ok=True)
+
+
+def prepare_startup(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        startup = None
+    else:
+        with os.fdopen(fd, "rb") as record:
+            info = os.fstat(record.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+                raise ValueError("unsafe startup record; refusing to recreate ownership")
+            startup = json.load(record)
+        if (not isinstance(startup, dict)
+                or not isinstance(startup.get("process"), str)
+                or not re.fullmatch(r"[1-9][0-9]*:[0-9]+", startup["process"])
+                or not isinstance(startup.get("token"), str)
+                or not re.fullmatch(r"[0-9a-f]{32}", startup["token"])
+                or not isinstance(startup.get("environment"), str)
+                or type(startup.get("step")) is not int or not 0 <= startup["step"] <= REQUESTS_RECORDED
+                or type(startup.get("pending")) is not bool
+                or (startup["step"] == REQUESTS_RECORDED and startup["pending"])):
+            raise ValueError("invalid startup record; refusing to recreate ownership")
+
+    def output(*args, **kwargs):
+        return subprocess.run([str(OUTPUTS), *args], check=True, timeout=90, **kwargs)
+
+    process = output("identify", *([startup["process"]] if startup else []),
+                     stdout=subprocess.PIPE, text=True).stdout.strip()
+    if not re.fullmatch(r"[1-9][0-9]*:[0-9]+", process):
+        raise ValueError("no confirmed compositor process identity")
+    environment = {name: os.environ[name] for name in ENVIRONMENT if name in os.environ}
+    fingerprint = hashlib.sha256(json.dumps([os.environ.get("PATH"), environment]).encode()).hexdigest()
+    fresh = startup is None or startup["process"] != process
+    if fresh:
+        startup = dict(process=process, token=secrets.token_hex(16), environment=fingerprint,
+                       step=0, pending=False)
+        save_startup(path, startup)  # Record even a claim whose reply might be lost.
+    binding = (startup["token"], process)
+    try:
+        output("claim" if fresh else "verify", *binding)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("compositor ownership unconfirmed; no new shared desktop owners were requested "
+                           "and no replacement is authorized while this compositor remains") from error
+
+    # Keep the agent selection in the startup fingerprint, but never publish
+    # a display's agent (or its fallback) into user-wide activation state.
+    present = [name for name in environment if name != "SSH_AUTH_SOCK"]
+    preparation = (
+        ("systemd graphical environment", ["systemctl", "--user", "import-environment", *present]),
+        # The manager import already set the systemd half. Do not repeat it
+        # through dbus-update-activation-environment's optional --systemd.
+        ("D-Bus graphical environment", ["dbus-update-activation-environment", *present]),
+        ("unit definitions", ["systemctl", "--user", "daemon-reload"]),
+    )
+    step = startup["step"]
+    if step == REQUESTS_RECORDED:
+        return None
+    if startup["pending"]:
+        gate = (preparation[step][0] if step < SHARED_ACTIVATION
+                else "shared owner activation (including theme and service requests)")
+        raise RuntimeError(f"{gate} outcome unconfirmed; explicit reconciliation required before replay")
+    if startup["environment"] != fingerprint:
+        raise RuntimeError("graphical environment changed; refusing to resume startup with different inputs")
+
+    for index in range(step, len(preparation)):
+        label, command = preparation[index]
+        output("verify", *binding)
+        startup["pending"] = True
+        save_startup(path, startup)
+        try:
+            subprocess.run(command, check=True, timeout=90)
+        except (subprocess.CalledProcessError, FileNotFoundError) as error:
+            if isinstance(error, subprocess.CalledProcessError) and error.returncode < 0:
+                raise RuntimeError(f"{label} outcome unconfirmed; explicit reconciliation required before replay") from error
+            # These preparatory setters/reload can converge on retry with the
+            # same inputs after a reported failure. Never retry a lost reply
+            # or replay a step whose success was already recorded.
+            startup["pending"] = False
+            save_startup(path, startup)
+            raise RuntimeError(f"{label} failed: {error}; retry start from this compositor") from error
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RuntimeError(f"{label} outcome unconfirmed; explicit reconciliation required before replay") from error
+        startup.update(step=index + 1, pending=False)
+        save_startup(path, startup)
+    output("verify", *binding)
+    startup["pending"] = True
+    save_startup(path, startup)
+    return startup
 
 
 def main():
-    if sys.argv[1:] not in (["start"], ["restart"], ["stop"]):
-        raise ValueError("usage: dragon-desktop-session start|restart|stop")
+    if sys.argv[1:] not in (["start"], ["restart"], ["hokum-recover"]):
+        raise ValueError("usage: dragon-desktop-session start|restart|hokum-recover")
     mode = sys.argv[1]
     if os.getuid() == 0:
         raise ValueError("run as the graphical-session user, not root")
@@ -49,92 +253,89 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         failures = []
 
-        def request(label, args):
+        def request(label, args, *, required=True, timeout=90):
             try:
-                subprocess.run([str(arg) for arg in args], check=True, timeout=90)
+                subprocess.run([str(arg) for arg in args], check=True, timeout=timeout)
                 return True
             except (OSError, subprocess.SubprocessError) as error:
-                failures.append(label)
-                print(f"dragon-desktop-session: {label} failed: {error}; "
-                      "continuing independent owners, no fallback", file=sys.stderr)
+                if required:
+                    failures.append(label)
+                print(f"dragon-desktop-session: {label} failed: {error}; no fallback", file=sys.stderr)
                 return False
 
-        def unit(name, action="start"):
-            return request(name, ["systemctl", "--user", action, name])
+        def unit(name):
+            return request(name, ["systemctl", "--user", "start", name])
 
-        battery_enabled = None
-        try:
-            policy = json.loads(Path("/etc/dragonarchy/thermal-control.json").read_bytes())
-            battery_enabled = policy["battery"]["enabled"]
-            if type(battery_enabled) is not bool:
-                raise ValueError("battery.enabled must be boolean")
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            battery_enabled = None
-            failures.append("battery policy")
-            print(f"dragon-desktop-session: battery policy unavailable: {error}", file=sys.stderr)
-        if mode == "stop":
-            # Unit names alone do not prove that this compositor owns the
-            # current invocations, or their systemd stop-propagation graph.
-            raise RuntimeError("desktop shutdown cannot establish session unit ownership; "
-                               "no units were stopped")
-        else:
-            present = [name for name in ENVIRONMENT if name in os.environ]
-            imported = request("systemd graphical environment",
-                               ["systemctl", "--user", "import-environment", *present])
-            imported = request("D-Bus graphical environment",
-                               ["dbus-update-activation-environment", "--systemd", *present]) and imported
-            if not imported:
-                raise RuntimeError("session environment import failed; no desktop owners were requested")
-            if not request("unit definitions", ["systemctl", "--user", "daemon-reload"]):
-                raise RuntimeError("unit definitions unavailable; no desktop owners were requested")
-            theme_ready = request("required theme generation", [BIN / "theme-bootstrap"])
-            request("native audio", [BIN / "dragon-audio-session"])
-            # Vendor socket and D-Bus activation, not another detached keyring or
-            # the retired gnome-keyring SSH component. Never reset unlocked state.
-            unit("gnome-keyring-daemon.socket")
-            unit("gcr-ssh-agent.socket")
-            action = "restart" if mode == "restart" else "start"
-            for name in ("polkit-agent.service", "dynamic-monitors.service",
-                         "dragon-wob.service", "workspace-indicator.service"):
-                unit(name, action)
-            request("clipboard", [BIN / "dragon-clipboard-session",
-                                  "--restart" if mode == "restart" else "--start"])
-            request("idle owner", [BIN / "toggle-idle", "--start"])
-            if battery_enabled:
-                unit("battery-monitor.timer", action)
-            request("wallpaper owner", [BIN / "theme-bg-apply"])
-            for name in ("dragon-fcitx5.service", "dragon-swayosd.service",
-                         "dragon-network-applet.service", "dragon-udiskie.service"):
-                unit(name, action)
-            if mode == "restart":
-                request("launcher owners", [BIN / "restart-walker-elephant"])
-            else:
-                unit("elephant.service")
-                unit("walker.service")
-            # Hokum's native name claim is DoNotQueue without ReplaceExisting;
-            # its preparation guard also rejects any incumbent before launch.
-            if theme_ready:
-                # Early D-Bus activations may have exhausted the unit's start
-                # limit before the palette existed. Reset only its failure/rate
-                # state after publication succeeds; this does not stop an owner.
-                request("Hokum activation readiness",
-                        ["systemctl", "--user", "reset-failed", "dragon-hokum.service"])
-            if unit("dragon-hokum.service") and theme_ready:
-                # Start may find an already-running owner after bootstrap changed
-                # its theme. Do not request a reload after refused publication.
-                request("Hokum configuration", [BIN / "dragon-notifications", "reload"])
-            # Do not launch/restart a scene against a stale palette after a
-            # refused or failed publication. Other independent owners still run.
-            if theme_ready:
-                unit("dragon-quiet-orbit.service", action)
+        if mode == "restart":
+            if not request("owned monitor and workspace workers", [OUTPUTS, "restart"]):
+                raise RuntimeError("output worker restart request failed")
+            print("dragon-desktop-session: output restart requests submitted; "
+                  "other owners unchanged, native readiness not certified")
+            return
+        if mode == "hokum-recover":
+            if not request("live Hokum compositor owner", [OUTPUTS, "hokum-verify"]) \
+                    or not unit("dragon-hokum.service") \
+                    or not request("owned Hokum readiness", [OUTPUTS, "hokum-check"]):
+                raise RuntimeError("Hokum recovery not confirmed; inspect the user journal")
+            print("dragon-desktop-session: owned Hokum is serving notifications")
+            return
+        path = runtime / "dragon-desktop-startup.json"
+        startup = prepare_startup(path)
+        if startup is None:
+            print("dragon-desktop-session: startup requests already recorded; native readiness is not certified")
+            return
+
+        theme_ready = request("required theme generation", [BIN / "theme-bootstrap"])
+        # Gate only this explicit start on publication. Request it outside the
+        # controller so the activation worker can ask the controller for admission.
+        if theme_ready and unit("dragon-hokum.service"):
+            request("owned Hokum configuration", [OUTPUTS, "hokum-reload"])
+        request("owned monitor and workspace workers", [OUTPUTS, "start", startup["token"], startup["process"]])
+        request("native audio", [BIN / "dragon-audio-session"])
+        for socket in AUTH_SOCKETS:
+            # The vendor GCR hook may publish its endpoint to the manager.
+            # Never request it for another inherited selection.
+            if (socket == "gcr-ssh-agent.socket"
+                    and os.environ.get("SSH_AUTH_SOCK") != str(runtime / AUTH_SOCKETS[socket])):
+                continue
+            try:
+                if auth_socket_needs_start(socket, runtime):
+                    # Avoid replacing conflicting jobs. The read-only checks
+                    # and StartUnit cannot be atomic against other clients.
+                    request(socket, ["systemctl", "--user", "--job-mode=fail", "start", "--", socket])
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                failures.append(socket)
+                print(f"dragon-desktop-session: {socket} activation refused: {error}; no fallback",
+                      file=sys.stderr)
+        request("owned polkit agent", [OUTPUTS, "polkit-start", startup["token"], startup["process"]])
+        request("owned WOB renderer", [OUTPUTS, "wob-start", startup["token"], startup["process"]])
+        request("owned clipboard group", [OUTPUTS, "clipboard-start", startup["token"], startup["process"]])
+        request("owned idle worker", [OUTPUTS, "idle-start", startup["token"], startup["process"]])
+        request("owned battery schedule", [OUTPUTS, "battery-start", startup["token"], startup["process"]])
+        # Startup may request a new wallpaper owner, never refresh an incumbent.
+        if theme_ready:
+            request("wallpaper startup", [BIN / "theme-bg-apply", "--startup"])
+        request("owned native applets", [OUTPUTS, "applets-start", startup["token"], startup["process"]])
+        backend_started = unit("elephant.service")
+        walker_started = unit("walker.service")
+        # Do not launch a scene against a stale palette after refused publication.
+        if theme_ready:
+            request("owned Quiet Orbit scene", [OUTPUTS, "orbit-start", startup["token"], startup["process"]])
         if failures:
-            raise RuntimeError("owner requests failed: " + ", ".join(failures))
+            raise RuntimeError("owner requests failed: " + ", ".join(failures)
+                               + "; later start cannot replay shared activation")
+        startup.update(step=REQUESTS_RECORDED, pending=False)
+        save_startup(path, startup)
+        if backend_started and walker_started:
+            # Keep fixed-unit availability. A diagnostic that races GTK
+            # registration must not fence an otherwise completed startup.
+            request("launcher readiness check", [OUTPUTS, "launcher-check"], required=False, timeout=6)
         print(f"dragon-desktop-session: {mode} requests completed; native readiness is not certified")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, RuntimeError) as error:
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"dragon-desktop-session: {error}", file=sys.stderr)
         sys.exit(1)

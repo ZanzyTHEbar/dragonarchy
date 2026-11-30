@@ -20,11 +20,8 @@ checks logind `CanHibernate`, explains unavailable/unsupported hosts and does
 not force-enable anything. Native swap/resume, policy, authentication and
 sleep/wake behavior still require separately authorized host qualification.
 
-The curated `hypridle.service` shadows the vendor service to add a cooperative
-per-user lifetime lock and unknown-process refusal. The session entry imports
-the graphical environment then calls `toggle-idle --start`; toggle/status use
-that exact unit. Unknown daemons, existing overrides, failed/transitional units
-require inspection/approved cutover, never kill/adoption. One graphical session
-per user is the bounded ownership model, not a defense against uncooperative
-same-UID programs racing startup. Do not replace the currently active legacy
-owner/override or enable a second daemon without approved cutover and recovery.
+The managed session owns idle separately from Wlogout. The installed
+`toggle-idle` and `idle-status` helpers call `dragon-session-outputs`, which
+checks the compositor-bound idle worker instead of the removed fixed
+`hypridle.service`. An incumbent or ambiguous owner requires inspection and
+separately approved cutover, not adoption or a second daemon.

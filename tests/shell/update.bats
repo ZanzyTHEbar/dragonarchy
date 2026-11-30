@@ -30,6 +30,11 @@ print(json.dumps(dict(
     platform_generic_family_fallback='forbidden',
     managed_users=[dict(name='testuser', home=home, chezmoi_source=source)])))
 EOF
+  cat >"$TEST_ROOT/bin/yq" <<'EOF'
+#!/usr/bin/env bash
+[[ "${1:-}" == --version ]] || exit 99
+printf 'yq (https://github.com/mikefarah/yq/) version v4.44.3\n'
+EOF
   cat >"$TEST_ROOT/bin/ansible-playbook" <<'EOF'
 #!/usr/bin/env bash
 printf 'playbook %s\n' "$*" >>"$COMMAND_LOG"
@@ -38,13 +43,25 @@ for arg in "$@"; do
 done
 exit "${PACKAGE_STATUS:-0}"
 EOF
-  for cmd in ansible chezmoi chezmoi-sync sudo apt-get pacman paru git; do
+  for cmd in ansible chezmoi sudo apt-get pacman paru git; do
     cat >"$TEST_ROOT/bin/$cmd" <<'EOF'
 #!/usr/bin/env bash
 printf '%s %s\n' "${0##*/}" "$*" >>"$COMMAND_LOG"
 case "${0##*/}" in sudo|apt-get|pacman|paru|git) exit 99;; esac
 EOF
   done
+  export SYNC_GENERATION='v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+  cat >"$DOTFILES_CHEZMOI_SYNC" <<'EOF'
+#!/usr/bin/env bash
+printf 'chezmoi-sync %s\n' "$*" >>"$COMMAND_LOG"
+[[ $# == 5 && $1 == --host && $3 == --source-dir &&
+   $4 == "$HOME/.local/share/chezmoi" && $5 == --print-apply-generation ]] || exit 96
+printf 'sync progress\n' >&2
+if [[ "${SYNC_OUTPUT:-}" != absent ]]; then
+  printf '%s\n' "$SYNC_GENERATION"
+fi
+exit "${SYNC_STATUS:-0}"
+EOF
   cat >"$TEST_ROOT/bin/systemd-detect-virt" <<'EOF'
 #!/usr/bin/env bash
 exit "${CONTAINER_STATUS:-0}"
@@ -52,25 +69,38 @@ EOF
   cat >"$TEST_ROOT/bin/python3" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == -B && "${2:-}" == */infra/chezmoi/lib/guarded_apply.py ]]; then
+  guard=$2
   shift 2
-  home= source= preflight=false
+  home= source= user= stack= preflight=false generation= generation_seen=false
   while (($#)); do
     case "$1" in
       --home) home=$2; shift 2 ;;
       --source) source=$2; shift 2 ;;
-      --user|--desktop-stack) shift 2 ;;
+      --user) user=$2; shift 2 ;;
+      --desktop-stack) stack=$2; shift 2 ;;
+      --source-generation) generation_seen=true; generation=$2; shift 2 ;;
       --preflight-only) preflight=true; shift ;;
       --zoom-external) shift ;;
       *) exit 97 ;;
     esac
   done
-  [[ "$home" == "$HOME" && "$source" == "$HOME/.local/share/chezmoi" ]] || exit 98
+  [[ "$user" == testuser && "$stack" == none &&
+     "$home" == "$HOME" && "$source" == "$HOME/.local/share/chezmoi" ]] || exit 98
   if "$preflight"; then
+    ! "$generation_seen" || exit 97
     printf 'guard-preflight\n' >>"$COMMAND_LOG"
     exit "${GUARD_PREFLIGHT_STATUS:-0}"
   fi
-  printf 'guard-apply\n' >>"$COMMAND_LOG"
-  exec chezmoi --source "$source" --destination "$home" apply
+  "$generation_seen" || exit 97
+  printf 'guard-apply <%s>\n' "$generation" >>"$COMMAND_LOG"
+  if [[ "${SYNC_OUTPUT:-}" == absent && -z "$generation" ]]; then
+    exec /usr/bin/python3 -B "$guard" --user "$user" --home "$home" --source "$source" \
+      --desktop-stack "$stack" --source-generation "$generation"
+  fi
+  [[ "$generation" == "$SYNC_GENERATION" ]] || exit 97
+  exec chezmoi --config /dev/null --config-format toml \
+    --persistent-state "$home/.config/chezmoi/chezmoistate.boltdb" \
+    --source "$source" --destination "$home" apply
 fi
 exec /usr/bin/python3 "$@"
 EOF
@@ -89,7 +119,7 @@ update() {
   for profile in local-profile remote-host container; do
     export PROFILE="$profile"
     HOST_NAME=fixture
-    [[ "$profile" != container ]] || HOST_NAME=opencode-runtime
+    [[ "$profile" != container ]] || HOST_NAME=container-fixture
     : >"$COMMAND_LOG"
     update
     [ "$status" -eq 0 ]
@@ -103,10 +133,10 @@ update() {
       [[ "$calls" == *"sync.json"* ]]
       [[ "$(<"$COMMAND_LOG.payload")" == *"chezmoi-sync"* ]]
     else
-      [[ "$calls" == *"chezmoi-sync --host $HOST_NAME --source-dir "* ]]
+      [[ "$calls" == *"chezmoi-sync --host $HOST_NAME --source-dir $HOME/.local/share/chezmoi --print-apply-generation"* ]]
       [[ "$calls" == *"--connection local"* ]]
-      [[ "$calls" == *"guard-preflight"*"chezmoi-sync "*"guard-apply"* ]]
-      [[ "$calls" == *"chezmoi --source $HOME/.local/share/chezmoi --destination $HOME apply"* ]]
+      [[ "$calls" == *"guard-preflight"*"chezmoi-sync "*"guard-apply <$SYNC_GENERATION>"* ]]
+      [[ "$calls" == *"chezmoi --config /dev/null --config-format toml --persistent-state $HOME/.config/chezmoi/chezmoistate.boltdb --source $HOME/.local/share/chezmoi --destination $HOME apply"* ]]
     fi
   done
 }
@@ -115,7 +145,7 @@ update() {
   for profile in local-profile remote-host container; do
     export PROFILE="$profile"
     HOST_NAME=fixture
-    [[ "$profile" != container ]] || HOST_NAME=opencode-runtime
+    [[ "$profile" != container ]] || HOST_NAME=container-fixture
     for scope in all system user; do
       args=(--dry-run)
       [[ "$scope" != system ]] || args+=(--system-only)
@@ -136,7 +166,7 @@ update() {
   for profile in local-profile remote-host container; do
     export PROFILE="$profile"
     HOST_NAME=fixture
-    [[ "$profile" != container ]] || HOST_NAME=opencode-runtime
+    [[ "$profile" != container ]] || HOST_NAME=container-fixture
     : >"$COMMAND_LOG"
     update
     [ "$status" -eq 42 ]
@@ -171,6 +201,23 @@ update() {
   update --user-only
   [ "$status" -eq 41 ]
   [[ "$(<"$COMMAND_LOG")" == guard-preflight ]]
+}
+
+@test "a failed sync does not hand off even if it printed a generation" {
+  export SYNC_STATUS=43
+  update --user-only
+  [ "$status" -eq 43 ]
+  [ "$(<"$COMMAND_LOG")" = "$(printf 'guard-preflight\nchezmoi-sync --host fixture --source-dir %s --print-apply-generation' "$HOME/.local/share/chezmoi")" ]
+  [ ! -e "$HOME/.local/share/chezmoi" ]
+}
+
+@test "the real guard rejects empty sync stdout before apply" {
+  export SYNC_OUTPUT=absent
+  update --user-only
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'requires an exact --source-generation'* ]]
+  [ "$(<"$COMMAND_LOG")" = "$(printf 'guard-preflight\nchezmoi-sync --host fixture --source-dir %s --print-apply-generation\nguard-apply <>' "$HOME/.local/share/chezmoi")" ]
+  [ ! -e "$HOME/.local/share/chezmoi" ]
 }
 
 @test "real guard refuses a non-existent selected account without applying" {
@@ -209,7 +256,7 @@ update() {
 
 @test "container update outside a container fails closed including user-only and dry-run" {
   export PROFILE=container CONTAINER_STATUS=1
-  HOST_NAME=opencode-runtime
+  HOST_NAME=container-fixture
   for scope in --system-only --user-only --dry-run; do
     update "$scope"
     [ "$status" -ne 0 ]

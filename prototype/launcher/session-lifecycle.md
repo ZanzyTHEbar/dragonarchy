@@ -1,12 +1,13 @@
-# Launcher session ownership: blocked design
+# Launcher session ownership: historical blocked design
 
-This is a source-level design for the unselected Walker 2.17.2 and Elephant
-2.22.1 candidates, not an executable unit, provider, rollout, or readiness
-claim. Do not install it or change a live session based on this document.
-The two desktop hosts still need qualified providers, state-preserving cutover,
-and separately authorized real-session acceptance.
+**Historical, non-operating evidence (2026-11-24).** This design evaluated
+Walker 2.17.2 and Elephant 2.22.1 when they were candidates and the old
+autostart and restart scripts still existed. It does not describe the selected
+runtime or supply installation, recovery or rollout instructions. See the
+[current launcher checkpoint](../../docs/architecture/managed-lifecycle.md#desktop-capabilities-and-ownership)
+for the selected pair and open qualification and recovery gaps.
 
-## Existing lifecycle and failure
+## Pre-removal lifecycle and failure
 
 `packages/hardware/.config/systemd/user/elephant.service` and the unit generated
 by `scripts/install/setup/user-services.sh:164-200` both specify a user service,
@@ -22,16 +23,13 @@ the start transaction. The unit's removal of
 `/tmp/elephant.sock` is neither ownership proof nor cleanup of the candidate
 release's `$XDG_RUNTIME_DIR/elephant/elephant.sock`.
 
-Retained restart paths also matter. `scripts/walker/restart-walker.sh` and
-`scripts/theme-manager/restart-walker-elephant` find Walker by command-line
-pattern, signal it, and launch a new instance; the latter restarts Elephant
-after Walker and suppresses Elephant errors. `scripts/theme-manager/theme-set`
-has its own Walker restart fallback; `restart-autostart` restarts both; the
-uninstalled `clipboard-menu` restarts Elephant after deleting a Clipse path.
-These are not a qualified recovery contract, and must not be silently discarded
-or used to clear personal data. The managed `session-core.manifest` selects the
-legacy configs and clipboard helpers, not these prototype files. A future owner
-must reconcile actual deployed helpers and unit precedence, not just add a unit.
+The removed `scripts/walker/restart-walker.sh` and
+`scripts/theme-manager/restart-walker-elephant` found Walker by command-line
+pattern, signaled it, and launched a new instance; the latter restarted Elephant
+after Walker and suppressed its errors. Theme selection also had a Walker
+restart fallback, and the removed `restart-autostart` restarted both. The
+uninstalled `clipboard-menu` restarted Elephant after deleting a Clipse path.
+None was a qualified recovery contract.
 
 In Elephant [2.22.1 server startup](https://github.com/abenz1267/elephant/blob/8f1e21d6efe40b8b3953f95b9574f99f717caf91/cmd/elephant/elephant.go#L315-L356),
 the signal handler is installed before the configured `before_load` commands,
@@ -97,7 +95,7 @@ legacy binaries and existing sessions are controlled remain unproven. If such a
 boundary cannot be established without unacceptable compatibility impact, stop
 and resolve the requirement rather than label the wrapper safe.
 
-## Smallest vertical slice to qualify
+## Proposed qualification slice at the time
 
 1. **Release and exclusion boundary.** Select and build a coherent Elephant and
    plugin release, with a complete allowlisted provider composition and a
@@ -153,4 +151,3 @@ and resolve the requirement rather than label the wrapper safe.
 Systemd references: local `systemd.socket(5)` (`Accept=`, `RemoveOnStop=`),
 `systemd.service(5)` (`Type=`, `ExecStopPost=`, `Restart=`),
 `systemd.special(7)` (`graphical-session.target`), and Linux `flock(2)`.
-Exact commands and scope: `/mnt/common/launcher-session.3gonzar7/result.md`.

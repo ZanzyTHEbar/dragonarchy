@@ -1,9 +1,8 @@
-"""Offline fixture checks for desktop shutdown, cursor initialization and retired flags."""
+"""Offline fixture checks for desktop shutdown and cursor initialization."""
 import importlib.machinery
 import importlib.util
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -29,22 +28,6 @@ class SafetyChecks(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='session-cursor-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-
-    def test_retired_secrets_mode_precedes_library_and_reset_side_effects(self):
-        home = self.root / 'home'
-        home.mkdir()
-        state = self.root / 'state'
-        state.mkdir()
-        marker = state / 'keep'
-        marker.write_text('personal')
-        env = dict(os.environ, HOME=str(home), STATE_DIR=str(state), DOTFILES_LEGACY_INSTALL='1')
-        result = subprocess.run(['bash', str(ROOT / 'install.sh'), '--reset', '--secrets-only'],
-                                env=env, capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('--secrets-only is obsolete', result.stderr)
-        self.assertEqual(marker.read_text(), 'personal')
-        self.assertEqual(list(home.iterdir()), [])
-        self.assertEqual(list(state.iterdir()), [marker])
 
     def test_cursor_initializes_missing_gtk_and_preserves_existing_preferences(self):
         config = self.root / 'config'

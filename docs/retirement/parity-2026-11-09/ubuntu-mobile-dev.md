@@ -72,7 +72,7 @@ In the matrix, “managed source” means implementation present in the dirty re
 | <a id="h065"></a> Repeat convergence | Required lifecycle gate | No apply/repeat performed | UNKNOWN |
 | <a id="h066"></a> Cutover/adoption | Closure ledger row 13 remains open | Existing v1 source plus differing desired files [H] | DIFFERS FROM NEW |
 | <a id="h067"></a> Recovery | Managed source/theme recovery implemented in bounded scopes | No installed runtime/recovery exercise [E–H] | UNKNOWN |
-| <a id="h068"></a> Final post-retirement qualification | Required across four hosts | Not performed | UNKNOWN |
+| <a id="h068"></a> Final post-retirement qualification | Required across the incumbent fleet | Not performed | UNKNOWN |
 
 ## 2. Management ownership and installed source
 

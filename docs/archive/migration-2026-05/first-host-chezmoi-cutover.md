@@ -1,5 +1,8 @@
 # First-Host Chezmoi Cutover Runbook
 
+> Historical runbook only. Do not run its commands. See the
+> [managed lifecycle contract](../../architecture/managed-lifecycle.md).
+
 ## Purpose
 
 This runbook defines the canonical operator sequence for the first safe non-production Stow-to-chezmoi cutover.

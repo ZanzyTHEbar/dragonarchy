@@ -1,0 +1,74 @@
+---
+- name: Create the dedicated root-owned developer guest toolchain directory
+  ansible.builtin.file:
+    path: "{{ packages_dev_vm_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Record the developer guest toolchain owner
+  ansible.builtin.copy:
+    content: "{{ packages_dev_vm_owner }}\n"
+    dest: "{{ packages_dev_vm_root }}/.dragonarchy-owner"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Create the versioned Bun install directory
+  ansible.builtin.file:
+    path: "{{ packages_dev_vm_bun_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Download the checksum-pinned official Bun baseline release
+  ansible.builtin.get_url:
+    url: "https://github.com/oven-sh/bun/releases/download/bun-v{{ packages_dev_vm_bun_version }}/{{ packages_dev_vm_bun_asset }}.zip"
+    checksum: "sha256:{{ packages_dev_vm_bun_sha256 }}"
+    dest: "{{ packages_dev_vm_bun_root }}/release.zip"
+    owner: root
+    group: root
+    mode: '0644'
+  when: not ansible_check_mode
+
+- name: Extract only the pinned Bun executable
+  ansible.builtin.unarchive:
+    src: "{{ packages_dev_vm_bun_root }}/release.zip"
+    dest: "{{ packages_dev_vm_bun_root }}"
+    remote_src: true
+    include: ["{{ packages_dev_vm_bun_asset }}/bun"]
+    owner: root
+    group: root
+  when: not ansible_check_mode
+
+- name: Retain the upstream Bun and third-party license notices
+  ansible.builtin.get_url:
+    url: https://raw.githubusercontent.com/oven-sh/bun/744846f844374847c902b5e7fd59b4342a51ef99/LICENSE.md
+    checksum: sha256:b9caf52728691b4057e371232c221a132883198be2f3d2ddf92c90404c984b1a
+    dest: "{{ packages_dev_vm_bun_root }}/LICENSE"
+    owner: root
+    group: root
+    mode: '0644'
+  when: not ansible_check_mode
+
+- name: Install the opt-in Android SDK installer without contacting Google
+  ansible.builtin.copy:
+    src: dragonarchy-android-sdk
+    dest: "{{ packages_dev_vm_root }}/dragonarchy-android-sdk"
+    owner: root
+    group: root
+    mode: '0755'
+  when: not ansible_check_mode
+
+- name: Publish the admitted developer guest commands without replacing incumbents
+  ansible.builtin.file:
+    src: "{{ item.target }}"
+    dest: "/usr/local/bin/{{ item.name }}"
+    state: link
+    owner: root
+    group: root
+    force: false
+  loop: "{{ packages_dev_vm_links }}"
+  when: not ansible_check_mode

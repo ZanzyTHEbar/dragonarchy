@@ -1,23 +1,28 @@
 # Host Bringup Parity Catalog
 
-**Historical rollout snapshot, not an active catalog or checklist.** The
-remaining text records earlier mappings and proposals, including archived host
-paths and superseded ownership claims. Do not use it to select roles, complete
-parity, or authorize bringup. This copy omits retired integrations; Git history
-retains the original snapshot.
-The active fleet is `firedragon`, `microdragon`, `opencode-runtime`, and
-`ubuntu-mobile-dev`; `dragon` and `goldendragon` are archived.
+**Historical, non-operating rollout snapshot.** The mappings and proposals
+below describe the pre-hard-cut rollout (retained at `1553ad9`, 2026-11-24),
+not the current inventory, ownership contract, or parity checklist. This copy
+omits retired integrations; Git history retains the earlier text.
 
-Use [host-model.md](host-model.md), the inventory and
-[hosts/README.md](../../hosts/README.md) for current declarations and opt-in
-contracts. Native fleet qualification remains open. No active host selects
+`./install` is the sole managed entrypoint. `install.sh`, its opt-in and
+fallback paths, and Stow provisioning were removed. Older systems require
+separate, manually authorized work, not a legacy installer.
+The incumbent acceptance fleet is `firedragon`, `microdragon`, and
+`ubuntu-mobile-dev`; `dragon` and `goldendragon` are archived. `dev-vm` is a
+separate inventory profile.
+
+Use the [closure ledger](managed-lifecycle.md#parity-and-retirement-closure-ledger)
+for current parity gaps, and [host-model.md](host-model.md), the inventory
+and [hosts/README.md](../../hosts/README.md) for current declarations.
+Native fleet qualification remains open. No active host selects
 fingerprint; safe managed PAM ownership and real-device authentication
 qualification remain open. `resolved` payloads are declared in inventory, not
 selected by hostname.
 
 ## Purpose
 
-This document catalogs what remains to reach full host bringup parity after the managed-host pivot to Ansible + chezmoi.
+This snapshot cataloged perceived gaps during the pivot to Ansible + chezmoi.
 
 The goal is not a vague migration summary.
 
@@ -30,32 +35,32 @@ The goal is a host-by-host implementation catalog of:
 
 ## Comparison basis
 
-The comparison uses these facts:
+The original comparison used these assumptions:
 
-- `main` has no `infra/` control plane
-- `./install` is the canonical managed-host entrypoint
-- `./install.sh` is deprecated and guarded for managed hosts
+- the comparison baseline had no `infra/` control plane
+- the rollout branch used `./install` as the managed-host entrypoint
+- `./install.sh` was still present and guarded at that checkpoint; it has since been removed.
 - host trees under `hosts/<host>/etc` and `hosts/<host>/dotfiles` are canonical payload sources consumed by Ansible roles and chezmoi manifests until fully absorbed or explicitly retained
-- the current branch adds the new architecture primarily under:
+- the rollout branch added the new architecture primarily under:
   - `infra/ansible/`
   - `infra/chezmoi/`
   - `infra/packer/`
 
 That means most parity analysis is:
 
-- legacy shell behavior that remains as reference or recovery path
+- legacy shell behavior examined at the time, now reference only
 - versus inventory, roles, manifests, and validation in the current branch
 
 ## In-scope hosts
 
-Current modeled hosts from `infra/ansible/inventory/hosts.yml`:
+Hosts modeled in the inventory at the time:
 
 - `dragon`
 - `firedragon`
 - `goldendragon`
 - `microdragon`
 
-## Current new-architecture host mapping
+## Historical managed host mapping
 
 ### `dragon`
 
@@ -83,7 +88,7 @@ Current modeled hosts from `infra/ansible/inventory/hosts.yml`:
 
 ## Shared new-architecture ownership
 
-Current role directories:
+Role directories at the time:
 
 - `common`
 - `base`
@@ -122,22 +127,17 @@ Current Packer scope is validation infrastructure, not host bringup ownership:
 
 These gaps affect multiple hosts and must be understood before claiming 1:1 parity.
 
-### 1. Top-level bringup path is replaced, legacy path still exists
+### 1. Top-level bringup at the pre-removal checkpoint
 
-Managed-host bringup now flows through:
+The managed path used:
 
 - `./install`
 - `infra/ansible/playbooks/site.yml`
 - `infra/chezmoi/bin/chezmoi-sync`
 - `chezmoi apply`
 
-Legacy recovery/unmanaged bringup still exists under:
-
-- `install.sh`
-- `scripts/install/*`
-- `hosts/<host>/setup.sh`
-
-`install.sh` is deprecated and should not run for managed hosts without explicit `DOTFILES_LEGACY_INSTALL=1` opt-in.
+The old shell entrypoint and its setup hooks were still present then.
+They are not an alternate bringup or recovery path today.
 
 ### 2. Duplicate package truth
 
@@ -157,7 +157,9 @@ The current managed-host parity gate is:
 
 - `infra/validate-parity.sh`
 
-It validates inventory membership, inferred role coverage, manifest source existence, host setup deprecation, and entrypoint presence. It does not yet prove full behavioral parity for running services, pending package tiers, or all runtime-generated user state.
+It checks inventory membership, inferred role directory coverage, manifest source
+existence, and the managed entrypoint. It does not prove behavioral parity for
+running services, pending package tiers, or runtime-generated user state.
 
 ## Shared duplicate ownership seams
 
@@ -170,13 +172,13 @@ If legacy shell, Stow, or host trees can still write or source the same concern,
 ### Duplicate ownership matrix
 
 
-| Domain                                            | Legacy owner paths                                                                                                                                     | Current new owner paths                                                                                             | Conflict type    | Canonical owner                                                                            | Remaining pivot work                                                                                                                          |
+| Domain                                            | Legacy owner paths                                                                                                                                     | Managed owner paths at the time                                                                                     | Conflict type    | Canonical owner                                                                            | Proposed work at the time                                                                                                                     |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| top-level bringup                                 | `install.sh`, `scripts/install/*`, `hosts/<host>/setup.sh`                                                                                             | `./install`, `infra/ansible/playbooks/*.yml`, `infra/chezmoi/bin/chezmoi-sync`                                      | legacy seam      | Ansible + chezmoi                                                                          | keep legacy installer guarded and finish removing stale operator docs                                                                         |
+| top-level bringup | `install.sh`, legacy `scripts/install/` writers, `hosts/<host>/setup.sh` | `./install`, `infra/ansible/playbooks/*.yml`, `infra/chezmoi/bin/chezmoi-sync` | historical overlap | Ansible + chezmoi | Superseded: the old entrypoint and writers were removed. |
 | validation gate                                   | `scripts/install/validate.sh`                                                                                                                          | `infra/validate-parity.sh`, role `validate.yml` and `verify.yml`, CI syntax checks                                  | partial overlap  | Ansible/chezmoi parity gate                                                                | extend parity validation to strict behavioral checks and pending package tiers                                                                |
 | package truth                                     | `scripts/install/deps.manifest.toml`                                                                                                                   | `infra/ansible/roles/packages` (manifest plan consumer) + optional legacy role overrides                                                           | **resolved**     | **`deps.manifest.toml` + `export-package-plan.sh`**                                        | keep thinning role-local lists (`hyprland`, `sddm`, …) into manifest groups                                                                    |
 | SDDM theme payload and active theme               | `packages/sddm/**`, `scripts/install/stow-system.sh`, `scripts/theme-manager/refresh-sddm`, `scripts/theme-manager/sddm-set`                           | `infra/ansible/roles/sddm/tasks/configure.yml`                                                                      | partial overlap  | Ansible `sddm` role                                                                        | stop using system Stow and theme-manager as the runtime writer for managed hosts                                                              |
-| baseline polkit admin rule                        | `packages/polkit/etc/polkit-1/rules.d/49-wheel-admin.rules`                                                                                            | `infra/ansible/roles/base/tasks/configure.yml`                                                                      | partial overlap  | Ansible `base` role                                                                        | Legacy Stow still writes the wheel-only rule; managed Debian hosts declare sudo instead. Preserve the legacy caller until its operation and cutover are resolved. |
+| baseline polkit admin rule | `packages/polkit/etc/polkit-1/rules.d/49-wheel-admin.rules` | `infra/ansible/roles/base/tasks/configure.yml` | historical overlap | Ansible `base` role | The Stow writer and wheel-only rule payload were removed; managed Debian hosts declare sudo. |
 | fingerprint PAM insertion                         | archived host PAM and setup files                                                                                                                     | no managed PAM writer                                                                                               | blocked          | Ansible system policy owner still needed                                                    | implement safe explicit per-service ownership; qualify password and fingerprint authentication                                                |
 | fingerprint sleep hook and Hyprlock fingerprint   | archived host sleep hook and PAM files                                                                                                                | `infra/ansible/roles/fingerprint/tasks/configure.yml`, selected Hyprlock manifest                                    | unqualified      | Ansible device role; chezmoi static Hyprlock configuration                                 | qualify the declared device, hook and native Hyprlock fingerprint and password paths                                                           |
 | fingerprint watchdog                              | `hosts/goldendragon/scripts/fingerprint/*`                                                                                                             | `hosts/goldendragon/dotfiles/.local/bin/fprintd-watchdog`, `hosts/goldendragon/dotfiles/.config/systemd/user/*`, `session-shell.manifest` | partial overlap | chezmoi                                                                                    | remove obsolete script-oriented install path after real-host verification                                                                     |
@@ -214,11 +216,10 @@ These still need a hard decision before the repo can claim a full pivot:
 - whether PipeWire host audio drop-ins are system-owned by Ansible or intentionally left outside the parity target
 - whether `battery-status` and similar host helper binaries are chezmoi-owned user state or intentionally retired
 - whether generic desktop service enablement for Bluetooth, CUPS, Docker, and non-TLP `power-profiles-daemon` should become explicit inventory capabilities
-- whether user systemd enablement from `scripts/install/setup/user-services.sh` becomes chezmoi-owned user state or remains runtime/user-session setup outside Ansible
 - whether secure boot, AIO cooler, ASUS laptop behavior, and other host-specific capabilities become first-class roles or remain documented exceptions
 - whether secrets stay outside the new control plane or become a first-class part of it
 
-## Pivot plan to reach 100% ownership clarity
+## Historical pivot proposal (superseded)
 
 The repo is not fully pivoted while unreferenced legacy host-tree payloads or shell writers remain ambiguous.
 
@@ -231,20 +232,15 @@ The repo is fully pivoted only when:
 
 No real-host validation or bringup is allowed before that standard is met for the relevant host and its required capabilities.
 
-### Required pivot stages
+### Proposed pivot stages at the time
 
-#### Stage 1. Stop dual writers
+#### Stage 1. Dual-writer findings
 
-- stop `install.sh`, `scripts/install/*`, and `hosts/<host>/setup.sh` from mutating any path already claimed by an Ansible role
-- stop system Stow from owning `sddm`, `polkit`, or any other `/etc` concern that now belongs to Ansible
-- stop Stow from owning any `$HOME` subtree once it has been cut over to chezmoi on a managed host
-
-Current progress:
-
-- `install.sh` now supports explicit control-plane gating through `DOTFILES_SYSTEM_OWNER=ansible` and `DOTFILES_USER_OWNER=chezmoi`
-- the legacy system writers now skip when `DOTFILES_SYSTEM_OWNER=ansible`: system Stow, host `setup.sh`, legacy SDDM theme writes, `scripts/install/system-config.sh`, and setup-orchestration power/service scripts
-- the legacy user writers now skip when `DOTFILES_USER_OWNER=chezmoi`: package Stow, host-dotfile Stow, and the Hyprland restow path inside `scripts/install/setup/user-services.sh`
-- this is an execution gate, not full retirement yet: the legacy sources still exist and broader parity validation still needs to prove the managed path without fallback
+The old ownership switches suppressed some shell and Stow writes without
+removing the writers. The hard cut superseded that gating. [Managed
+Hyprland](../../infra/ansible/roles/hyprland/README.md#retained-outcomes-and-cutover-boundary)
+owns workspace and monitor activation at compositor startup. Source removal
+does not change installed units or preferences.
 
 #### Stage 2. Stop sourcing runtime files from legacy host trees
 
@@ -667,15 +663,13 @@ Chezmoi:
 
 - decide whether `microdragon` should gain a `.traits` file and/or host dotfiles source
 
-## Cross-host implementation checklist
+## Historical cross-host implementation checklist
 
-This is the minimum shared backlog to achieve true 1:1 parity claims.
+This was a proposed backlog, not the current closure gate.
 
 - reconcile package truth between `scripts/install/deps.manifest.toml` and `infra/ansible/roles/packages/vars/main.yml`
 - expand chezmoi manifests beyond the current session slices for remaining host-specific user state outside zsh
-- stop legacy shell and Stow paths from writing concerns already claimed by Ansible or chezmoi
 - finish moving remaining role-owned file sources out of `hosts/<host>/etc/` and into role-local `files/` or `templates/`
-- decide which remaining `hosts/<host>/setup.sh` responsibilities are intentionally staying legacy and which must be ported now
 - port unmanaged host `/etc` overlays into explicit role ownership where parity is required
 - add parity-oriented validation that proves full host bringup through the new architecture, not only syntax and VM slice tests
 

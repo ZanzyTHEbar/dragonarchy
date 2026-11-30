@@ -1,21 +1,17 @@
 [Unit]
 Description=Dragonarchy Hokum notification owner and private history center
 Documentation=https://hokum.app
-PartOf=graphical-session.target
-After=graphical-session.target
-StartLimitIntervalSec=60
-StartLimitBurst=3
+# Early D-Bus calls must not consume the admitted compositor's start budget.
+# There is no automatic restart loop; activation or hokum-recover can retry.
+StartLimitIntervalSec=0
 AssertEnvironment=WAYLAND_DISPLAY
 AssertEnvironment=XDG_SESSION_ID
 
 [Service]
-Type=dbus
-BusName=org.freedesktop.Notifications
-ExecStart=%h/.local/libexec/dragon/hokum-prepare --exec
-Restart=on-failure
-RestartPreventExitStatus=78
-RestartSec=2
+Type=notify
+NotifyAccess=main
+ExecStart=%h/.local/bin/dragon-session-outputs hokum-run
+KillMode=control-group
+TimeoutStartSec=15s
+TimeoutStopSec=5s
 UMask=0077
-
-[Install]
-WantedBy=graphical-session.target

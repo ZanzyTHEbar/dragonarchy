@@ -766,7 +766,7 @@
 --- /dev/null
 +++ b/src/platform/orbit.rs
 @@ -0,0 +1,36 @@
-+//! Event invalidation for the retained idle owner; policy stays in toggle-idle.
++//! Event invalidation for the compositor-owned idle worker.
 +
 +use super::SysValue;
 +use zbus::blocking::{Connection, MessageIterator, Proxy};
@@ -792,7 +792,7 @@
 +        for message in messages {
 +            let Ok(message) = message else { break };
 +            let h = message.header();
-+            let unit = h.path().is_some_and(|p| p.as_str() == "/org/freedesktop/systemd1/unit/hypridle_2eservice");
++            let unit = h.path().is_some_and(|p| p.as_str().starts_with("/org/freedesktop/systemd1/unit/dragon_2doutput_2didle_2d"));
 +            let manager_change = h.member().is_some_and(|m| matches!(m.as_str(), "JobRemoved" | "UnitNew" | "UnitRemoved" | "Reloading"));
 +            if unit || manager_change {
 +                revision += 1.0;

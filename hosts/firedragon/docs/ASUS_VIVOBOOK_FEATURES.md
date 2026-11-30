@@ -4,7 +4,7 @@
 
 FireDragon includes specialized support for Asus VivoBook laptops, addressing common Linux compatibility issues and enabling all hardware features.
 
-Legacy configuration examples below are not managed bring-up instructions. The host `setup.sh` refuses execution. See the [FireDragon installation section](../README.md#installation) for the managed path.
+Legacy configuration examples below are not managed bring-up instructions. See the [FireDragon installation section](../README.md#installation) for the managed path.
 
 ### Keyboard Backlight
 

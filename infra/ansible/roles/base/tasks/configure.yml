@@ -161,7 +161,3 @@
     port: 22
     proto: tcp
   when: base_firewall_enabled | bool
-
-- name: Configure Plymouth boot splash
-  ansible.builtin.import_tasks: plymouth.yml
-  when: host_platform_family == 'arch'

@@ -15,8 +15,9 @@ import tarfile
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'infra/chezmoi/lib'))
-from host_selection import SNAPSHOT, manifest_paths, selection_from_data, validate_manifests
-from sync_manifest import (REMOTE_COMPONENTS, REVIEW_COMPONENTS, bundle_paths,
+from host_selection import (SNAPSHOT, inventory_json, manifest_paths, recovery_inventory, recovery_tuple,
+                            selection_from_data, validate_manifests)
+from sync_manifest import (REMOTE_COMPONENTS, bundle_paths,
                            capture_bundle_inventory, plan, require_checkout_attrs, source_root)
 
 
@@ -134,22 +135,17 @@ def inventory_selection(repo, host, inventory):
         capture_output=True, text=True)
     if result.returncode:
         raise ValueError(f'Unable to resolve explicit inventory for host: {host}')
-    selection = selection_from_data(json.loads(result.stdout), host)
+    selection = selection_from_data(inventory_json(result.stdout), host)
     manifests = manifest_paths(repo, selection)
     validate_manifests(manifests)
     return manifests, selection
 
 
-def build_bundle(repo, bundle, host, inventory=None, *, reviewed_selection=None):
+def build_bundle(repo, bundle, host, inventory):
     check_selection_path(repo)
-    if reviewed_selection is None:
-        if os.path.lexists(repo / SNAPSHOT):
-            raise ValueError('Controller checkout has a frozen host selection; retain and inspect it')
-        manifests, selection = inventory_selection(repo, host, inventory)
-    else:
-        selection = reviewed_selection
-        manifests = manifest_paths(repo, selection)
-        validate_manifests(manifests)
+    if os.path.lexists(repo / SNAPSHOT):
+        raise ValueError('Controller checkout has a frozen host selection; retain and inspect it')
+    manifests, selection = inventory_selection(repo, host, inventory)
     source_root(str(bundle))
     if os.path.lexists(bundle):
         info = bundle.lstat()
@@ -157,8 +153,7 @@ def build_bundle(repo, bundle, host, inventory=None, *, reviewed_selection=None)
             raise ValueError('Bundle destination must be a fresh empty directory')
     else:
         bundle.mkdir(mode=0o700)
-    components = (*REMOTE_COMPONENTS, *(REVIEW_COMPONENTS if reviewed_selection is not None else ()))
-    for relative in (*[str(path.relative_to(repo)) for path in manifests], *components):
+    for relative in (*[str(path.relative_to(repo)) for path in manifests], *REMOTE_COMPONENTS):
         copy_regular(repo, relative, bundle / relative)
     # Plan the effective payload before opening/copying it, including host
     # overrides and exclusions. Never traverse a superseded package leaf.
@@ -198,73 +193,7 @@ def build_bundle(repo, bundle, host, inventory=None, *, reviewed_selection=None)
                                 for rel, (path, kind) in tree.items()}
     if shape(entries, repo) != shape(copied_entries, bundle):
         raise ValueError('Bundle selected payload differs from the effective plan')
-    capture_bundle_inventory(bundle, bundle_paths(repo, manifests, entries, reviewed_selection is not None))
-
-
-def build_review_bundle(repo, destination, host, inventory_path):
-    """Create a retained private bundle; never copy the offline inventory."""
-    from cutover_plan import offline_inventory
-    from review_bundle import NAME, evidence
-    from sync_manifest import source_root
-
-    if os.geteuid() == 0:
-        raise ValueError('Build reviewed bundles as a non-root user')
-    if os.path.lexists(repo / SNAPSHOT):
-        raise ValueError('Build reviewed bundles from canonical source, not a frozen bundle')
-    data, inventory_file, inventory_bytes = offline_inventory(inventory_path, host, repo)
-    selection = selection_from_data(data, host)
-    destination = source_root(destination)
-    if destination.is_relative_to(repo) or repo.is_relative_to(destination):
-        raise ValueError('Reviewed bundle must not overlap the repository')
-    if inventory_file.is_relative_to(destination):
-        raise ValueError('Offline inventory must not be inside the bundle')
-    parent = destination.parent
-    info = parent.lstat()
-    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
-            or stat.S_IMODE(info.st_mode) != 0o700):
-        raise ValueError('Reviewed bundle parent must be user-owned and mode 0700')
-    if os.path.lexists(destination):
-        raise ValueError('Reviewed bundle destination already exists')
-    root = destination / '.review-source'
-    before = evidence(repo, host, selection, root)
-    os.mkdir(destination, 0o700)
-    os.chmod(destination, 0o700)
-    print(f'Reviewed bundle initializing: {destination}; retain incomplete artifacts.', flush=True)
-    build_bundle(repo, destination, host, reviewed_selection=selection)
-    # The retained bundle's reviewed entrypoints require its evidence even if
-    # both marker files are accidentally removed. This is not authentication.
-    for name in ('chezmoi-cutover-plan', 'chezmoi-source-recovery', 'chezmoi-source-render',
-                 'chezmoi-source-candidate', 'chezmoi-source-merge', 'chezmoi-source-transition',
-                 'chezmoi-target-recovery', 'chezmoi-target-exchange'):
-        wrapper = destination / 'infra/chezmoi/bin' / name
-        contents = wrapper.read_bytes()
-        if not contents.startswith(b'#!/usr/bin/env bash\n'):
-            raise ValueError('Unexpected reviewed entrypoint; retain bundle')
-        wrapper.write_bytes(contents.replace(b'#!/usr/bin/env bash\n',
-                                             b'#!/usr/bin/env bash\nexport DRAGONARCHY_REVIEW_BUNDLE=1\n', 1))
-    after = evidence(repo, host, selection, root)
-    copied = evidence(destination, host, selection, root)
-    if before != after or before != copied:
-        raise ValueError('Reviewed source or copied selected payload changed; retain bundle')
-    manifests = manifest_paths(destination, selection)
-    entries, _ = plan(destination, manifests, host, root)
-    copied['transport'] = capture_bundle_inventory(
-        destination, bundle_paths(destination, manifests, entries, True))
-    copied['inventory_sha256'] = hashlib.sha256(inventory_bytes).hexdigest()
-    receipt = destination / NAME
-    fd = os.open(receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, 'wb') as stream:
-        os.fchmod(stream.fileno(), 0o600)
-        stream.write((json.dumps(copied, sort_keys=True) + '\n').encode())
-        stream.flush()
-        os.fsync(stream.fileno())
-    for directory in (receipt.parent, destination, parent):
-        directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
-    print(f'Reviewed bundle retained: {destination}; inventory is separate and was not copied.')
+    capture_bundle_inventory(bundle, bundle_paths(repo, manifests, entries))
 
 
 def create_archive(bundle, archive):
@@ -298,56 +227,17 @@ def selected_user_pre_tasks(host, user):
 def recover_only(args, repo):
     # Re-resolve the tuple from the selected inventory, rather than accepting a
     # caller-supplied home/source or controller environment as authorization.
-    if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', args.host):
-        raise ValueError('Host must be a literal safe inventory host name')
     if args.host == 'poco-x3-pro':
         raise ValueError('Recovery does not support the isolated mobile host')
-    def inventory_list(*options):
-        output = subprocess.run(['ansible-inventory', '-i', args.inventory, '--list', *options],
-                                capture_output=True, text=True, check=True)
-        inventory = json.loads(output.stdout)
-        if not isinstance(inventory, dict) or not isinstance(inventory.get('_meta'), dict):
-            raise ValueError('Invalid inventory host listing')
-        hostvars = inventory['_meta'].get('hostvars')
-        if not isinstance(hostvars, dict):
-            raise ValueError('Invalid inventory host listing')
-        hosts = set(hostvars)
-        groups = set()
-        for name, group in inventory.items():
-            if name == '_meta':
-                continue
-            if (not isinstance(group, dict) or not isinstance(group.get('hosts', []), list)
-                    or not isinstance(group.get('children', []), list)):
-                raise ValueError('Invalid inventory group listing')
-            groups.add(name)
-            for child in group.get('children', []):
-                if not isinstance(child, str):
-                    raise ValueError('Invalid inventory group listing')
-                groups.add(child)
-            for host in group.get('hosts', []):
-                if not isinstance(host, str):
-                    raise ValueError('Invalid inventory host listing')
-                hosts.add(host)
-        return hosts, groups
-
-    hosts, groups = inventory_list()
-    if args.host not in hosts or args.host in groups:
-        raise ValueError('Recovery requires an exact inventory host that is not also a group')
-    limited, _ = inventory_list('--limit', args.host)
-    if limited != {args.host}:
-        raise ValueError('Recovery inventory limit must select exactly the requested host')
-    inventory = subprocess.run(['ansible-inventory', '-i', args.inventory, '--host', args.host],
-                               capture_output=True, text=True, check=True)
-    data = json.loads(inventory.stdout)
+    data = recovery_inventory(args.inventory, args.host)
     checked, checked_parent, _ = open_regular(repo, 'scripts/lib/target-tuple.py')
     os.close(checked)
     os.close(checked_parent)
-    result = subprocess.run([sys.executable, str(repo / 'scripts/lib/target-tuple.py'), 'resolve', args.user],
-                            env={**os.environ, 'INVENTORY_JSON': inventory.stdout},
-                            capture_output=True, text=True, check=True)
-    if result.stdout.rstrip('\n').split('\t') != ['remote-host', 'ssh', args.user, args.home, args.source]:
+    target = recovery_tuple(repo, data, args.user)
+    if target != ['remote-host', 'ssh', args.user, args.home, args.source]:
         raise ValueError('Recovery target does not match the remote inventory tuple')
     selection = selection_from_data(data, args.host)
+    selection['recovery_target'] = target
 
     with tempfile.TemporaryDirectory(prefix='dotfiles-recovery-') as temporary:
         root = Path(temporary)
@@ -374,7 +264,8 @@ def recover_only(args, repo):
                              'python3', remote + '/scripts/lib/target-tuple.py', 'check-paths', args.home, args.source]}, 'changed_when': False},
                          {'name': 'Recover authorized source transaction only', 'ansible.builtin.command': {'argv': [
                              'bash', remote + '/infra/chezmoi/bin/chezmoi-sync', '--recover-only',
-                             '--host', args.host, '--source-dir', args.source]}},
+                              '--host', args.host, '--user', args.user, '--home', args.home,
+                              '--source-dir', args.source]}},
                      ], 'always': [{'name': 'Remove isolated remote recovery directory', 'ansible.builtin.command': {
                          'argv': ['python3', '-c', CLEANUP_CODE, remote]}}]},
                  ]}]
@@ -387,20 +278,12 @@ def recover_only(args, repo):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("inventory", "host", "user", "home", "source"):
-        parser.add_argument("--" + name, required=name == "host")
+        parser.add_argument("--" + name, required=True)
     parser.add_argument('--recover-only', action='store_true')
-    parser.add_argument('--review-bundle', help='Fresh private retained bundle directory; no SSH or cleanup')
-    parser.add_argument('--review-inventory-json', help='Separate private full offline inventory JSON')
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[2]
-    if args.review_bundle or args.review_inventory_json:
-        if (not args.review_bundle or not args.review_inventory_json or args.recover_only
-                or any((args.inventory, args.user, args.home, args.source))):
-            parser.error('Reviewed bundle requires only --host, --review-bundle and --review-inventory-json')
-        build_review_bundle(repo, args.review_bundle, args.host, args.review_inventory_json)
-        return
     if not all((args.inventory, args.user, args.home, args.source)):
-        parser.error('Normal remote sync requires --inventory, --user, --home and --source')
+        parser.error('Remote sync requires non-empty --inventory, --user, --home and --source')
     if not args.user or args.user == "root":
         parser.error("--user must select a non-root account")
     if args.recover_only:
@@ -438,12 +321,15 @@ def main():
                      *(["--zoom-external"] if selection['host_zoom_external'] else [])]},
                  "changed_when": False},
                 {"name": "Reconcile owned source paths transactionally", "ansible.builtin.command": {"argv": [
-                    "bash", remote + "/infra/chezmoi/bin/chezmoi-sync", "--host", args.host, "--source-dir", args.source]}},
+                    "bash", remote + "/infra/chezmoi/bin/chezmoi-sync", "--host", args.host,
+                    "--source-dir", args.source, "--print-apply-generation"]},
+                 "register": "dotfiles_source_reconciliation"},
                 {"name": "Apply user state and post-apply actions under the source lock",
                  "ansible.builtin.command": {"argv": [
                      "python3", "-B", remote + "/infra/chezmoi/lib/guarded_apply.py",
                      "--user", args.user, "--home", args.home, "--source", args.source,
                      "--desktop-stack", selection['host_desktop_stack'],
+                     "--source-generation", "{{ dotfiles_source_reconciliation.stdout }}",
                      *(["--zoom-external"] if selection['host_zoom_external'] else [])]}},
             ], "always": [{"name": "Remove isolated remote payload directory", "ansible.builtin.command": {
                 "argv": ["python3", "-c", CLEANUP_CODE, remote]}}]},

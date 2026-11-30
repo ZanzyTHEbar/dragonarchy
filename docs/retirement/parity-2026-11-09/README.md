@@ -1,5 +1,9 @@
 # Legacy → managed parity: 2026-11-09
 
+> Historical audit, not an operating checklist. Its original next steps,
+> commands and status claims do not define the current hard-cut policy. See
+> the [managed lifecycle contract](../../architecture/managed-lifecycle.md).
+
 **Source parity is incomplete; ubuntu-mobile-dev is a running legacy-seeded desktop, not an independently deployed or qualified managed host.** This is the requested documentation synthesis of two completed finite, read-only audits—not another audit, implementation plan or readiness claim.
 
 ## Read the deliverable
@@ -45,11 +49,11 @@ contain UNKNOWN or mixed states.
 12. **Security is not silently complete:** Git gh/libsecret precedence and providers, private-key supply, keyring/GCR ownership and lock authentication remain open. Package-owned Hyprlock PAM was observed; unlock was not tested. UFW `ENABLED=no` **matches the new default**, but differs from legacy first-run enablement.
 13. **Host hardware limits matter:** QEMU, no exposed battery/backlight, no Bluetooth adapter; ASUS/TLP/fingerprint/VPN/AMD managed roles are not selected. An AMD PCI display device does not select the AMD policy role. Suspend already has a failed unit with “not supported” journal category; no new suspend action ran.
 14. **The Elephant Copilot plugin was intentionally retired in the audited baseline.** OpenCode/Zed Copilot, AI browser shortcuts and other retained integrations are not swept into that retirement. Later dispositions are recorded in the lifecycle ledger. Missing secrets/database/setup targets and obsolete launcher schemas are labeled legacy-broken, not proven working features lost.
-15. **Legacy retirement and final fleet qualification remain open:** clean-home, populated-home adoption, recovery, repeat convergence, legacy CI/execution removal and final post-deletion acceptance across all four active hosts were not established.
+15. **Legacy retirement and final fleet qualification remain open:** clean-home, populated-home adoption, recovery, repeat convergence, legacy CI/execution removal and final post-deletion acceptance across the incumbent fleet were not established.
 
 ## Single best next meaningful step
 
-Use this joined catalogue as the input to **one bounded, source-level cutover design for ubuntu-mobile-dev's existing ownership and Hyprland 0.57 configuration boundary**, with its separate compositor owner. Specify what existing personal/configuration state is preserved, which incumbent writers must be quiescent, how the new coherent runtime is admitted, and the rollback boundary. This is the first dependency that prevents interpreting a package installation as a safe managed transition. It is not an instruction to apply, reboot or approve a live operation, and it does not waive missing capability owners or four-host acceptance.
+Use this joined catalogue as the input to **one bounded, source-level cutover design for ubuntu-mobile-dev's existing ownership and Hyprland 0.57 configuration boundary**, with its separate compositor owner. Specify what existing personal/configuration state is preserved, which incumbent writers must be quiescent, how the new coherent runtime is admitted, and the rollback boundary. This is the first dependency that prevents interpreting a package installation as a safe managed transition. It is not an instruction to apply, reboot or approve a live operation, and it does not waive missing capability owners or incumbent fleet acceptance.
 
 ## Reading statuses and evidence
 

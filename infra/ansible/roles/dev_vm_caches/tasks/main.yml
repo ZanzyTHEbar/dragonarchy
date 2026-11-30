@@ -1,0 +1,84 @@
+---
+- name: Recheck the cache mount and publication paths before any writes
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Stage the pinned Corepack runtime for Node LTS without installing shims
+  when: not dev_vm_cache_corepack_existing.stat.exists
+  block:
+    - name: Allocate private staging on the publication filesystem
+      ansible.builtin.tempfile:
+        state: directory
+        path: /usr/local/lib
+        prefix: .dragonarchy-dev-vm-corepack.
+      register: dev_vm_cache_corepack_stage
+
+    - name: Download and verify the official Corepack npm archive
+      ansible.builtin.get_url:
+        url: "https://registry.npmjs.org/corepack/-/corepack-{{ dev_vm_cache_corepack_version }}.tgz"
+        checksum: "sha256:{{ dev_vm_cache_corepack_sha256 }}"
+        dest: "{{ dev_vm_cache_corepack_stage.path }}/corepack.tgz"
+        tmp_dest: "{{ dev_vm_cache_corepack_stage.path }}"
+        owner: root
+        group: root
+        mode: '0600'
+        use_netrc: false
+
+    - name: Create the release directories in staging
+      ansible.builtin.file:
+        path: "{{ dev_vm_cache_corepack_stage.path }}/release{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop: "{{ dev_vm_cache_corepack_dirs }}"
+
+    - name: Extract only the Corepack runtime files and license
+      ansible.builtin.unarchive:
+        src: "{{ dev_vm_cache_corepack_stage.path }}/corepack.tgz"
+        dest: "{{ dev_vm_cache_corepack_stage.path }}/release"
+        remote_src: true
+        include: "{{ dev_vm_cache_corepack_files | map(attribute='path') | list }}"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Verify the staged Corepack runtime before publication
+      ansible.builtin.include_tasks: verify-corepack.yml
+      vars:
+        dev_vm_cache_corepack_verify_root: "{{ dev_vm_cache_corepack_stage.path }}/release"
+
+    - name: Publish the release without replacing a competing destination
+      ansible.builtin.command:
+        argv: [/usr/bin/mv, --no-clobber, --no-target-directory, --, "{{ dev_vm_cache_corepack_stage.path }}/release", "{{ dev_vm_cache_corepack_root }}"]
+
+    - name: Check whether a competing destination prevented publication
+      ansible.builtin.stat:
+        path: "{{ dev_vm_cache_corepack_stage.path }}/release"
+        follow: false
+      register: dev_vm_cache_corepack_unpublished
+
+    - name: Refuse a competing Corepack release without replacing it
+      ansible.builtin.assert:
+        that: not dev_vm_cache_corepack_unpublished.stat.exists
+        fail_msg: "The Corepack destination appeared during publication and was not replaced."
+  always:
+    - name: Remove only this run's Corepack staging
+      ansible.builtin.file:
+        path: "{{ dev_vm_cache_corepack_stage.path }}"
+        state: absent
+      when: dev_vm_cache_corepack_stage.path is defined
+
+- name: Install the guarded cache command without taking over any user settings
+  ansible.builtin.copy:
+    src: dragonarchy-cache
+    dest: "{{ dev_vm_cache_wrapper }}"
+    force: false
+    owner: root
+    group: root
+    mode: '0755'
+  when: not dev_vm_cache_existing_wrapper.stat.exists
+
+- name: Verify the cache command after publication
+  ansible.builtin.import_tasks: wrapper.yml
+  vars:
+    dev_vm_cache_require_wrapper: true

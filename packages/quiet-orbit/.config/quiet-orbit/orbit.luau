@@ -353,8 +353,8 @@ sys.watch("orbit.session", function(v)
     run("dragon-orbit-status", {"idle"}, function(out, code)
         if requested ~= idle_revision then return end
         local ok, state = pcall(json.decode, out)
-        if code == 0 and ok and type(state) == "table" and state.idle_available == true then
-            fact.idle_available = true
+        if code == 0 and ok and type(state) == "table" and type(state.idle) == "string" then
+            fact.idle_available = state.idle_available == true
             text.idle = state.idle
         end
     end)

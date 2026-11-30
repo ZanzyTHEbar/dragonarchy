@@ -68,31 +68,40 @@ its obsolete netcat socket protocol. Three existing binding overlaps are
 deliberately preserved: Super-C close/copy, Super-Tab group/monitor, and
 Super-Shift-M exit/minimized. No new product disposition was inferred for them.
 
-Autostart uses installed wallpaper, clipboard/audio/idle/launcher owners plus
-Waybar, SwayNC, fcitx5, SwayOSD, keyring, NetworkManager tray, WOB and udiskie.
-The existing named polkit unit/helper are now explicitly shipped; the session
-environment owner requests the unit after import. Its incumbent-process policy
-and native authentication still require qualification. Keybindings-menu uses
-live native binding metadata and Kitty mappings; it no longer parses old
-Hyprlang files as a fallback.
+Native Lua startup requests `dragon-desktop-session start`. The selected
+session uses Quiet Orbit and Hokum, not Waybar or SwayNC. The controller
+requests the selected per-user polkit agent, not the old fixed unit.
+Native activation and authentication remain unqualified. Keybindings-menu
+uses live native binding metadata and Kitty mappings, not old Hyprlang files.
 
-**Still unmigrated, not retired:** automatic connector-specific dynamic-monitor
-layout/persistence, `thermal-profile-init`, `waybar-hoverd.service`, and optional
-workspace-indicator/plugin glue have no selected installed managed owner here.
-Their old checkout paths are deliberately not imported. Native monitor defaults
-and personal native output overrides are implemented; they do not prove parity
-with the legacy automatic dock/layout policy. Reconcile these retained outcomes
-and providers separately, rather than claiming full desktop parity.
+On `firedragon` and `ubuntu-mobile-dev`, the selected `hyprland_session`
+package group uses the [checksum-pinned workspace-indicator v0.7.1 provider](../packages/tasks/workspace-indicator.yml).
+Ansible installs `/usr/local/bin/workspace-indicator` and
+`/usr/local/share/dragon-workspace-indicator/config.toml` without running the
+upstream installer. The selected
+[`session-core.manifest`](../../../chezmoi/manifests/session-core.manifest)
+ships `dragon-desktop-session`,
+`dragon-session-outputs`, the `dynamic-monitors` helper, and native Hyprland
+Lua, not the fixed legacy output units. Hyprland startup requests the
+compositor-bound monitor and workspace workers; hotplug targets the monitor
+worker and Super+grave targets the current workspace worker. The indicator
+runs in `--plugin-managed` mode, leaving the layer rule and peek binding to
+Lua rather than letting upstream write Hyprland configuration or own the
+binding. Neither headless host selects this integration.
+
+The monitor worker publishes `hypr/monitor-runtime.lua` for native Lua to
+load. Personal `hypr/local/monitor.lua` rules and
+`dynamic-monitors/internal-refresh-rate` (optional `auto` or a supported native
+rate, both under `$XDG_CONFIG_HOME` or `~/.config`) are outside managed
+delivery. The managed path does not disable pre-existing fixed units or
+change personal settings. Native hotplug, layout persistence, peek, and
+managed interruption and recovery remain unqualified.
 
 An incumbent `hyprland.conf`, `colors-theme.conf` or old personal/host
 Hyprlang override makes theme preparation refuse **before publication**. It
-names the file and requires an approved quiescent cutover: preserve/archive
-incumbent inputs and express retained preferences in native `hypr/local/*.lua`.
-There is no automatic deletion, execution, import or translation of those files.
-Old source files remain outside the managed manifest to preserve existing dirty
-work and unresolved legacy consumers; they are not a supported managed config.
-The existing Stow/unknown-owner reconciliation refusal still applies. Don't
-apply this revision into a running legacy session as an implicit migration.
+names the file without deleting, executing, importing or translating it.
+Treat unknown ownership as a blocker. Older installed systems require manual
+handling under separate authorization; they are not managed onboarding targets.
 
 ## Evidence and remaining qualification
 
@@ -106,6 +115,6 @@ bindings/LuaBindingsInternal.hpp,types/LuaConfigColor.cpp}`,
 
 Parser-only checks and inventory-selected plans do not qualify a session.
 Native configuration evaluation, required package availability, startup/input,
-clipboard/audio/idle/authentication, rendering/HDR/scanout, hotplug, approved
-cutover/recovery, repeat convergence and final four-host qualification remain
+clipboard/audio/idle/authentication, rendering/HDR/scanout, hotplug, managed
+recovery, repeat convergence and final incumbent fleet qualification remain
 open. No live session or host operation is authorized by this document.

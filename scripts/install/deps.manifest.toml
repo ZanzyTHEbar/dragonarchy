@@ -1,4 +1,4 @@
-# Dependency manifest for scripts/install/install-deps.sh
+# Package dependency manifest for managed provisioning and package planning
 #
 # This file is the source of truth for package groups.
 # Editing package lists here avoids touching installer scripts.
@@ -89,10 +89,6 @@ packages = [
     "cronie",
     "perl-file-mimeinfo",
 ]
-
-# The managed host plan does not select the legacy installer dependency.
-[platforms.arch.pacman.legacy_stow]
-packages = ["stow"]
 
 [platforms.arch.pacman.hardware_asus_platform]
 requires_features = ["asus"]
@@ -241,7 +237,7 @@ packages = [
 [platforms.arch.paru.fonts]
 packages = ["ttf-cascadia-mono-nerd", "ttf-ia-writer"]
 
-# Host-specific groups (installed automatically by install-deps.sh via `host_` prefix).
+# Host-specific groups apply only when selected for a matching inventory host.
 [platforms.arch.pacman.host_dragon_workstation]
 requires_hosts = ["dragon"]
 packages = [
@@ -276,11 +272,7 @@ packages = [
     "desktop-file-utils", # Changed-only user web-app launcher database refresh.
     "kitty", # Retained terminal for compositor bindings and session launchers.
     "feh", # Retained graphical image-viewer option.
-    # Retained desktop development engine; native defaults, desktop_services owner.
-    "docker",
-    "docker-buildx",
-    "docker-compose",
-    # Retained local printing; canonical desktop_services owns activation.
+    # Retained local printing; canonical system_services owns activation.
     "cups",
     "cups-filters",
     "cups-pdf",
@@ -329,9 +321,10 @@ packages = [
     "wl-clip-persist",
     # Official Arch extra mappings verified 2026-10-27 (not target qualification).
     "gnome-keyring",
+    "gcr-4", # Native gcr-ssh-agent.socket for the managed graphical endpoint.
     "wl-clipboard",
     "network-manager-applet",
-    "udiskie", # Selected dragon-udiskie.service removable-media owner.
+    "udiskie", # Compositor-owned removable-media tray, notifications and automount.
     # Retained session-core launchers and explicit fontconfig families.
     "imv",
     "mpv",
@@ -387,6 +380,15 @@ packages = []
 requires_features = ["hyprland"]
 packages = ["clipse", "walker", "elephant", "wlogout", "wl-screenrec", "workspace-indicator", "bibata-cursors", "hokum", "pleamar"]
 
+[platforms.arch.pacman.native_docker]
+requires_features = ["hyprland", "docker"]
+packages = ["docker", "docker-buildx", "docker-compose"]
+
+[platforms.debian.apt.native_docker]
+requires_features = ["docker"]
+# Debian 13 Compose v2; Ubuntu 26.04 virtual name provided by docker-compose-v2.
+packages = ["docker.io", "docker-buildx", "docker-compose"]
+
 [platforms.arch.pacman.sddm]
 requires_features = ["sddm"]
 packages = ["sddm", "qt6-svg", "qt6-declarative"]
@@ -395,15 +397,16 @@ packages = ["sddm", "qt6-svg", "qt6-declarative"]
 requires_features = ["sddm"]
 packages = ["sddm", "xserver-xorg"]
 
+# Native provider: https://archlinux.org/packages/extra/x86_64/plymouth/
+[platforms.arch.pacman.plymouth]
+requires_features = ["plymouth", "hyprland"]
+packages = ["plymouth"]
+
 [platforms.debian.apt.hyprland_session]
 requires_features = ["hyprland"]
 packages = [
     "desktop-file-utils", # Changed-only user web-app launcher database refresh.
     "kitty", # Retained terminal for compositor bindings and session launchers.
-    "docker.io",
-    "docker-buildx",
-    # Debian 13 Compose v2; Ubuntu 26.04 virtual name provided by docker-compose-v2.
-    "docker-compose",
     "cups",
     "cups-daemon", # Explicit native systemd unit provider, not a recommends assumption.
     "cups-filters",
@@ -429,7 +432,7 @@ packages = [
     # Existing hyprland_aur apt mapping (not an AUR provider on Debian).
     "gnome-keyring",
     "gcr4", # Native gcr-ssh-agent.socket; Debian 13 and Ubuntu 26.04.
-    "udiskie", # Selected dragon-udiskie.service removable-media owner.
+    "udiskie", # Compositor-owned removable-media tray, notifications and automount.
     # Native providers: see infra/ansible/roles/packages/README.md for provenance.
     "swappy",
     "xdg-user-dirs",
@@ -570,9 +573,6 @@ packages = [
     "cups",
     "cups-filters",
     "cups-pdf",
-    "docker",
-    "docker-buildx",
-    "docker-compose",
     "egl-wayland",
     "evince",
     "fcitx5",
@@ -621,9 +621,9 @@ packages = [
     "slurp",
     "sushi",
     "swaybg",
-    "swww",
+    "swww", # Only in this explicit bundle; not an admitted managed wallpaper backend.
     "swayosd",
-    # OSD bar owned by dragon-wob.service with a private XDG_RUNTIME_DIR FIFO.
+    # Numeric OSD fed by the compositor output owner through private stdin.
     "wob",
     "swappy",
     "system-config-printer",
@@ -663,7 +663,6 @@ packages = ["hypridle", "hyprland", "hyprlock", "hyprpicker", "hyprshot"]
 [platforms.arch.paru.hyprland_aur]
 requires_features = ["hyprland"]
 packages = [
-    "wleave-git",
     "openbsd-netcat",
     "gnome-calculator",
     "gnome-keyring",
@@ -775,9 +774,6 @@ packages = [
     "zsh-syntax-highlighting",
 ]
 
-[platforms.debian.apt.legacy_stow]
-packages = ["stow"]
-
 [platforms.debian.apt.dev]
 packages = [
     "git", "ansible", "pipx", "lazygit",
@@ -805,7 +801,6 @@ packages = [
     "cups",
     "cups-filters",
     "printer-driver-cups-pdf",
-    "docker.io",
     "evince",
     "fcitx5",
     "fcitx5-config-qt",
@@ -847,14 +842,6 @@ packages = [
     "wl-clipboard",
     "xdg-desktop-portal-gtk",
 ]
-
-[platforms.debian.apt.hyprland_base_variant_debian]
-requires_features = ["hyprland", "variant_debian"]
-packages = ["docker-compose"]
-
-[platforms.debian.apt.hyprland_base_variant_ubuntu]
-requires_features = ["hyprland", "variant_ubuntu_family"]
-packages = ["docker-compose-v2"]
 
 [platforms.debian.apt.hyprland_base_debian_archive]
 requires_features = ["hyprland", "track_debian_hyprland_archive"]
@@ -945,10 +932,9 @@ packages = ["node-lts", "fnm", "dua-cli"]
 packages = ["git-credential-libsecret", "passage"]
 
 # Host-specific opt-in script extras. The active Ansible inventory does not
-# select these groups; the legacy installer still installs them on the matching
-# hosts. Selecting one through inventory makes its provider requirement binding.
+# select this group. Selecting it through inventory requires a provider.
 [platforms.debian.script.host_debian_installer_ui]
-requires_hosts = ["microdragon", "opencode-runtime", "ubuntu-mobile-dev"]
+requires_hosts = ["microdragon", "ubuntu-mobile-dev"]
 packages = ["gum"]
 
 [platforms.debian.script.gui]
@@ -980,7 +966,6 @@ packages = ["reaper"]
 
 # ─── Bundle Compositions ───────────────────────────────────────
 # Bundles compose existing groups into named profiles.
-# Usage: install-deps.sh --bundle <name>
 
 [tools.pipx]
 packages = ["poetry", "black", "flake8", "mypy"]
@@ -989,7 +974,6 @@ packages = ["poetry", "black", "flake8", "mypy"]
 description = "Shared Hyprland desktop foundation (SMB/fileshare excluded)"
 groups = [
     "core_cli",
-    "legacy_stow",
     "dev",
     "fonts",
     "gui",
@@ -1017,13 +1001,27 @@ groups = ["nemo_share"]
 
 [bundles.minimal]
 description = "CLI-only server/container setup"
-groups = ["core_cli", "legacy_stow", "dev"]
+groups = ["core_cli", "dev"]
 
 [bundles.core_only]
 description = "Core CLI without developer tools"
-groups = ["core_cli", "legacy_stow"]
+groups = ["core_cli"]
 
 [bundles.creative]
 description = "Desktop + creative/multimedia tools (GIMP, Blender, OBS, Kdenlive, Ardour, etc.)"
 extends = ["desktop_base"]
 groups = ["creative", "creative_aur"]
+
+# Ubuntu developer guest; the shared dev group already supplies GCC/G++, Make and Go.
+[platforms.debian.apt.dev_vm_toolchain]
+requires_hosts = ["dev-vm"]
+packages = [
+    "clang", "clang-format", "clang-tidy", "lld",
+    "cmake", "ninja-build", "gdb", "ccache",
+    "autoconf", "automake", "libtool", "bison", "flex", "zip",
+    "openjdk-17-jdk-headless",
+]
+
+[platforms.debian.script.dev_vm_toolchain]
+requires_hosts = ["dev-vm"]
+packages = ["bun", "cargo-gc", "dragonarchy-android-sdk", "dragonarchy-rust", "git-twig", "opencode", "workmux"]

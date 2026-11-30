@@ -137,7 +137,6 @@ live replacement without conflating expired or independently suppressed entries.
 The present generation-only barrier does not restore their association logic.
 The separate identity work still needs feasible scheduling and a single
 lifecycle/identity contract; native qualification remains blocked.
-Details and limits: `/mnt/common/hokum-association-withdrawal.6gMr2sG3/result.md`.
 
 Without the optional exact-ID patch, the upstream ID-or-tag match takes the
 first match, so an earlier tag match can win over a later exact ID and leave
@@ -146,8 +145,7 @@ an exact ID keeps its own slot and the other matching-tag card stays live; when
 no ID matches, the existing first app-and-tag match and close signal remain.
 Two live cards can then share a tag, and a later tag-only update still chooses
 the first one. The patch does not repair IDs already duplicated, establish
-bus/GUI ordering, or resolve broader tag policy. Evidence:
-`/mnt/common/hokum-exact-id.W3PVfQqT/result.md`.
+bus/GUI ordering, or resolve broader tag policy.
 
 ID allocation remains an independent upstream risk. New IDs use a wrapping
 `AtomicU32` counter without excluding the welcome/update reserved IDs, zero
@@ -168,8 +166,8 @@ normal close path, including timer rescheduling and update-card bookkeeping;
 a resident card remains resident on action, but can still be closed by a
 rejected same-ID update. This changes suppression of an existing same-ID
 internal card as well. It
-does not resolve ID reuse or an already queued or transferred press. Private
-non-service evidence: `/mnt/common/hokum-suppressed-close.eywqB1No/result.md`.
+does not resolve ID reuse or an already queued or transferred press. The check
+did not run the service.
 
 The optional absent-action patch prevents an `ActionInvoked` from being queued
 when no live note with that ID exists, including after a normal close, and checks
@@ -178,9 +176,8 @@ It keeps
 the normal live-note, welcome, update and CLI paths; by itself it does not prevent action
 dispatch when a supposedly closed card is still live, when an ID has been reused,
 or when a held press is transferred to a replacement. It does not validate an
-action key or establish pointer provenance. A non-service in-process scenario
-and exact limitations are in `/mnt/common/hokum-absent-action.fmTb9WwO/result.md`;
-the token-guard follow-up is in `/mnt/common/hokum-token-guard.nptCZEf5/result.md`.
+action key or establish pointer provenance. The in-process check did not run
+the service.
 
 **Live action provenance remains unresolved.** Rune captures a pressed node
 path and resolves its handler later; an ID or callback identity check alone
@@ -202,10 +199,7 @@ reconciliation while synchronizing displayed action and input geometry with the
 actual presented card, without losing the retained replacement transitions or
 changing internal welcome/update and CLI behavior. No historical actions are
 exposed. The sampled upstream action button was not keyboard-focusable; no
-keyboard accessibility fix is claimed. Exact reproduction and limits:
-`/mnt/common/hokum-geometry.UiJBEeRV/result.md`; earlier experiments and
-protocol trace: `/mnt/common/hokum-origin.RsKCpeWp/result.md` and
-`/mnt/common/hokum-action.DuPczzYZ/result.md`.
+keyboard accessibility fix is claimed.
 
 The pinned Rune `Scene::unmount` can detach a node and its entire subtree
 immediately, but Hokum has no existing per-removed-action API for it. Rune's
@@ -214,8 +208,7 @@ action's ancestor may itself have disappeared. A scoped Rune change would need
 to distinguish replacement from a card's normal exit and handle paths reused
 by a different template node; unmounting an ancestor indiscriminately could
 also remove non-action visuals. The source-level option has not been built or
-validated, so no Rune or Hokum press-origin patch is retained. Details and next
-verification boundary: `/mnt/common/hokum-detach-source.NPQxNDts/result.md`.
+validated, so no Rune or Hokum press-origin patch is retained.
 
 ### Aggregate status candidate
 
@@ -358,13 +351,7 @@ also passed existing cards **10/10** and settings **1/1** tests.
 On an isolated private D-Bus
 with no notification owner, the earlier built `hokum status --watch` exited 1
 with `NameHasNoOwner` and no stdout. This only checks the missing-owner boundary,
-not a live Hokum status stream or UI. Exact
-commands, two corrected fixture setup failures, and limitations for the earlier
-revision: `/tmp/opencode/hokum-extension.yy7WxJHp/status-result.md`. The current
-status revision's fresh offline build, parser and no-bus boundary are documented
-in `/mnt/common/hokum-status.p0lXvmzQ/result.md`. The welcome follow-up's exact
-commands and limits are in `/mnt/common/hokum-welcome.2jAzI6IJ/result.md`; this
-consent follow-up is in `/mnt/common/hokum-consent.1u67FvLs/result.md`; this
-replacement follow-up is in `/mnt/common/hokum-replacement.ZO7kZn9t/result.md`.
-No live bus was started for those follow-ups, so a successful status reply or an
-owner change during it was not exercised.
+not a live Hokum status stream or UI. The current status revision was built
+offline and checked at the parser and no-bus boundaries. The welcome, consent
+and replacement follow-ups did not start a live bus, so a successful status
+reply or an owner change during it was not exercised.

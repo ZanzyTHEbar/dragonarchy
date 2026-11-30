@@ -1,24 +1,24 @@
 # Managed lifecycle contract and parity closure ledger
 
 This is the canonical source-level lifecycle contract and continuation of the
-existing numbered closure ledger. It is intentionally incomplete: the
-preserved reference checkout contains the detailed historical decisions,
-evidence and qualifications. Historical observations are not evidence for this
-working tree. Reconcile material details against that reference before closing
-an item; do not substitute a new plan or treat this summary as certification.
+existing numbered closure ledger. Start with the open gates below; use dated
+evidence to understand prior decisions and checks, not to certify this working
+tree. Reinspect the implementation before closing an item.
 
 ## Priority and authority
 
-Supported outcome parity and cohesive replacement come before unrelated
-features. The order is retained capability parity, independent managed
-install/update/recovery, safe cutover and qualification, removal of obsolete
-legacy provisioning, and qualification of the final post-deletion revision.
-Guards and deprecation are not retirement. Preserve required outcomes, not
-obsolete implementations. Omarchy reconciliation, duplicate-writer removal,
-corrective refactoring and cohesive desktop orchestration are in-scope when
-they close retained parity gaps. Unknown compatibility or providers are
-blocked, not guessed. Unrelated platforms and speculative features remain
-deferred.
+Retain required outcomes and remove obsolete provisioning before unrelated
+features. The sole onboarding path is declarative `./install`: Ansible owns
+system convergence, and chezmoi owns declared static user state. There is no
+fallback installer or built-in onboarding for older systems. Handle those
+systems manually, case by case, under separate authorization.
+
+Repository retirement does not require Stow-seeded qualification or prior
+live changes. Preserve required outcomes and still-used payloads, not duplicate
+writers. Keep managed guards and interrupted managed source recovery. The
+final post-deletion revision still needs native qualification on all three
+incumbents. Omarchy reconciliation, duplicate-writer removal and cohesive
+desktop orchestration remain in scope when tied to a retained capability.
 
 Ansible owns system policy and activation, chezmoi owns declared static user
 files, and runtime components own generated state and mutable preferences.
@@ -30,16 +30,17 @@ must fail closed. Host extras need explicit disposition, not silent omission.
 Declared pins and upstream-tracking inputs must be distinguished; convergence
 alone is not reproducible package-version or byte-for-byte evidence.
 
-The active acceptance fleet is `firedragon` (Arch laptop and desktop, including
-AMD/ASUS, power and networking), `ubuntu-mobile-dev` (Debian-family desktop),
-`microdragon` (Debian-family server), and
-`opencode-runtime` (Debian-family local container, without inappropriate boot
-or desktop activation). Their inventory and source must be reinspected rather
-than inferred from historical matrices. The later recorded firedragon power
-disposition removed selection of unsupported hibernation on the audited
+The incumbent acceptance fleet is `firedragon` (Arch laptop and desktop,
+including AMD/ASUS, power and networking), `ubuntu-mobile-dev` (Debian-family
+desktop), and `microdragon` (Debian-family server). Reinspect their inventory
+and source rather than inferring from historical matrices. The later recorded
+firedragon power disposition removed selection of unsupported hibernation on the audited
 zram-only laptop; it does not authorize swap, resume or boot changes.
 Archived `hosts/legacy/{dragon,goldendragon}` remain archives, not active
 targets. The separate mobile profile is not an Ansible fleet host.
+`dev-vm` is a separate inventory profile, not an incumbent acceptance
+target. [Local container targeting](host-model.md#local-container-opt-in)
+remains an inventory opt-in with no enrolled host.
 
 The owner explicitly retired NetBird completely on 2026-11-24. Its repository
 integration and historical documentation references were removed. Existing host
@@ -50,10 +51,9 @@ The follow-up documentation cleanup removed obsolete references from
 `docs/architecture/{host-bringup-parity-catalog,host-model,hot-path-tranche-5,ownership-review-tranches-1-5}.md`,
 `docs/archive/merge-reconcile-2026-11-24/{chezmoi-README,host-bringup-parity-catalog,managed-lifecycle,theme-manager-contract}.md`,
 `docs/archive/migration-2026-05/MIGRATION-RECONCILE-2026-05-11.md`,
-`docs/design/install-elevation.md`,
-`docs/retirement/parity-2026-11-09/{README,legacy-to-managed,matrix,ubuntu-mobile-dev}.md`,
-and `docs/runbooks/opencode-runtime-dragonarchy.md`. Offline checks matched the
-305 retained audit IDs and classifications and resolved 212 referenced host
+the now-retired installer-elevation design,
+and `docs/retirement/parity-2026-11-09/{README,legacy-to-managed,matrix,ubuntu-mobile-dev}.md`.
+Offline checks matched the 305 retained audit IDs and classifications and resolved 212 referenced host
 anchors. The separately authorized host-state cutover remains outstanding.
 
 The selected desktop direction is Quiet Orbit on Pleamar, with Hokum as the
@@ -67,11 +67,968 @@ Preserve canonical `rm-bg`, personal data, unrelated dirty work, `packages/sddm`
 helpers while consumers remain. Trace consumers before deleting a specific
 legacy item; do not delete whole payload trees. The Elephant Copilot plugin was
 explicitly retired; that disposition does not retire independent editor or
-OpenCode integrations. The two headless hosts remain `core_cli` only; retirement
+OpenCode integrations. `microdragon` remains `core_cli` only; retirement
 of unconditional legacy development-tool bootstrap there is not permission to
 remove existing tools or personal state.
 
+## Retirement priority and session protocol
+
+1. Read [AGENTS.md](../../AGENTS.md) and this ledger, then inspect Git state
+   and the relevant implementation. Preserve unrelated work; neither the
+   historical `068f0fa` reconciliation nor a dirty tree is a qualified baseline.
+2. Choose the first actionable gap, or a bounded replacement that closes its
+   dependencies. Identify the retained outcome, affected hosts, current and
+   replacement owners, and recovery boundary. Required outcomes stay in scope
+   until the owner explicitly retires them. If blocked, advance another open gap.
+3. Validate requirements, remove duplication, simplify the remaining work,
+   shorten trustworthy feedback, and automate stable repetition as appropriate.
+   Run focused checks without weakening acceptance. Never infer system,
+   static-user or runtime ownership from matching bytes or a running service.
+4. Update the existing row with exact changed paths, checks and results,
+   remaining blockers and the next action. Keep evidence linked and dated;
+   use the existing IDs, not a competing plan or completion percentage.
+5. Keep unrelated features deferred until obsolete provisioning and CI
+   dependencies are removed and the final revision is qualified on all three
+   incumbents. Do not make retirement conditional on old-system onboarding.
+   Bounded repository work is authorized; the
+   [operating boundary](#qualification-and-operating-boundary) still governs
+   live operations and release actions.
+
 ## Parity and retirement closure ledger
+
+### Open gates and next repository actions
+
+| Rows | Gate still open | Next bounded action |
+| --- | --- | --- |
+| 3/4/7/8/10/12/15 | Managed Lua startup and headless exclusions are verified in source plans. [Private launcher namespace reservation](#private-launcher-namespace-reservation) is covered offline; shared teardown, the pinned Walker/Elephant endpoint and provider/build coupling, pair recovery, incumbent polkit conflicts and optional swww remain open. | Keep the fixed Walker/Elephant pair selected. Review an immutable private-pair artifact and its provider/unit dependencies before considering runtime wiring; qualify native exit and interruption separately. |
+| 1/2/6/13/15 | The [second source wave](#rows-16131415-second-source-wave) removed the experimental transition paths. Generation, refusal, [effective config](#guarded-apply-effective-config) and recovery evidence is offline or mocked, not native. [Core `.zshrc`](#core-zshrc-publication), [core `.zshenv`](#core-zshenv-publication), Neovim [`init.lua`](#core-neovim-initlua-publication), [`dragon_plugins.lua`](#core-neovim-module-publication), [Kickstart `health.lua`](#kickstart-health-publication) and [Snacks `snacks.lua`](#neovim-snacks-publication), [Fastfetch](#fastfetch-single-publisher) and [both Yazi files](#yazi-config-publication) use witnessed no-clobber publication and receipt-checked private updates. The [empty Neovim custom plugin scaffold](#neovim-custom-plugin-scaffold-withdrawal) is no longer delivered; the import slot is personal. The selected [Zoom preference baseline](#zoom-preference-baseline) adds read-only restore admission, not a restore path. | Review the remaining selected Kickstart plugin bulk leaves for retained outcomes and conflicts. Separately authorize clean-home, repeat and interruption qualification for guarded apply (both core Zsh and all four published Neovim files on every incumbent; Fastfetch, both Yazi files and Zoom on selected desktops) and local/SSH source recovery on the final revision. Source evidence is not target consent. |
+| 2 | [Optional app config selection](#row-2-optional-app-config) is implemented in source. Older home files may still be read by manually launched clients; conflicting preferences block guarded apply. | Review existing external-app targets separately where needed. Qualify selected app config and plugin behavior on an authorized managed home; package/provider qualification is separate. |
+| 3/4/5/14/15 | Fresh Git helper admission has offline evidence; native enrollment, repeat and upgrade remain unqualified. | Seek separate authorization for read-only native inspection and managed clean-home qualification. Do not use older hosts as onboarding fixtures. |
+| 6/7/15 | Debian omits the Arch tray declaration in managed source; FireDragon still selects it without an executable or icon provider. | Obtain the owner's explicit retain/retire decision for FireDragon. If retained, cover both dependencies and qualify the tray natively; if retired, review incumbent preservation before removing its declaration and obsolete icon glue. |
+| 9 | The [headless Docker declaration](#row-9-headless-docker) is verified offline. No installed host was changed. | Under separate authorization, qualify native package resolution, unit ownership and repeat convergence on `dev-vm`; it is not an incumbent acceptance host. |
+| 9/12/15 | [FireDragon Plymouth](#firedragon-plymouth-staging) has package selection and guarded offline staging, not boot activation. State-bound Limine rebuild retry has source and mocked evidence only. | Review the active boot and initramfs layout, preservation and recovery before seeking separate boot qualification. Do not treat a pending rebuild as ready to reboot. |
+| 14/15 | The first source wave removed the legacy Debian Docker/VM lanes and retained managed checkout validation and the plan exporter. These checks are not managed native acceptance. | Run full managed exporter checks with mikefarah yq v4 and qualify the final managed paths; no old installer or Stow-seeded test is a prerequisite. |
+| 1–15 | No incumbent fleet acceptance or final post-deletion qualification. The VPN dispositions are repository retirements, not live cleanup. | Obtain scoped authorization for native qualification and any separate manual incumbent work; enforce the [completion gate](#qualification-and-operating-boundary) on each host. |
+
+See the [numbered closure rows](#numbered-closure-rows) for the full retained
+scope, including gaps outside these immediate actions.
+The current [inventory](../../infra/ansible/inventory/hosts.yml) also lists
+`dev-vm` under `debian` and `server`. Its separate headless source check
+does not make it an incumbent acceptance target.
+
+### Row 9: Headless Docker
+
+`infra/ansible/inventory/host_vars/dev-vm/00-defaults.yml` is the only checked-in
+Docker opt-in. `scripts/install/deps.manifest.toml` and
+`infra/ansible/roles/packages/{defaults/main.yml,tasks/docker-plan-preflight.yml}`
+derive `native_docker`: Ubuntu apt selects exactly `docker.io`, `docker-compose`
+and `docker-buildx`, without Hyprland or other desktop dependencies. Arch
+Hyprland remains optional; the three incumbents stay opted out.
+
+`infra/ansible/roles/system_services/tasks/{preflight,docker-preflight,main}.yml`
+owns the existing package, configuration and unit safety gate.
+`infra/ansible/playbooks/hot-path-tranche-1.yml` and
+`infra/ansible/roles/packages/tasks/{install,upgrade}.yml` call it before native
+package actions; `infra/ansible/playbooks/site.yml` rechecks it before enabling
+the native socket and enabling/starting the engine. Ubuntu 26.04 over SSH with
+systemd is required for the headless tuple; container/chroot targets are
+refused. No Docker group grants, desktop services, daemon config or data
+migration are selected. See the [dev-vm runbook](../runbooks/dev-vm.md).
+
+Offline checks passed: `tests/shell/package-plan-export-check.py` (7, mikefarah
+yq v4), `tests/shell/package-closure-check.py` (18),
+`tests/shell/host-scope-check.py` (5), and Ansible syntax for `site.yml` and
+`update.yml`. Native apt resolution and
+activation, repeat convergence, and recovery have not been exercised. The next
+step needs separate authorization; no package, service, SSH or VM action ran.
+
+### Row 2: Optional app config
+
+`infra/chezmoi/lib/host_selection.py` now freezes explicit normalized app and
+package-config selections for local and remote source generation. The
+`infra/chezmoi/manifests/app-*.manifest` variants move OpenCode, Zed, Typora
+and the Xournal++ reference behind inventory opt-ins and align
+LazyGit/Fastfetch/Yazi settings with their package profiles. Core Neovim and
+tmux, managed Kitty, Hyprland, Vivaldi, Wlogout and capture are retained.
+`microdragon` has no new package group or service enabled by this config change.
+
+The OpenCode activation variants under `infra/chezmoi/app-state/` are always
+managed. The relocated specs and helpers are in
+`packages/opencode/dragon-integration/`. The Zsh startup files and
+`packages/nvim/.config/nvim/lua/dragon_plugins.lua` gate the Dragonarchy
+integrations and skip their previous autoload slots. No home cleanup runs.
+`infra/chezmoi/lib/guarded_apply.py` uses the exact verified journal to refuse
+alternate or unowned app source, redirected target ancestors, and differing
+existing external preferences. It does not establish target ownership or
+provide an existing-home migration. See the
+[operator contract](../../infra/chezmoi/README.md#optional-app-configuration).
+
+**2026-11-28 | Rows 1/2/6/13/15 — static app destination types.**
+Historical behavior before [Fastfetch isolation](#fastfetch-bulk-apply-isolation)
+and [Yazi keymap publication](#yazi-keymap-publication):
+`app-fastfetch.manifest` and `app-yazi.manifest` select regular
+`~/.config/fastfetch/config.jsonc`, `~/.config/yazi/keymap.toml` and
+`~/.config/yazi/yazi.toml`. The shared `infra/chezmoi/lib/guarded_apply.py`
+now refuses non-regular entries at those mapped leaves before chezmoi or
+its post-hooks run. It checks the link itself, including dangling links,
+without reading or comparing target contents. Absent targets and regular
+files retain their existing apply path, including across payload updates.
+An unrelated regular file at one of these leaves is still indistinguishable
+from a managed one; neither a source receipt nor equal bytes establishes
+destination ownership. No target is checked if its mapping is absent.
+
+`python3 -B tests/shell/chezmoi-apply-generation-check.py -v` passed 20/20
+and `python3 -B tests/shell/managed-mime-apply-conflict-check.py -v` passed
+5/5 in verified private ext4 scratch. The first check passes the mocked
+local `install` and generated SSH handoffs through the real guard with
+synthetic source generations. The subprocess sentinel was not reached for
+conflicts, and target types, link text, inodes and personal bytes survived.
+These are user-target refusals after source reconciliation, not rollback
+of source or system work. Other ordinary static leaves (e.g. core Neovim),
+unjournaled exact directories outside existing checks, and static shadowing
+of excluded Zoom or theme runtime inputs are not covered by this change.
+See [Zoom and theme runtime inputs](#zoom-and-theme-runtime-inputs) for the
+follow-up. Qualify clean-home apply, repeat and interruption on the final
+revision under separate authorization; older systems remain manual work.
+
+#### Ordinary static regular-file admission
+
+**2026-11-28 | Rows 1/2/6/13/15.** Local `install` and the generated SSH play
+both enter `infra/chezmoi/lib/guarded_apply.py` with a source generation.
+At this probe Fastfetch and Yazi had a regular-file type check at their
+selected leaves; core `.zshrc` from `session-zsh.manifest` had no leaf check.
+Absent targets and unknown regular files, equal or different, reached chezmoi
+dispatch on those paths. The first [Fastfetch](#fastfetch-single-publisher)
+and [Yazi keymap](#yazi-keymap-publication) changes covered only those two
+leaves. In the same probe, for a selected LazyGit preference, the guard
+instead requires the expected bytes and mode, the effective user's UID, a
+single link and no xattrs on an existing regular file. An exact match passes
+that compatibility check; it does not establish who published the target.
+The later [Yazi config](#yazi-config-publication) and
+[core `.zshrc`](#core-zshrc-publication) work supersedes the remaining two
+ordinary static mappings reported in this historical probe.
+
+[`tests/shell/managed-regular-file-conflict-check.py`](../../tests/shell/managed-regular-file-conflict-check.py)
+passed **4/4** in verified private ext4 scratch. It used selected manifest
+payloads, computed a real source generation before creating any destination
+files, then ran the locked guard with every child mocked. The different
+LazyGit target blocked all dispatch; the synthetic home and source were
+unchanged across each guard call. This tests admission, not chezmoi's write
+behavior or managed repeat convergence.
+
+No retained target-side ownership record was found for these ordinary static
+leaves. The retired target-exchange/successor evidence is not consumed by
+ordinary apply. The retained Hokum palette publication has its own runtime
+receipt and identity checks in `theme-bootstrap`; guarded apply rejects static
+mappings into that runtime slot instead of borrowing its receipt. To protect
+ordinary static updates without blocking legitimate repeats would require a
+managed publication contract that records successful writes from absent
+destinations and revalidates the target before later mutation, including
+interrupted publication. This check changes no admission policy and does not
+authorize adopting an existing home.
+
+#### Read-only core `.zshrc` conflict diagnostic
+
+**2026-11-28 | Rows 1/2/6/13/15.** The standalone
+[`check-zshrc-conflict.py`](../../infra/chezmoi/lib/check-zshrc-conflict.py)
+checks only the plain `.dragonarchy-zshrc.zsh` candidate from `session-zsh.manifest` against
+the explicit `--home` (which must match `HOME`). It reuses the manifest and
+candidate rules in `infra/chezmoi/lib/sync_manifest.py` with descriptor-read
+inputs. It does not inspect or create ownership records. An existing regular
+file is reported as unknown even when the bytes match. A two-link symlink is
+reported as `symlink-unverified`, not as a verified publication.
+
+`python3 -IB tests/shell/zshrc-conflict-check.py` passed **8/8** in verified
+private ext4 scratch. Observed results: `absent` (0), `unknown-equal` (1),
+`unknown-differing` (1), `symlink-unverified` (2), `unsafe-type` (2), and refusal (2). The source and
+synthetic-home snapshots were unchanged, including input access times.
+See the [CLI contract](../../infra/chezmoi/README.md#check-an-existing-zshrc-without-applying)
+and [reproducible evidence](zshrc-conflict-evidence.md). Neither `install` nor
+the generated SSH play calls the diagnostic; they use the shared guard below.
+The diagnostic does not establish target ownership or native qualification.
+
+#### Core `.zshrc` publication
+
+**2026-11-28 | Rows 1/2/6/13/15.** `infra/chezmoi/manifests/session-zsh.manifest`
+stages the unchanged shell payload as a hidden source-only input.
+`infra/chezmoi/lib/guarded_apply.py` fences bulk mappings for the startup leaf,
+private slot and staged-name alias before any apply child runs.
+`infra/chezmoi/lib/fastfetch_publish.py` supplies the witnessed creation and
+receipt-verified update in the home root, separate from Yazi and Fastfetch.
+An unknown existing leaf blocks even when equal; stale source pruning does
+not touch the home. The shell overlays are unchanged. See the later
+[`.zshenv` publication](#core-zshenv-publication) for the second startup file.
+
+[Synthetic checks passed 69/69](zshrc-conflict-evidence.md), covering the local
+and generated SSH handoffs, refusal, clean creation, repeat, receipt-checked update,
+interruption and actual Zsh startup/dot-sourcing semantics. The command
+and both handoffs were tested without live homes, actual apply children or
+hooks. No target adoption or recovery executor is provided. Next: separately
+authorize final-revision native qualification and any review of incumbent
+home conflicts; source generation is not proof of home ownership.
+
+#### Core `.zshenv` publication
+
+**2026-11-28 | Rows 1/2/6/13/15.** `infra/chezmoi/manifests/session-zsh.manifest`
+stages the unchanged `.zshenv` as `.dragonarchy-zshenv.zsh`, a hidden source
+input. `infra/chezmoi/lib/guarded_apply.py` is the common apply boundary for
+`install` and the play generated by `scripts/lib/remote-sync.py`. It fences
+bulk actions against `~/.zshenv`, `~/.dragonarchy-zshenv` and the encoded
+input name on every stack, even with no journal entry for the input. It
+requires the exact staged journal input and inspects its receipt and the
+other applicable slots before dispatching chezmoi or hooks. Reconciliation
+can prune an unchanged journal-owned `dot_zshenv` source entry; it retains
+unjournaled source, and a remaining mapping blocks apply.
+
+`infra/chezmoi/lib/fastfetch_publish.py` reuses the witnessed publisher in a
+separate home-root slot. Existing unknown `.zshenv` blocks even if equal.
+Clean creation links without replacement, and updates leave the public link
+stable while replacing only the verified private input and receipt. The
+unchanged payload runs on noninteractive Zsh startup; there is no wrapper.
+
+Offline evidence: `python3 -IB tests/shell/<suite>.py -q` passed **74/74**:
+`chezmoi-apply-generation-check` 43, `zshrc-conflict-check` 8,
+`managed-regular-file-conflict-check` 5, `managed-mime-apply-conflict-check` 5,
+and `managed-runtime-apply-conflict-check` 13. The generation suite uses the
+local handoff and the guard from the generated SSH archive, with apply and
+hooks mocked. It covers equal and different unknown files, source aliases,
+no-clobber creation, stable updates, replacement receipts and interruption.
+`tests/shell/remote-sync-check.py` was updated for the hidden input and
+syntax-checked, not run. A read-only inventory/source plan checked all three
+incumbents and `dev-vm`; `/usr/bin/zsh -dfn packages/zsh/.zshenv` and an
+isolated noninteractive startup fixture passed. Logs and the inventory
+probe: `/workspaces/.ubuntu-disposable-scratch/dragon-zshenv.bffDuM4U`.
+
+There is no adoption, rollback or automatic recovery of publisher state.
+Bulk apply, individual publications, and hooks are not one transaction;
+interruption or a late refusal can leave earlier work in place. The source
+lock covers supported writers, not other same-user processes or namespace
+changes. Alternate `ZDOTDIR` and personal compiled startup files are not
+managed. The next gate remains separately authorized final-revision native
+qualification and review of any incumbent conflicts.
+
+#### Core Neovim `init.lua` publication
+
+**2026-11-28 | Rows 1/2/6/13/15.** The required Neovim directory in
+`infra/chezmoi/manifests/devtools-core.manifest` previously mapped `init.lua`
+as an ordinary file. With that mapping present, the prior guard reached
+mocked bulk apply with different personal bytes already at the destination.
+The manifest now excludes only that leaf from the directory mapping and
+stages the unchanged payload as `.dragonarchy-nvim-init.lua`. All four
+inventory plans (`firedragon`, `ubuntu-mobile-dev`, `microdragon`, `dev-vm`)
+preserve every other source entry, including the OpenCode activation and
+plugin selections.
+
+`infra/chezmoi/lib/guarded_apply.py` fences bulk actions for the leaf, its
+private slot and the encoded staged-name alias, including destructive source
+and redirected target ancestors. An unchanged journal-owned old mapping can
+be pruned from source only; a remaining mapping blocks apply. The required
+exact staged input and `infra/chezmoi/lib/fastfetch_publish.py` publisher
+receipt are checked before the local or generated SSH handoff dispatches
+chezmoi or hooks. Both equal and different unknown `~/.config/nvim/init.lua`
+files block without adoption. A clean publication creates the relative
+`init.lua -> .dragonarchy-init/init.lua` link without clobbering; a verified
+update replaces only the private payload and receipt, leaving the public
+link and neighboring files unchanged. This does not take ownership of the
+Neovim directory or change sibling bulk mappings.
+
+Offline suites passed **84/84**: `tests/shell/chezmoi-apply-generation-check.py`
+(46), `managed-{regular-file,mime-apply,runtime-apply}-conflict-check.py`
+(5/5/13), `managed-desktop-source-check.py` (3), `optional-app-config-check.py`
+(4) and `zshrc-conflict-check.py` (8). The generation suite covers mocked
+handoffs, zero child dispatch and unchanged fixture identities/bytes on
+refusal, aliases, unsafe layouts, clean link creation, receipt-checked update
+and repeat. Scratch logs and probes:
+`/workspaces/.ubuntu-disposable-scratch/dragon-nvim.e6dCIp1W`.
+Neovim 0.11.6, isolated with a stubbed plugin manager, reported the same
+`$MYVIMRC`, sibling module lookup and OpenCode off/on selections for the
+plain file and published link. No real apply, SSH or plugin bootstrap ran.
+There is no publisher adoption, automatic recovery or rollback. Next:
+review incumbent conflicts separately and qualify final-revision clean
+creation, repeat, and interruption under scoped native authorization.
+
+#### Core Neovim module publication
+
+**2026-11-28 | Rows 1/2/6/13/15.** `devtools-core` is selected in both
+local reconciliation and the frozen SSH bundle for `firedragon`,
+`microdragon`, `ubuntu-mobile-dev` and `dev-vm`. It mapped
+`packages/nvim/.config/nvim/lua/dragon_plugins.lua` to the ordinary
+`dot_config/nvim/lua/dragon_plugins.lua` bulk leaf; the prior shared guard
+reached mocked bulk apply with different personal bytes at that target.
+`init.lua` always calls `require('dragon_plugins')`, independently of
+OpenCode opt-in.
+
+`infra/chezmoi/manifests/devtools-core.manifest` excludes only this additional
+leaf and stages its unchanged bytes as `.dragonarchy-nvim-dragon-plugins.lua`.
+`infra/chezmoi/lib/guarded_apply.py` fences the old mapping, the private slot,
+the encoded staged-input alias, and unsafe source or target ancestors before
+chezmoi or hooks. Reconciliation prunes only the unchanged journal-owned old
+source; retained mappings refuse. `infra/chezmoi/lib/fastfetch_publish.py`
+uses an independent witness and receipt in
+`~/.config/nvim/lua/.dragonarchy-dragon-plugins/`. An existing target without
+that witness refuses even if bytes match. Clean publication creates the
+relative `dragon_plugins.lua -> .dragonarchy-dragon-plugins/dragon_plugins.lua`
+link without replacement. A verified update keeps the public link and
+replaces only the private payload and receipt. No module logic, receipt
+format, launcher, inventory, or overlay and opt-in selection changed.
+
+Offline checks passed **86/86**: `tests/shell/chezmoi-apply-generation-check.py`
+(48), `tests/shell/managed-regular-file-conflict-check.py` (5),
+`managed-mime-apply-conflict-check.py` (5), `managed-runtime-apply-conflict-check.py`
+(13), `managed-desktop-source-check.py` (3), `optional-app-config-check.py` (4)
+and `zshrc-conflict-check.py` (8). The changed generation suite exercises the
+local handoff and guard from the generated SSH archive: equal/different
+unknown files and unknown links keep their bytes, inodes and link targets,
+with no child dispatch. Synthetic fixtures also cover clean/repeat, stable
+updates, source aliases, and redirected `lua` ancestors. The real inventory
+plans match the frozen bundle plans on all four profiles, with no plan
+delta beyond the relocated leaf. Isolated Neovim startup with a stub plugin
+manager preserves runtime search, `require` and OpenCode off/on behavior
+before and after publication and on repeat, with both Lua loaders. Raw
+logs and probe: `/workspaces/.ubuntu-disposable-scratch/dragon-nvim-module.ePWmZDr6`.
+
+No sibling bulk mapping changed in this slice. See
+[Kickstart health publication](#kickstart-health-publication) for the later
+isolation of one additional leaf. There is no adoption, automatic publisher
+recovery, or rollback.
+
+#### Kickstart health publication
+
+**2026-11-28 | Rows 1/2/6/13/15.** `devtools-core` mapped
+`packages/nvim/.config/nvim/lua/kickstart/health.lua` to the ordinary
+`dot_config/nvim/lua/kickstart/health.lua` bulk leaf for all three incumbents
+and `dev-vm`. The prior guard reached mocked bulk apply while different
+personal bytes occupied the target. Neovim discovers the module at that
+runtime path for `:checkhealth kickstart`.
+
+`infra/chezmoi/manifests/devtools-core.manifest` excludes only that leaf and
+stages its unchanged bytes as `.dragonarchy-nvim-kickstart-health.lua`.
+`infra/chezmoi/lib/guarded_apply.py` fences the old and alternate bulk
+mappings, private slot, encoded staged-input alias and unsafe ancestors.
+Reconciliation removes only a matching journal-owned old source leaf; any
+remaining mapping refuses. The existing `infra/chezmoi/lib/fastfetch_publish.py`
+publisher creates `health.lua -> .dragonarchy-health/kickstart-health.lua`
+with an independent witness and receipt. An existing unwitnessed target
+refuses even with equal bytes. A verified update touches only the private
+payload and receipt, not the public link, sibling files, or other receipts.
+The Neovim tree, plugin selections, launcher and inventory are otherwise
+unchanged.
+
+Offline suites passed **88/88**: `tests/shell/chezmoi-apply-generation-check.py`
+(50), `managed-{regular-file,mime-apply,runtime-apply}-conflict-check.py`
+(5/5/13), `managed-desktop-source-check.py` (3), `optional-app-config-check.py`
+(4) and `zshrc-conflict-check.py` (8). The generation suite exercises refusal through
+the local launcher handoff and the guard from the generated SSH archive:
+equal/different unknown files and unknown links retain their contents,
+inodes or link targets, and no child is dispatched. It also covers mapping
+aliases, unsafe `kickstart` ancestors, clean publication, verified update,
+and repeat. `tests/shell/managed-regular-file-conflict-check.py` initializes
+the additional required slot in its fixture. Read-only plans match the
+frozen SSH bundle on all four profiles, with exactly one relocated leaf.
+Isolated Neovim 0.11.6 discovery, completion, `require` and `:checkhealth
+kickstart` output match for a plain file and the published link, including
+repeat and both Lua loaders. `before.log`, `after-verified.log`, suite logs
+and `probe.py`:
+`/workspaces/.ubuntu-disposable-scratch/dragon-nvim-health.vvUP8NsR`.
+
+The selected Kickstart plugin modules remain bulk leaves. The empty
+`lua/custom/plugins/init.lua` scaffold was later
+[withdrawn](#neovim-custom-plugin-scaffold-withdrawal), not published.
+No live apply, SSH, adoption, recovery or rollback was run; final-revision
+native clean creation, repeat and interruption remain separate qualification
+gates.
+
+#### Neovim Snacks publication
+
+**2026-11-28 | Rows 1/2/6/13/15.** `devtools-core` is always selected,
+including in frozen SSH bundles for the three incumbents and `dev-vm`.
+It mapped `lua/custom/plugins/snacks.lua` into the ordinary Neovim bulk tree.
+The prior local handoff and archived SSH guard both admitted mocked bulk
+apply with a different personal `snacks.lua`. Neovim `init.lua` calls
+`dragon_plugins.imports()`, which selects the public `.lua` name as
+`custom.plugins.snacks`. Lazy resolves the individual import through `lsmod`
+and `loadfile`, not `require` on the Snacks spec.
+
+`infra/chezmoi/manifests/devtools-core.manifest` excludes only that leaf and
+stages the unchanged payload as `.dragonarchy-nvim-snacks.lua`.
+`infra/chezmoi/lib/guarded_apply.py` fences the old and alternate bulk
+mappings, encoded input alias, private slot and unsafe ancestors before
+chezmoi or hooks. A matching journal-owned old source is pruned; retained
+mappings refuse. `infra/chezmoi/lib/fastfetch_publish.py` independently
+witnesses the relative `snacks.lua -> .dragonarchy-snacks/snacks.lua` link.
+An unwitnessed equal or different file or symlink refuses without creating
+a child process. Repeat leaves the link, payload and receipt unchanged; a
+verified update changes only the private payload and receipt. Other leaves,
+prior receipts, plugin logic, providers, launcher and inventory are unchanged.
+
+Offline suites passed **91/91**: `tests/shell/chezmoi-apply-generation-check.py`
+(53), `managed-{regular-file,mime-apply,runtime-apply}-conflict-check.py`
+(5/5/13), `managed-desktop-source-check.py` (3), `optional-app-config-check.py`
+(4) and `zshrc-conflict-check.py` (8). The generation suite covers both mocked handoffs,
+preservation of bytes, inodes and sibling entries, a racing occupied leaf,
+bulk aliases, a redirected import directory and private updates.
+`tests/shell/managed-regular-file-conflict-check.py` initializes the new slot
+for unrelated admission checks. Real-inventory source plans match frozen SSH
+plans on all four profiles with exactly one leaf relocated. Installed Lazy
+and Neovim 0.11.6 discover the same import and resolve the same spec for the
+plain file, final link and repeat with `vim.loader` off and on. No plugin
+setup, bootstrap or activation ran. `before.log`, `after.log`, `probe.py`
+and suite logs: `/workspaces/.ubuntu-disposable-scratch/dragon-nvim-snacks.exXYI26M`.
+
+The next reviewed leaf was the
+[empty custom plugin scaffold](#neovim-custom-plugin-scaffold-withdrawal).
+No live apply, SSH, adoption, rollback or recovery ran. Final-revision
+native clean creation, repeat and interruption remain separate gates.
+
+#### Neovim custom plugin scaffold withdrawal
+
+**2026-11-28 | Rows 1/2/6/13/15.** The prior local handoff and archived
+SSH guard admitted mocked bulk apply over a different personal
+`~/.config/nvim/lua/custom/plugins/init.lua`. The shipped source at
+`packages/nvim/.config/nvim/lua/custom/plugins/init.lua` contained only
+comments and `return {}`; it provided no plugin and was not needed to
+resolve sibling imports. This slice removes that source and explicitly
+excludes its bulk destination in `infra/chezmoi/manifests/devtools-core.manifest`.
+`infra/chezmoi/lib/guarded_apply.py` refuses any retained mapping to the
+personal slot (including modified, remove and other alternate spellings)
+or an unsafe ancestor before dispatch. Normal reconciliation prunes
+only the matching journal-owned source leaf; it does not delete or
+claim the home file. There is no staged input, publisher or receipt for
+this slot. The plugin discovery code, other mappings and receipts,
+inventory and launcher are unchanged.
+
+Offline suites passed **92/92**: `tests/shell/chezmoi-apply-generation-check.py`
+(54), `managed-{regular-file,mime-apply,runtime-apply}-conflict-check.py`
+(5/5/13), `managed-desktop-source-check.py` (3), `optional-app-config-check.py`
+(4) and `zshrc-conflict-check.py` (8). The generation suite exercises
+both mocked handoffs: ordinary admission preserves the existing personal
+file with no selected writer; retained equal and different stale mappings
+and destructive or redirected ancestors refuse with zero child dispatch
+and preserve the source and target snapshots. The optional-app check
+now supplies its own personal `init.lua` fixture.
+
+Read-only local and frozen SSH plans match for `firedragon`, `microdragon`,
+`ubuntu-mobile-dev` and `dev-vm`, with only the scaffold mapping removed.
+Offline Neovim 0.11.6 and Lazy resolve the same plugin set with the old
+scaffold and without it; a personal `init.lua` still adds its own spec, and
+sibling file and directory imports still resolve with both Lua loaders.
+No plugin setup, bootstrap, download or activation ran. `probe.py`,
+`before.log`, `after.log` and suite logs:
+`/workspaces/.ubuntu-disposable-scratch/dragon-nvim-plugin-init.PGZxfNbP`.
+
+Next: review the remaining Kickstart plugin bulk leaves separately. No
+live apply, SSH, adoption, recovery or rollback was run. Final-revision
+native clean-home, repeat and interruption qualification remains open.
+
+#### Fastfetch publication ownership blocker
+
+**2026-11-28 | Rows 1/2/6/13/15.** The selected candidate was the plain
+`~/.config/fastfetch/config.jsonc` on `firedragon` and `ubuntu-mobile-dev`.
+[`app-fastfetch.manifest`](../../infra/chezmoi/manifests/app-fastfetch.manifest)
+then mapped its package directory into `dot_config/fastfetch`. Both
+[`install`](../../install) and the generated
+[`remote-sync.py`](../../scripts/lib/remote-sync.py) play pass the source
+generation to the packaged
+[`guarded_apply.py`](../../infra/chezmoi/lib/guarded_apply.py). That guard
+admitted ordinary regular files at the leaf and ran bulk chezmoi apply with
+no per-file publication witness. A successful exit plus a path stat or hash
+cannot establish that the inode now there was published by that invocation,
+even if the guard recorded a pending intent before dispatch.
+
+Do not add a second writer beside that bulk mapping. Isolating the leaf
+requires closing effective target actions, including alternate mappings and
+destructive ancestors; a manifest exclusion alone cannot remove an
+unjournaled entry. The bulk path at that probe also did not pin the effective
+chezmoi configuration; see the [effective-config follow-up](#guarded-apply-effective-config).
+The [source-script refusal](#source-script-refusal) does not establish target
+ownership.
+A separate publisher could create from absence without clobbering, but a stat
+followed by a rename is not a conditional replacement: the source lock does
+not prevent unrelated writers from changing the name. Writing through an
+already-open descriptor would spare a replacement inode but could still
+modify the prior inode after it was moved elsewhere.
+
+The publication probe did not change production, admission or inventory
+behavior. In verified private ext4 scratch, the existing ordinary admission,
+MIME and runtime guard suites passed **4/4**, **5/5** and **8/8**; six selected
+apply-generation regressions including the mocked local and generated SSH
+handoffs passed **6/6**; desktop source planning passed **3/3**.
+No installer, native apply, SSH,
+target publication or recovery ran. Next: establish the exclusive managed
+write path for this leaf without changing other static branches, and define
+which writers the publication protocol can exclude before implementing
+verified replacement and a durable pending/complete record. Equal existing
+bytes remain unproven; these checks do not qualify a managed home.
+
+##### Fastfetch bulk apply isolation
+
+**2026-11-28 | Rows 1/2/6/13/15.** `infra/chezmoi/manifests/app-fastfetch.manifest`
+now selects the single canonical package file as
+`~/.config/dragon/defaults/fastfetch.jsonc`. The former package directory had
+no other assets. Read-only plans from the checked-in inventory show that this
+input follows native `core_cli` (Arch `firedragon`) and `hyprland_session`
+(Debian `ubuntu-mobile-dev`) selection; `microdragon` and `dev-vm` select
+neither the input nor the default. Comparing with the prior manifest removes
+only the old `dot_config/fastfetch` directory and `config.jsonc` entries and
+adds the named input on the desktops. All other plans, including Yazi,
+LazyGit, OpenCode and the explicit About config, are unchanged. No provider,
+launcher, inventory or package change was needed.
+
+`infra/chezmoi/lib/guarded_apply.py` reuses the runtime mapping check under
+the exact-generation lock, before dispatch on both local and generated SSH
+paths, independent of profile selection. It rejects the default even with
+matching or journal-owned source content, alternate file/directory actions
+(including `.literal` and `.literal.tmpl`), exact/remove/external or redirected
+source ancestors, and any mapped ancestor that would replace a non-directory
+target. `literal_.` cannot hide a descendant action by collapsing onto the
+current parent. The existing inert source-control/script checks and pinned
+effective config still apply. Plain retained siblings are not treated as
+Fastfetch's default. A matching journal-owned prior mapping is pruned from
+source by ordinary reconciliation; an unjournaled mapping remains in source
+and blocks apply. Neither path adopts or removes the home default.
+
+Verified in private ext4 scratch: `tests/shell/chezmoi-apply-generation-check.py`
+**22/22**, `managed-runtime-apply-conflict-check.py` **13/13**,
+`managed-desktop-source-check.py` **3/3**,
+`managed-regular-file-conflict-check.py` **4/4**,
+`managed-mime-apply-conflict-check.py` **5/5**,
+`chezmoi-withdrawn-mappings-check.py` **5/5**, and the selection cases of
+`optional-app-config-check.py` **2/2**. The Fastfetch guard fixtures used
+completed source generations, mocked apply and hooks, checked zero dispatch
+on refusal, and compared source and home names, bytes, inodes and link text.
+Read-only `chezmoi managed --include=all` on inert synthetic sources with
+explicit empty TOML confirmed `.literal` suffix order, the directory
+distinction and `literal_.` flattening on chezmoi 2.72.2. No real apply,
+adoption, publication, SSH or recovery ran.
+
+At this stage there was no publisher or receipt. The [single publisher](#fastfetch-single-publisher)
+below supersedes this temporary layout. The mapping fence is not general
+confinement of arbitrary templates or concurrent same-UID processes.
+
+##### Fastfetch single publisher
+
+**2026-11-28 | Rows 1/2/6/13/15.**
+`infra/chezmoi/manifests/app-fastfetch.manifest` stages the same selected package
+payload as `.dragonarchy-fastfetch.jsonc` at the source root. It is not a bulk
+target. `infra/chezmoi/lib/guarded_apply.py` uses only the exact generation's
+regular-file record and refuses a retained unowned input, mappings to the
+former named input, the default or publisher state, and unsafe mapped
+ancestors. The guard checks publisher state before bulk and again after bulk,
+before the desktop hooks. `infra/chezmoi/lib/sync_manifest.py` adds
+`infra/chezmoi/lib/fastfetch_publish.py` to the actual SSH bundle allowlist.
+`install`, `scripts/lib/remote-sync.py`, inventory and About are unchanged.
+
+The private mode-`0700` `~/.config/fastfetch/.dragonarchy` directory is created
+exclusively and is the first durable intent. The publisher creates a private
+symlink witness, pins that inode, then hard-links the symlink itself into the
+public `config.jsonc` name. An occupied name causes a no-clobber refusal, even
+if it is a dangling symlink. The committed receipt binds the parent and state
+identities, original symlink inode/metadata and exact link text (checked against
+the witness), the private input's inode/metadata and digest, and the receipt's
+own inode. Updates stage a new file and rename only inside the private
+directory; the public name and inode are never replaced or written through.
+The directory and receipt are fsynced. An incomplete directory, unexpected
+artifact, changed link, or stale/mismatched receipt blocks later dispatch;
+no equality-based adoption, cleanup, or publisher recovery is provided.
+With no prior publication, deselection leaves personal defaults alone; with
+an intact publication it leaves the last input in place and readable.
+
+The source lock serializes supported publishers. No-follow directory opens,
+target ownership and non-writable-to-others ancestry limit the publication
+boundary; the filesystem must support hard links to symlinks, directory fsync
+and stable file identities. An unrelated same-UID process or privileged
+writer can still interfere, including moving the directory after it is
+opened, or replacing the private input between verification and its internal
+rename. The publisher does not claim a conditional rename in that namespace
+or defend against forged private state by such a writer. Interruption can
+leave new private bytes visible without a valid receipt; later apply refuses
+rather than rolling back those bytes.
+
+Scratch observations: Fastfetch **2.57.1** read a unique fixture from a
+relative symlink named `config.jsonc`; `chezmoi managed --include=all` with
+the pinned empty TOML on **2.72.2** omitted the hidden source-only fixture
+and listed the control file. The generation suite exercised real publisher
+filesystem operations only on synthetic homes with mocked apply and hooks,
+and inspected the actual constructed SSH archive with Ansible dispatch mocked.
+It checked early refusal of equal unknown defaults, unowned source, equal
+copied receipt and interrupted state; no-clobber insertion of a competing
+dangling default; stable-link create/repeat/update/deselection; and source
+immutability across the guard. Verified in private ext4 scratch:
+`tests/shell/chezmoi-apply-generation-check.py` **26/26**,
+`managed-runtime-apply-conflict-check.py` **13/13**,
+`managed-desktop-source-check.py` **3/3**,
+`managed-regular-file-conflict-check.py` **4/4**, and
+`managed-mime-apply-conflict-check.py` **5/5**.
+No native apply, install, publication, recovery or SSH ran. Next: qualify
+the installed target versions, filesystems, clean homes and interruption
+behavior separately on the final revision.
+
+##### Yazi keymap publication
+
+**2026-11-28 | Rows 1/2/6/13/15.** `infra/chezmoi/manifests/app-yazi.manifest`
+excludes only `dot_config/yazi/keymap.toml` from its bulk mapping and stages
+the same package payload as `.dragonarchy-yazi-keymap.toml` at the source
+root. `infra/chezmoi/lib/guarded_apply.py` checks the exact generation's
+record for that input and fences the public leaf, private state directory
+and unsafe mapped ancestors against bulk source actions. The guard checks
+the selected keymap before chezmoi or hooks and rechecks after bulk apply
+before publishing. The local `install` handoff and `scripts/lib/remote-sync.py`
+SSH handoff and inventory are unchanged; the existing allowlist already
+carries `infra/chezmoi/lib/fastfetch_publish.py`.
+
+The shared publisher creates `~/.config/yazi/keymap.toml` exclusively as a
+relative symlink to `.dragonarchy/keymap.toml`, backed by a hard-linked
+symlink witness and a separate receipt under `~/.config/yazi/.dragonarchy`.
+Fastfetch retains its original paths, receipt format and behavior. An
+unknown keymap, including a regular file matching the selected bytes,
+blocks selected apply without adoption. A verified publication supports
+stable repeats and private input updates without replacing the public link.
+Incomplete selected state blocks later dispatch; interrupted updates can
+leave new private bytes visible without a matching receipt. Deselection
+leaves the public leaf and state untouched. There is no adoption, rollback,
+or publisher recovery. At this checkpoint `yazi.toml` still used the bulk
+path, superseded by the [Yazi config publisher](#yazi-config-publication)
+below. The Fastfetch publisher's filesystem and same-UID concurrency limits
+also apply here.
+
+Verified in private ext4 scratch: `tests/shell/chezmoi-apply-generation-check.py`
+**28/28**, `managed-regular-file-conflict-check.py` **5/5**,
+`managed-desktop-source-check.py` **3/3**,
+`managed-runtime-apply-conflict-check.py` **13/13**, and
+`managed-mime-apply-conflict-check.py` **5/5**. The desktop source plan kept
+the hidden input and `yazi.toml` for FireDragon and Ubuntu mobile, and
+neither for the two headless profiles. The local launcher function and the
+actual generated SSH archive/playbook passed synthetic source receipts to
+the real guard with target subprocesses mocked. Equal and different unknown
+regular keymaps were unchanged; refusal reached zero bulk/hook dispatch.
+Synthetic creation, stable repeat, private update, and interrupted-update
+refusal checked link identity, receipt and sibling snapshots. A separate
+isolated parser probe on local Yazi **26.9.1** observed a read-only open
+through the relative link and the unique malformed referent text in its TOML
+diagnostic; the selected payload at the same link layout produced no parse
+diagnostic. No real install, apply, SSH or recovery ran. Next: qualify
+selected host Yazi versions, clean homes, repeats and interrupted managed
+apply on the final revision under separate authorization.
+
+##### Yazi config publication
+
+**2026-11-28 | Rows 1/2/6/13/15.** `infra/chezmoi/manifests/app-yazi.manifest`
+selects both TOML payloads as hidden source-only inputs, with no bulk Yazi
+mapping. `.dragonarchy-yazi.toml` stages the canonical `yazi.toml`.
+`infra/chezmoi/lib/fastfetch_publish.py` reuses the witnessed publisher for
+`~/.config/yazi/yazi.toml`, a relative symlink to
+`.dragonarchy-config/yazi.toml`. This separate mode-`0700` directory contains
+its own witness, private input and receipt. Existing keymap and Fastfetch
+paths and receipt format are unchanged; neither receipt can authorize the
+new slot. No launcher, SSH generator, bundle allowlist or inventory change
+was needed.
+
+`infra/chezmoi/lib/guarded_apply.py` verifies the exact staged inputs and
+inspects selected slots before bulk dispatch, including an existing
+publisher parent with no private state. Its bulk fence protects both Yazi
+leaves, both state directories and their mapped ancestors regardless of
+selection. Reconciliation prunes matching journal-owned old mappings only;
+an unowned retained mapping blocks apply and is not cleaned up. An unknown
+home `yazi.toml`, including identical bytes, blocks selected apply without
+adoption. Deselection leaves the last publication and any personal files
+alone. `infra/chezmoi/README.md` describes this behavior.
+
+Verified in private ext4 scratch: `tests/shell/chezmoi-apply-generation-check.py`
+**31/31**, `managed-desktop-source-check.py` **3/3**,
+`managed-regular-file-conflict-check.py` **5/5**,
+`managed-runtime-apply-conflict-check.py` **13/13**,
+`managed-mime-apply-conflict-check.py` **5/5**, and the selection cases of
+`optional-app-config-check.py` **2/2**. Desktop source plans contain both
+hidden inputs; the two headless plans contain neither. The extracted local
+handoff and the actual generated SSH archive/playbook fed the shared guard
+with target subprocesses mocked. Synthetic tests checked stable public
+link and receipt identity on repeat, a receipt-backed private update,
+unchanged keymap state, deselection, and refusal of equal/different unknown
+files and interrupted state with zero bulk or hook dispatch on later
+conflicting runs. The injected interruption itself followed mocked bulk;
+it left changed private bytes with a stale receipt and ran no hooks.
+
+No native install, apply, SSH or recovery ran. Bulk and the sequential
+publications are not atomic as a group and do not defend against unrelated
+same-UID or privileged writers. The filesystem requirements and no-recovery
+boundary above still apply. Next: qualify selected hosts' Yazi versions,
+clean homes, repeats and interruption behavior on the final revision under
+separate authorization.
+
+#### Source-script refusal
+
+**2026-11-28 | Rows 1/2/6/13/15.** The shared local/SSH
+[`guarded_apply.py`](../../infra/chezmoi/lib/guarded_apply.py) now refuses
+source-script names under the generation lock before chezmoi or any post-hook
+dispatch. The check covers non-directory entries starting with `run_` at
+scanned depths, including templated names and links without following them.
+Ordinary literal names and real directories still pass this name check.
+
+[`managed-runtime-apply-conflict-check.py`](../../tests/shell/managed-runtime-apply-conflict-check.py)
+passed **9/9** in verified private ext4 scratch. Nine inert script name/type
+cases each refused both headless and desktop guarded paths, with zero child
+calls and identical source/home name, byte, inode and link snapshots.
+Read-only plans for all four inventory profiles passed the same name check
+without materializing payloads. No native apply or SSH ran. See the
+[effective-config follow-up](#guarded-apply-effective-config). The Fastfetch
+publisher and native qualification remain open.
+
+#### Zoom and theme runtime inputs
+
+**2026-11-28 | Rows 1/2/6/13/15.** `session-zoom.manifest` selects named
+defaults and the helper only with `host_zoom_external` on Hyprland.
+`zoom-configure` reads `zoomus.conf` and both case variants of the user
+launcher after apply. The selected desktop manifests keep static theme
+defaults and renderers separate from the preferences, selection, outputs
+and recovery state that automatic `theme-bootstrap` inspects. Source
+exclusions do not remove unjournaled entries from the reconciled source,
+so unrestricted apply could replace those inputs before either helper saw
+them. The shared `infra/chezmoi/lib/guarded_apply.py` now refuses these
+mappings, their destructive or non-directory source ancestors, and a mapped
+directory that would replace a non-directory home ancestor. Matching bytes
+do not authorize the mapping. The guard leaves named defaults, installed
+helpers and unrelated personal source alone; it does not inspect Zoom
+account trees, interactive-only theme state, arbitrary selection targets or
+arbitrary chezmoi controls. See `infra/chezmoi/README.md`.
+
+In verified private ext4 scratch, `python3 -B
+tests/shell/managed-runtime-apply-conflict-check.py -v` passed **6/6**;
+`managed-mime-apply-conflict-check.py -v` passed **5/5**; six targeted
+`chezmoi-apply-generation-check.py -v` cases passed (lock and post-hooks,
+three static-app selection/type cases, and the local and SSH handoffs).
+The new cases used a synthetic completed receipt and the real locked guard,
+asserted no child dispatch on conflict, and compared source and home content
+digests, inodes and link text. Read-only `chezmoi managed` on synthetic source
+verified the file/directory spelling distinction; no actual target apply,
+helper, recovery mode or native operation ran. Next: qualify final-revision
+clean-home application, repeat and managed interruption separately.
+
+<a id="zoom-preference-baseline"></a>
+**2026-11-28 | Rows 1/2/6/13/15 — witnessed Zoom preference baseline.**
+The existing local/SSH guarded post-hook
+[`zoom-configure`](../../packages/theme-runtime/.local/libexec/dragon/zoom-configure)
+reserves `~/.config/.dragon-zoom-preferences` only before adding missing
+settings to `zoomus.conf`. The private intent durably records prior bytes and
+observed metadata, or prior absence, and binds the exact target and staged
+entry. The hook rechecks intent, stage and live baseline before publication;
+first creation uses a no-clobber link. The final seal and read-only admission
+bind the retained intent and live emitted entry by identity and digest, not
+equal bytes alone. Admission returns an immutable prior signature and decoded
+bytes, or `None` only for a valid sealed absence. It rejects malformed or
+noncanonical intent and base64, size mismatches, and metadata inconsistent
+with a prior regular file and the emitted entry. The publisher rejects a
+staged mode or group mismatch before emission. The seal binds the exact
+serialized prior; admission does not independently establish its historical
+contents. `infra/chezmoi/lib/guarded_apply.py` rejects static source
+mappings to the reserved slot even after Zoom is deselected. Neither the
+launcher nor inventory changed.
+
+An existing slot blocks new preference writes; a run with no missing
+preferences requires no new slot. Partial or ambiguous attempts retain their
+evidence and are not resumed, adopted or cleared. An existing preference with
+extended attributes or an unsupported output group is not replaced. The
+helper's cooperative lock is not a compare-and-swap against Zoom or other
+same-user writers; Zoom must be quiescent. Admission is a read-only check,
+not an atomic snapshot or a trust boundary against same-UID changes, and
+does not authorize a later write. No restore executor or operator restore
+command is added.
+
+`python3 -B tests/shell/zoom-preference-baseline-check.py -v` passed **12/12**
+in verified private ext4 scratch. Mocked post-hook writes were not reached
+for missing, copied or stale baseline evidence and newly occupied absence;
+an ambiguous mocked backend left the intent unsealed. Read-only admission
+returned exact prior-file evidence (including an empty file) and accepted
+sealed absence. It refused missing, edited and same-byte wrong-identity
+entries, a changed prior with a stale seal, and malformed prior evidence
+with a matching synthetic seal. Write and child traps stayed clear, and
+fixture bytes and identities were preserved. No real publication, restore, native
+apply or SSH ran. Next: separately authorize selected Zoom clean-home,
+repeat and managed interruption qualification; these checks do not qualify
+restoration or any incumbent host.
+
+<a id="source-controls-before-guarded-apply"></a>
+**2026-11-28 | Rows 1/2/6/13/15 — source controls before guarded apply.**
+Reconciliation preserves unjournaled source entries, and the receipt binds
+their names and contents without interpreting them. The shared
+`infra/chezmoi/lib/guarded_apply.py` now refuses the source controls listed
+in `infra/chezmoi/README.md` under the existing lock, after receipt verification
+and before any apply or hook dispatch. The check does not alter the source
+or cover general chezmoi configuration, template effects or target ownership.
+The generated plans for the three declared incumbents and `dev-vm`, plus
+desktop optional variants, contained no refused controls (eight read-only
+plans covering 23 manifest names).
+`python3 -B tests/shell/managed-runtime-apply-conflict-check.py -v` passed
+**8/8** in verified private ext4 scratch; it exercised both desktop modes
+with synthetic completed receipts, mocked all dispatches, and compared
+source/home identities, content digests and link text.
+`python3 -B tests/shell/managed-mime-apply-conflict-check.py -v` passed **5/5**.
+No real apply, hook, or recovery ran. Native qualification remains the next
+separately authorized step for this boundary.
+
+<a id="guarded-apply-effective-config"></a>
+**2026-11-28 | Rows 1/2/6/13/15 — guarded apply effective config.**
+The shared `infra/chezmoi/lib/guarded_apply.py` now passes explicit empty TOML,
+selected source and destination, and the selected home's default-layout state
+path. It rejects explicit config and mismatched source overrides before any
+child in either phase. The existing local and SSH handoffs and the remote
+bundle allowlist already use this guard and need no changes. No selected
+payload requires chezmoi config data or a config template.
+
+Installed-binary metadata (`go version -m`, isolated `chezmoi --help`, and
+`strace -f -e trace=%file` on isolated `chezmoi dump-config` with inert data
+markers) identified chezmoi **2.72.2**. Default config discovery used
+`XDG_CONFIG_HOME` (or `HOME/.config`) before `XDG_CONFIG_DIRS`. Multiple formats
+at the selected location caused an error when no explicit config was passed.
+`--config /dev/null --config-format toml` did not open the discovered files,
+even when several existed; without an explicit state path the same command
+looked for `/dev/chezmoistate.boltdb`. No config hooks, source templates, apply
+or helpers ran in the trace.
+
+In verified private ext4 scratch, `python3 -B tests/shell/<suite>.py -v`
+passed for `chezmoi-apply-generation-check` **21/21**,
+`managed-regular-file-conflict-check` **4/4**,
+`managed-runtime-apply-conflict-check` **9/9**, and
+`managed-mime-apply-conflict-check` **5/5**. The new generation case checked
+exact child argv/env with inert home and XDG config evidence, zero dispatches
+for overrides in both phases, and unchanged source, home and config snapshots.
+The `tests/shell/update.bats` mock expectation was updated but the installer
+suite was not run. Raw chezmoi, previews, personal template behavior, general
+target ownership and final-revision native qualification remain outside this
+evidence. Next: separately qualify normal state creation and repeat on the
+supported target binaries; the Fastfetch publisher remains a separate blocker.
+
+The Typora night theme remains reference-only because its CSS imports and
+cursor images are absent. Xournal++ has no live preference writer. Zed AI
+off applies to the selected Dragonarchy settings, not manually installed
+profiles or untouched incumbent preferences. OpenCode runtimes, upstream
+plugin/ACP compatibility and provider endpoints were not exercised. The
+carried OpenCode profile references a loopback provider proxy at port 17322,
+`codebase-memory-mcp`, `npx`/`uvx` and `secret-tool`; config selection does not
+establish those dependencies or their credentials.
+
+**2026-11-28 offline checks:** In verified `/workspaces` scratch,
+`tests/shell/optional-app-config-check.py` passed 4/4,
+`tests/shell/chezmoi-apply-generation-check.py` 17/17,
+`tests/shell/checkout-acl-check.py` 7/7, and
+`tests/shell/source-recovery-admission-check.py` 5/5. Six focused
+`tests/shell/remote-sync-check.py` cases passed, including four-profile
+local/bundle parity starting from a source with the optional apps selected.
+Zsh syntax checks passed. No native home apply, remote host execution,
+app/plugin launches or package-wave qualification; Bats was unavailable.
+
+The `ops` gate leaves its output contract intact: the inspected
+[OpenCode V2 renderer](https://github.com/anomalyco/opencode/blob/88ca792e024aa2085fa6e15288be37037c4871d2/packages/cli/src/run/noninteractive.ts)
+emits incremental text slices. The shell joins only string `part.text` values,
+uses `pipefail`, and preserves trailing newlines without writing a temporary
+file. Successful piped output remains raw. Interactive output uses
+`wl-copy` or hex, and partial output goes to stderr in hex; no raw
+terminal fallback exists. External diagnostics, scrollback and clipboard
+retention are outside this contract. The earlier tmux Wayland/X11 fallback
+was reverted because async clipboard delivery cannot safely retry on an SSH
+attach with stale display variables.
+
+<a id="four-host-source-checkpoint--2026-11-28"></a>
+
+### Historical source checkpoint — 2026-11-28
+
+Rechecked the dirty working tree on the sole `main` worktree at `1553ad9`,
+not a frozen release. Scoped validation ran in verified private scratch on
+`/workspaces`. From `infra/ansible`, both `ansible-playbook -i inventory/hosts.yml
+playbooks/{site,update}.yml --syntax-check` invocations used a restricted
+inventory host limit and passed with Ansible core 2.20.1. No play ran.
+
+For each historical baseline selection, `ansible-inventory --host` supplied
+the selection. The table retains the results for the three incumbents.
+Python `tomllib` and `scripts/install/resolve-package-plan.py` resolved the
+package groups and features from `roles/packages/tasks/resolve.yml`; this
+bypassed the shell/yq exporter. `host_selection.select_manifests` and
+`sync_manifest.plan` checked selected source entries without rendering or
+applying a home.
+
+| Host | Package groups | Native packages | Script selections | AUR selections | Manifests | Planned entries |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `firedragon` | 15 | 191 | 12 | 0 | 10 | 663 |
+| `microdragon` | 1 | 49 | 2 | 0 | 3 | 244 |
+| `ubuntu-mobile-dev` | 7 | 169 | 19 | 0 | 10 | 657 |
+
+All listed plans exclude Stow, OpenFortiVPN, NetBird and `wleave-git`. All selected
+script names are covered by the source tier allowlist, not proven installed or
+working. Only FireDragon selects native `plymouth` and `gcr-4`, the Arch tray
+declaration and battery helper; only `ubuntu-mobile-dev` selects apt `gcr4`.
+The 13 checked desktop inputs (session/controller, clipboard, theme, Hokum,
+polkit, Orbit, WOB and idle) are selected on both desktops and absent on
+`microdragon`. The retired Walker restart aliases and legacy fixed polkit unit
+are not selected on any listed host. Static source traces and focused checks
+are recorded with the named owners below.
+
+With `/usr/bin/python3 -B`, the mocked `tests/shell/legacy-desktop-assets-check.py`
+passed 3/3, `Dispatch.test_owner_dispatch_and_transition_only_assertions`
+in `tests/shell/chezmoi-successor-transition-check.py` passed 1/1, and
+`tests/shell/hokum-lifecycle-check.py` passed 6/6. Two mock startup cases
+from `tests/shell/desktop-outputs-check.py` passed: exact-owner preparation
+retry through successful theme startup, and refused theme publication with
+shared activation fenced and output-only restart. No downloads, workflows,
+native package/boot checks, Docker/VM runs or adoption/recovery execution.
+
+### Evidence guide
+
+- **Historical audits:** [November 9 retirement matrices](../retirement/parity-2026-11-09/README.md)
+  retain per-capability IDs, classifications and Ubuntu observations. Their
+  `LC:<line>` citations refer to the ledger as inspected during that audit,
+  not to live line numbers in this document.
+- **Historical pre-merge contracts and receipts:** [merge reference ledger](../archive/merge-reconcile-2026-11-24/managed-lifecycle.md)
+  and its companion documents preserve earlier procedure, capability and test
+  evidence. Their provider and host snapshots are not current selections.
+- **Desktop source history:** the [November 24 desktop checkpoint archive](../archive/managed-lifecycle-desktop-checkpoints-2026-11-24.md)
+  preserves the exact source progression and evidence behind the
+  [desktop summary](#desktop-capabilities-and-ownership). Earlier findings
+  within the archive can be superseded by later entries or reconciliation.
+- **Evidence kept inline for now:** the first-pass residue changes, VPN
+  dispositions, merge/remediation and combined offline checks, and detailed
+  package and target-ownership checkpoints. These are dated or source-scoped
+  observations, not current-tree validation.
+
+The November 24 consolidation changed only `docs/architecture/managed-lifecycle.md`
+and added `docs/archive/managed-lifecycle-desktop-checkpoints-2026-11-24.md`.
+Read-only link, anchor, row-ID and archive-preservation checks and
+`git diff --check` found no documentation regressions. No product checks or
+qualification ran for this documentation pass. Keep package and
+target-ownership evidence inline until its dependencies can be traced as a
+separate slice.
+
+### First-pass residue cleanup — 2026-11-24
+
+- Removed the unreferenced `docs/HANDOFF-CHEZMOI-ARCHITECTURE-CLEANUP.md` and
+  `docs/mobile/droiddesk-arch-feasibility.md`. The current contracts are
+  [chezmoi ownership](../../infra/chezmoi/README.md) and
+  [Omalauncher-only scope](../mobile/architecture.md). Kept the March foundation
+  handoff and its linked ownership reviews and migration phases because the
+  handoff records a legacy-seeded Arch cutover fixture not reproduced in the
+  other checked docs. Kept the old parity catalog because two archived migration
+  runbooks still cite it; it is not a current gate. Kept archived GoldenDragon
+  Pangolin recovery and the linked host/NFS notes.
+- Repaired three relative links in `docs/AUDIO_CONFIGURATION.md` and
+  `docs/archive/merge-reconcile-2026-11-24/managed-lifecycle.md`; the latter was
+  the only edit to the documentation archives. Removed transient provenance
+  from `docs/architecture/firedragon-power-policy.md` and 37 missing receipt
+  paths from `prototype/hokum/README.md`, `prototype/launcher/{README,session-lifecycle}.md`
+  and `prototype/quiet-orbit/{README,HEADLESS-BOUNDARY,KEYBOARD-OWNERSHIP}.md`.
+  Preserved evidence summaries, two reachable Hokum receipts, and Grok CLI
+  documentation. The inbound scan found no surviving use of the deleted docs;
+  all new relative targets and `git diff --check` passed.
+- Removed three obsolete local-evidence rules from `.gitignore`, the unreachable
+  tails of `hosts/firedragon/setup.sh` and `hosts/legacy/{dragon,goldendragon}/setup.sh`,
+  and the dangling `packages/hardware/.config/systemd/user/graphical-session.target.wants/polkit-agent.service`
+  symlink. MicroDragon's refusal was already minimal. The other worker reported
+  passing Bash syntax, 36 isolated exact-refusal invocations, ignore and
+  unchanged managed-polkit checks, and diff whitespace; those checks were not
+  rerun for the docs edit.
+
+No live operations ran. Legacy polkit startup remains unresolved; do not
+infer a replacement from removing the dangling symlink. Follow up on session
+ownership and recovery before any further dependent retirement. Clean-home
+acceptance, cutover/recovery, repeat convergence, and final native qualification
+of the incumbent fleet still require separate authorization and evidence.
 
 ### OpenFortiVPN — repository retirement
 
@@ -141,10 +1098,10 @@ setup orchestration and its referenced helpers remain available behind the
 existing legacy entrypoint rather than being silently retired before cutover.
 No legacy installer, service or target operation was run in this merge.
 
-Desktop stop still fails closed and stops no units, Debian
-smoke remains legacy-driven and unqualified, `guarded_apply` lacks complete
+At this merge checkpoint, desktop `stop` failed closed and stopped no units,
+Debian smoke remained legacy-driven and unqualified, and `guarded_apply` lacked complete
 target/generation authorization, and clean-home, recovery, repeat convergence
-and final native qualification for all four hosts remain outstanding. These
+and final native qualification for the incumbent fleet remain outstanding. These
 source resolutions do not establish that any host is functional or safe to
 apply.
 
@@ -169,9 +1126,12 @@ Those bytes were not rewritten merely to satisfy formatting. The scoped check
 excluding those exact paths passed. No Docker, VM, native package, service,
 SSH, device or host apply was executed. Next: reconcile the retained legacy
 theme-update assertion and the documented guarded-apply/session ownership
-gaps, then separately authorize cutover/recovery and four-host qualification.
+gaps, then separately authorize cutover/recovery and incumbent fleet qualification.
 
 ### Serial regression remediation — 2026-11-24 (source checkpoint at `f95a534`)
+
+Historical, non-operating evidence. Later source removal supersedes the
+installer and desktop caller observations below.
 
 - **Rows 9/15, VPNs:** The OpenFortiVPN retirement above covers repository
   package selection, provisioning, archived activation, helpers, tests and
@@ -277,8 +1237,330 @@ ownership, identity-bound desktop stop/recovery, apply generation and target
 authorization beyond the narrow withdrawn-path guard, and replacement of
 legacy-driven Debian smoke. Separately authorize native acceptance: clean
 home without Stow, cutover/recovery, repeat convergence and final
-post-deletion qualification on all four hosts. No live apply, SSH, VM,
+post-deletion qualification of the incumbent fleet. No live apply, SSH, VM,
 Docker, package, service, boot or host cutover ran.
+
+### Rows 14–15: acceptance scope and documentation retirement — 2026-11-28
+
+The incumbent acceptance baseline is `firedragon`, `microdragon` and
+`ubuntu-mobile-dev`; `dev-vm` remains separate. The retired host runbook and
+the references to its managed Docker fixture were removed. Root guidance,
+the host model, the closure and retirement ledgers (including the archived
+copies), and the affected role documentation now use the incumbent scope.
+Historical checks retain their original counts where those counts describe
+runs rather than current acceptance. The generic local container tuple
+remains an opt-in, with no enrolled host.
+
+Scoped whitespace checks and the case-insensitive documentation scan passed.
+All 305 retained audit IDs and classifications are unchanged, and the matrix
+still resolves its 212 distinct host-evidence anchors.
+
+This was a historical repository documentation checkpoint only. Its proposed
+Stow-seeded and legacy-CI prerequisites are superseded by the [owner-directed
+hard cut](#priority-and-authority).
+
+### Rows 14/15 hard-cut source and documentation
+
+- First source wave removed `install.sh`, the legacy writers under
+  `scripts/install/`, Stow controls and package markers, the legacy Stow
+  groups in `scripts/install/deps.manifest.toml`, standalone `migrations/`,
+  and `hosts/{desktop,headless}/` fixture hooks. It also removed
+  `.github/workflows/debian-vm-e2e.yml`, `scripts/ci/debian-{headless-smoke,vm-e2e}.sh`,
+  `tests/docker/debian-headless/Dockerfile` and `tests/vm/debian-headless/README.md`.
+  The package manifest, exporter/resolver, managed updater and selected
+  shared payloads remain.
+- Reported by the first source worker, not rerun for this documentation pass:
+  `tests/shell/host-scope-check.py` (5/5), `managed-desktop-source-check.py`
+  (3/3), `package-closure-check.py` (12/12), `remote-sync-check.py` (2/2),
+  shell and Ansible syntax, and whitespace checks passed. Full
+  `package-plan-export-check.py` coverage was unavailable with yq 3.4.3
+   (mikefarah v4 is required). One unrelated cursor shutdown assertion still
+   expected `stop`. These results precede the
+   [second source wave](#rows-16131415-second-source-wave).
+- This docs wave updates `README.md`, `hosts/README.md`,
+  `packages/{README,applications/README,dragon-cli/README,hyprland/README}.md`,
+  `scripts/lib/README.md`, `infra/{chezmoi,packer}/README.md`,
+  `docs/{AUDIO_CONFIGURATION,HYPRLAND_AUTO_DETECTION}.md`,
+  `docs/architecture/{managed-lifecycle,host-model,package-manifest-contract,ansible-chezmoi-foundation,proxmox-vm-template-strategy,theme-manager-contract}.md`,
+  `infra/ansible/roles/hyprland/README.md`,
+  `docs/runbooks/proxmox-validation-template-workflow.md` and
+  `tests/vm/proxmox-validation/README.md`. It removes
+  `docs/{MIGRATION-SYSTEM,PACKAGE_AUTO_DETECTION}.md` and
+  `docs/design/install-elevation.md`. It labels non-operating evidence in
+  `docs/design/debian-parity-matrix.md`,
+  `docs/design/debian-resolution-engine/{ARD,EDD,PRD}.md`,
+  the four chezmoi/rollout notes in `docs/archive/migration-2026-05/`, and
+  `docs/retirement/parity-2026-11-09/README.md`. Scoped `git diff --check`
+  passed; read-only checks resolved 125 relative links/anchors in the updated
+  files and found no inbound Markdown links to the deleted manuals. All 15
+  ledger IDs, 305 retained audit IDs/classifications and 212 host evidence
+  anchors still resolve. No product checks were run for the docs wave.
+- No native acceptance or host changes. The second-wave source and offline
+  results are below; the full exporter and native qualification remain open.
+
+### Rows 1/6/13/14/15 second source wave
+
+Working-tree source at `1553ad9`, not a released or qualified revision:
+
+- **Rows 1/13 — transition removal, managed safety retained.** `install`
+  removed `--cutover-plan`, `--cutover-inventory` and
+  `--offline-local-inspection`; `scripts/lib/remote-sync.py` removed
+  `--review-bundle` and `--review-inventory-json`. Removed the public wrappers
+  under `infra/chezmoi/bin/` (`chezmoi-cutover-{plan,review}`,
+  `chezmoi-source-{candidate,merge,recovery,render,transition}`,
+  `chezmoi-target-{exchange,recovery}`) and their implementations under
+  `infra/chezmoi/lib/` (`cutover_{plan,review}.py`, `review_bundle.py`,
+  `source_{candidate,merge,recovery,render,transition}.py`,
+  `target_{exchange,recovery}.py`). Normal local and SSH sync and ordinary
+  source-only recovery remain (`chezmoi-sync --recover-only` locally and
+  `./install --recover-user-source` for the managed SSH route). The shared
+  source lock and exact apply-generation handoff remain; `guarded_apply.py`
+  holds the lock through apply and post-hooks. Sync, preview, ordinary
+  recovery and guarded apply refuse all five foreign marker suffixes without
+  adopting or clearing them: `.chezmoi-sync-cutover`,
+  `.chezmoi-sync-source-release`, `.chezmoi-sync-target-cutover`,
+  `.chezmoi-sync-target-ownership` and `.chezmoi-sync-target-release`.
+- **2026-11-28 | Rows 1/2/6/13/15 — protect the runtime MIME baseline.**
+  `install` and the SSH play generated by `scripts/lib/remote-sync.py` run an
+  identity-only preflight, reconcile source, then call the same locked
+  `infra/chezmoi/lib/guarded_apply.py`. A valid receipt can cover unjournaled
+  source entries that survive manifest exclusions. The desktop guard now
+  refuses plain or alternate MIME preference mappings and unsafe source
+  ancestors before either chezmoi or its post-hooks run: static apply must
+  not replace the original preference or suppress a removal before
+  `mime-defaults` reads it. Matching bytes do not authorize that mapping.
+  `tests/shell/managed-mime-apply-conflict-check.py` passed 5/5 in verified
+  private ext4 scratch with every child command mocked; refusal preserved
+  fixture preference bytes and inodes, and the ordinary desktop case reached
+  the expected mocked child sequence. See `infra/chezmoi/README.md` for scope.
+
+  The source generation is not a home backup. With the source lock still
+  held, the installed Hyprland hook acquires its MIME lock and snapshots
+  `mimeapps.list`, `defaults.list` and desktop-specific user preferences.
+  `packages/theme-runtime/.local/libexec/dragon/mime-defaults` verifies and
+  fsyncs the existing target inode (or records absence), stages and fsyncs
+  the result, and fsyncs the intent and digest-bound pending marker and their
+  directories. The intent binds the target's exact byte digest, device,
+  inode, mode, UID/GID, link count, size and mtime, or `old: null` for absence,
+  to the selected paths, directory identities and the new transaction.
+  Before rename the helper now rereads and validates the saved intent and
+  transaction identity instead of trusting a matching pending marker alone.
+  It also rechecks the preference snapshots, exact artifacts and prior/stage
+  topology. An exchange retains the original inode with its original bytes
+  at `stage`; a no-replace rename is used for prior absence. After directory
+  fsync and a published-topology check, `pending` becomes `published`.
+
+  `python3 -B tests/shell/managed-mime-publication-check.py -v` passed 9/9 in
+  verified private ext4 scratch; it mocks every target rename. Missing
+  intent/pending, a stale receipt or target edit, a same-byte inode
+  replacement, and mismatched saved intent/stage all refused with zero
+  dispatch and no helper change to the target. A valid existing baseline and
+  valid absence reached only the mock. The changed-intent regression reached
+  the rename sentinel on the pre-fix helper at `1553ad9`; the apply conflict
+  suite also passed 5/5 on the revised tree.
+
+  **Rollback admission (offline only).** `session-core.manifest` installs
+  the same helper that guarded local and SSH Hyprland apply runs without
+  arguments. For direct recovery the selected user instead runs the installed
+  `mime-defaults inspect|resume|rollback TX` with the same XDG paths; this
+  takes the MIME lock, not the source lock. In
+  `packages/theme-runtime/.local/libexec/dragon/mime-defaults`, `recover`
+  now calls the extracted read-only `recovery_admission` before any write,
+  without changing the accepted states. `transaction` binds the intent to
+  the selected paths and transaction inode; `topology` must find the live
+  new inode and the retained old inode at `stage` (or no `stage` for recorded
+  absence) to admit reversal of a completed publication. Admission checks
+  pending and completed markers against the intent digest and checks exact
+  artifacts. `check_retained` validates other history separately; it does
+  not substitute another backup for the selected transaction. The executor
+  still rechecks topology immediately before any target rename.
+
+  `python3 -B tests/shell/managed-mime-rollback-admission-check.py -v` passed
+  10/10 in verified private ext4 scratch
+  (`/workspaces/.ubuntu-disposable-scratch/mime-rollback-admission.076gS9EU/result.log`).
+  Missing saved inodes, stale live or saved contents, equal bytes at the
+  wrong saved inode, and mismatched intent, marker or transaction evidence
+  refused; valid saved inode and recorded absence passed admission only.
+  Tests snapshot fixture bytes and inodes and fail if any mutation API is
+  called. Neither the executor nor actual rollback, resume, publication or
+  crash recovery ran.
+
+  Sync's stage/backup and `--recover-only` concern the source tree, not the
+  home. MIME rollback is separate and scoped to its own recorded publication.
+  This is not an off-filesystem backup or a guarantee against concurrent
+  editors or power loss. A MIME refusal does not undo earlier apply, source
+  reconciliation or Ansible system work. No real publication, recovery or
+  native acceptance was exercised. Other target paths and arbitrary chezmoi
+  controls are not certified; existing older homes remain separate manual
+  work. Next qualify the final revision on clean managed homes under separate
+  authorization.
+- **2026-11-28 | Rows 1/6/8/15 — compositor palette rollback admission.**
+  For `~/.config/hypr/colors-theme.lua` only,
+  `packages/theme-runtime/.local/bin/theme-bootstrap` now records a SHA-256
+  of the original bytes (or symlink text) in the existing recovery manifest.
+  In `prepare()`'s ordinary publication-error handler, the read-only
+  `palette_rollback_admission` checks that invocation's saved inode and
+  original digest (or recorded absence) and the still-published inode
+  and bytes immediately before the existing replace/unlink. Failure adds
+  the leaf to `rollback-incomplete` and retains the evidence for inspection.
+  This does not change interactive `theme-undo`, certify other theme leaves
+  or make the checks atomic against unrelated writers.
+  `python3 -B tests/shell/theme-palette-rollback-admission-check.py -v` passed
+  8/8 in verified private ext4 scratch
+  (`/workspaces/.ubuntu-disposable-scratch/theme-palette-admission.sgNWAmvv/result.log`).
+  Tests use manufactured published-state fixtures, trap mutators and child
+  dispatch, and compare contents and write metadata before and after.
+  Missing or mismatched backups and stale or equal-bytes replacement inodes
+  refused; matching evidence and recorded absence passed admission only.
+  No executor ran. Native qualification and interrupted-write recovery still
+  require separate authorization on the final revision.
+- **2026-11-28 | Rows 1/6/8/15 — GTK3 stylesheet rollback admission.**
+  `packages/theme-runtime/.local/bin/theme-bootstrap` extends the palette's
+  read-only check to exactly one more generated leaf, `~/.config/gtk-3.0/gtk.css`.
+  `prepare()` stages an `old` backup when the leaf exists and records its
+  identity and the original SHA-256 (or prior absence) in the recovery manifest.
+  On publication error, `file_rollback_admission` verifies that evidence and
+  the live published inode and bytes before replace/unlink. Refusal skips that
+  leaf and retains the `rollback-incomplete` evidence. GTK4, GTK settings and
+  interactive undo semantics are unchanged.
+  `python3 -B tests/shell/theme-palette-rollback-admission-check.py -v` passed
+  19/19 in verified private ext4 scratch (read-only fixture admission and
+  static caller wiring; [log](/mnt/common/dragonarchy-gtk3-rollback-report.AgtXZFWS/result.log)).
+  No publication, rollback or recovery ran. Admission is not atomic against
+  outside writers; native qualification remains separately authorized work.
+- **2026-11-28 | Rows 1/6/8/15 — GTK4 stylesheet rollback admission.**
+  `infra/chezmoi/lib/host_selection.py` selects `session-core.manifest` on
+  `firedragon` and `ubuntu-mobile-dev`, not the headless profiles. The manifest
+  installs `theme-bootstrap` and excludes `~/.config/gtk-4.0/gtk.css` from static
+  management. Local `install` and the generated SSH play in
+  `scripts/lib/remote-sync.py` hand off to `infra/chezmoi/lib/guarded_apply.py`,
+  which invokes the installed helper without arguments after user apply.
+  `dragon-desktop-session start` also invokes it without arguments.
+  In `packages/theme-runtime/.local/bin/theme-bootstrap`, `prepare()` now
+  witnesses the original GTK4 CSS bytes or link text (or absence) in bootstrap
+  mode and records the SHA-256 with the existing original and staged-backup
+  identities. On ordinary publication error, `file_rollback_admission` checks
+  the staged identity and original digest (or recorded absence) and the
+  published inode and bytes before restore by replace or unlink. Refusal skips
+  this leaf and retains `rollback-incomplete` evidence. A first bootstrap
+  already refuses a pre-existing output without a theme selection; the backup
+  branch also covers changed CSS on subsequent bootstrap. GTK settings,
+  interactive undo, other outputs, launcher selection and inventory are unchanged.
+  `python3 -B tests/shell/theme-palette-rollback-admission-check.py -v` passed
+  30/30 (11 GTK4 cases) in verified private ext4 scratch
+  (`/workspaces/.ubuntu-disposable-scratch/theme-gtk4-admission.m4rTaOco/result.log`).
+  Static checks trace the selected post-apply hook and order admission before
+  both mutations. Read-only fixtures trap writes and child dispatch, preserve
+  contents and inodes, and reject missing, stale, wrong-inode or mismatched
+  evidence. Valid saved and absent baselines pass admission only. No executor,
+  publication, rollback or recovery ran; this is neither crash qualification
+  nor atomic against outside writers. Next: separately authorize final-revision
+  clean-home, repeat and interruption qualification.
+- **2026-11-28 | Rows 1/6/8/15 — all generated theme file rollback admission.**
+  `packages/theme-runtime/.local/bin/theme-bootstrap` now records original
+  SHA-256 (bytes or link text) or absence and the staged backup identity for
+  every non-no-op entry in `prepare()`'s `publications`. In the ordinary
+  publication-error handler, every tracked `published` entry must pass
+  `file_rollback_admission` before replace or unlink: both the saved baseline
+  and the live published inode and content must match. There is no inode-only
+  backup fallback. Refusals leave the conflicting path untouched and retain
+  `rollback-incomplete` evidence.
+
+  The shared loop covers the compositor palette, Kitty, both GTK stylesheets,
+  btop, Clipse, Walker, Quiet Orbit, the published palette identity, and the
+  Hokum theme/owner pair. The live set/apply, preview, undo/revert and
+  commit-preview callers in `scripts/theme-manager/lib/live.py` also supply
+  both GTK settings files, Zsh autosuggest, Wlogout when the asset exists, and
+  applicable `theme-backgrounds.json`, `preview-session.json` and
+  `prev-background` records. Conditional `prev-theme`, `recent-themes` and
+  `previous-generation` writes share the gate when emitted by set/undo/commit;
+  bootstrap does not consult history. Live metadata and history use
+  `$XDG_STATE_HOME/dragon/theme-manager` (default `~/.local/state/dragon/theme-manager`).
+  The no-argument bootstrap and bare set/undo do not request live settings.
+  Separate writes and refreshes after `prepare()` are outside this handler.
+
+  `current/theme` is a separate symlink branch: its prior link text (or absence)
+  is already witnessed and written to the manifest, and it is only restored
+  or unlinked if the newly selected link still matches. Initialized defaults
+  have no prior backup: exclusive creation cannot overwrite preferences, and
+  the existing branch unlinks only a still-matching entry created by this
+  invocation. Interactive undo dispatch, launcher selection and inventory did
+  not change.
+
+  `python3 -B tests/shell/theme-palette-rollback-admission-check.py -v` passed
+  86/86 in verified private ext4 scratch
+  (`/workspaces/.ubuntu-disposable-scratch/theme-file-admission.XCndWuql/result.log`).
+  Static wiring checks cover staging, manifest, handler, modes and state;
+  read-only admission fixtures reject missing, stale and wrong-identity
+  evidence, and admit valid saved files/links and explicit absence. No
+  publication, rollback/recovery executor or native operation ran. The checks
+  are not atomic against outside writers or crash qualification. Next:
+  separately authorize final-revision clean-home, repeat and interruption
+  qualification.
+- **2026-11-28 | Rows 1/6/8/15 — installed interactive theme Undo admission.**
+  `session-core.manifest` delivers `packages/theme-runtime/.local/bin/theme-undo`
+  and `scripts/theme-manager/lib/live.py`. The wrapper calls `theme-bootstrap
+  live undo`; live dispatch uses `previous-generation` for normal Undo and
+  the pre-preview generation for active-preview Undo (`prepare` mode `restore`).
+  Previously normal Undo could validate one path, then have `prepare()` reread
+  a different target; neither branch checked the live palette against the
+  active generation before staging.
+
+  `scripts/theme-manager/lib/live.py` and
+  `packages/theme-runtime/.local/bin/theme-bootstrap` now carry observed
+  selection, wallpaper, history and palette identities across that handoff.
+  The earlier guard compared the captured palette only when `input/` existed.
+  Both Undo branches now require the exact target's real `input/` directory
+  and a regular, single-link `input/hyprland-palette.conf` that passes the
+  canonical parser and matches the retained palette byte for byte. Snapshots
+  without this evidence are left untouched and refused, even when the mutable
+  theme source still matches. The selected generation still corroborates the
+  live palette and its SHA-256 receipt; it is not a substitute for the Undo
+  target. Read-only preflight runs before lock open/acquisition or state
+  creation, and observations are checked again under lock before dispatch and
+  at the handoff before preparation writes. No publication-error-handler,
+  launcher or inventory change.
+
+  `python3 -B tests/shell/theme-undo-admission-check.py -v` passed 18/18
+  (synthetic read-only preflight, trapped handoff and source wiring);
+  `python3 -B tests/shell/theme-palette-rollback-admission-check.py -v` passed
+  86/86 (read-only rollback admission and updated caller wiring). Logs:
+  `undo.log` and `publication-guard.log` under verified private ext4 scratch
+  `/workspaces/.ubuntu-disposable-scratch/theme-undo-capture.h6M0pm1c/`.
+  No installed Undo, prepare executor, publication, rollback or recovery ran.
+  This corroborates the exact target palette, not the capture's provenance,
+  other retained assets, atomicity against outside writers, or wallpaper and
+  session effects. Next: separately authorize final-revision clean-home,
+  repeat, native Undo and interruption qualification.
+- **Rows 6/15 — checkout and desktop retirement.** Removed checkout
+  `scripts/dragon-cli` and `scripts/dragon-cli-shell`, the installed CLI's
+  `unmigrated` action and the corresponding CLI and Elephant menu entries.
+  The installed `dragon-cli` and managed theme/menu actions remain;
+  `launcher-check` replaces the
+  Walker restart action with a diagnostic, not recovery. Removed stale
+  Hyprland autostart, `restart-autostart`, the desktop-restart unit,
+  the old `hyprland.conf` entrypoint, `dragon-launcher-session`, the fixed
+  polkit unit and hardware wants link, fixed clipboard/applet/idle/WOB,
+  monitor/workspace/battery and Orbit units, `dragon-orbit-session`, and
+  Walker restart helpers and links. The selected Lua/session controller,
+  platform polkit declaration and session manifests remain the managed
+  owners; source deletion does not remove installed incumbents.
+- **Row 14 — worker-reported checks, not rerun for this docs pass.**
+  `tests/shell/chezmoi-apply-generation-check.py` passed 13,
+  `checkout-acl-check.py` passed 7, `remote-sync-check.py` passed 2 mocked
+  remote recovery cases, `update.bats` / `public-update.bats` passed 14
+  selected update cases, `desktop-outputs-check.py` passed 5 selected
+  cases, `polkit-lifecycle-check.py` passed 7, and `mobile-safety-check.py`
+  passed 4. The linked-worktree invocation case in `public-update.bats`
+  was not run. Mike Farah's yq v4 was unavailable for the full managed
+  package exporter. The separate `session-cursor-safety-check.py` mismatch
+  remains: its shutdown assertion
+  expects `stop`, which `dragon-desktop-session` no longer exposes. Native
+  qualification was not run. Run the full exporter with yq v4, resolve the
+  cursor mismatch and separately authorize clean-home, repeat convergence
+  and managed interruption/recovery qualification on all three incumbents.
+
+### Numbered closure rows
 
 These are the original task IDs, not new work items. **All remain open for
 fleet closure.** Row 2 had a bounded, reviewed repository and isolated
@@ -287,23 +1569,319 @@ Other historical bounded evidence likewise does not establish current-tree
 correctness. Update the existing row with exact paths, commands and results,
 remaining blockers and next action when work advances.
 
+The November 28 entries below distinguish independent working-tree source
+inspection on `main` at `1553ad9` from worker-reported checks. The row 13
+follow-up added local offline transport checks; no ledger pass qualified
+installation, deployment or recovery.
+
+For the latest combined source batches, the independent worker reported 124
+passing mocked/offline checks and four isolated source plans. The incumbent
+counts were `firedragon` (663), `ubuntu-mobile-dev` (658), and `microdragon`
+(244). `dev-vm` was excluded. These were not rerun for this ledger update and
+do not establish native behavior, live smoke, crash outcomes or cutover.
+The combined count does not include the subsequent
+[legacy user Stow report](#row-15-legacy-entrypoint-and-migrations) or the
+[four-only tray transport recheck](#rows-67-desktop-tray-and-menu-delivery).
+
+Previously reported worker results, not rerun here: 17 offline startup/output
+cases, then 25 in `tests/shell/desktop-outputs-check.py` and four baseline
+source plans after idle caller closure (rows 8/10); ten stubbed reservation,
+readiness and drift cases in `tests/shell/chezmoi-successor-evidence-check.py`
+(row 13); and 29 Bats cases including `tests/shell/power-menu.bats` plus four
+baseline plans for Wleave retirement (row 15). The earlier Walker-only restart
+slice had three mocked checks and four baseline plans; that action is now
+removed. None of those counts establishes the later end-to-end lifecycle.
+
 | ID | Retained outcome and remaining closure |
 | --- | --- |
-| 1 | Separate static inputs from runtime exclusions, including generated theme, GTK and launcher state. Carry exclusions across retained payloads and qualify initialization, refresh and personal-state preservation without competing writers. |
-| 2 | **Source change only; acceptance open.** `infra/chezmoi/lib/host_selection.py` now selects `infra/chezmoi/manifests/devtools-desktop.manifest` only for Hyprland; `infra/chezmoi/manifests/devtools-core.manifest` retains nvim, OpenCode, tmux, lazygit, yazi and fastfetch settings for both headless and desktop selections. The desktop manifest moves Kitty, Zed, Alacritty and Fcitx5 unchanged, including Kitty color/font and Alacritty font/backup exclusions and separate font defaults; `infra/chezmoi/README.md` updates the manifest table. Native `kitty-terminfo` remains in core package groups for remote terminals and does not require GUI config. Local sync, normal remote bundle planning and frozen target sync, and reviewed remote bundle/planner/render/candidate/merge derive paths through the shared selector; the separate mobile profile is unchanged. Existing retained bundles keep their older code and selection; rebuild and review rather than edit them. A headless sync of a prior v2 source will prune matching journal-owned, now-unselected GUI source entries (nonempty directories remain); drift blocks reconciliation and unjournaled personal/runtime entries are retained. Selection does not clean home targets or establish ownership/adoption: retained unjournaled source entries can still be applied by ordinary chezmoi, and normal local/remote apply and post-actions are not safe existing-home cutover. Review source and targets, preserve independently and obtain separate authorization before any migration or apply. Shared `packages/zsh/.config/zsh/functions/misc-utils.zsh` joins string `part.text` values from JSON text events using `jq -j` with no inserted separator; malformed text and error events fail with fixed diagnostics, unrelated events are ignored, and function-local `pipefail` rejects producer or parser failure before copying or emitting a completed script. The inspected [OpenCode V2 renderer](https://github.com/anomalyco/opencode/blob/88ca792e024aa2085fa6e15288be37037c4871d2/packages/cli/src/run/noninteractive.ts) emits text events as incremental slices, including reconciled suffixes; this is source evidence for that revision, not a guarantee for other CLI versions or a proof of model output correctness. A sentinel preserves captured trailing newlines while the subshell returns the pipeline status; no temporary file is created. Captured partial output is explicitly untrusted and displayed as hexadecimal bytes on stderr; successful piped output remains raw. Interactive copy reports only `wl-copy` acceptance; if unavailable or failing, the captured script is displayed as hexadecimal bytes on stdout rather than executing generated terminal controls. `od` is required only when hexadecimal display is needed; its absence or an output failure is reported without raw fallback. Display can enter terminal scrollback, clipboard retention and external-program diagnostics are not controlled. `packages/zsh/.config/zsh/profile.zsh` preserves explicitly set browser variables, including empty values, and defaults unset variables to Vivaldi only with a display and executable `/usr/bin/vivaldi-stable` available on PATH; display variables do not prove a live session. The attempted Wayland/X11 dispatch in `packages/tmux/.tmux.conf` was reverted to its previous xclip-only vi-y binding: a tmux session may retain a server desktop's stale Wayland display after an SSH attach, and a failed pipe cannot be replayed to a fallback. The incidental final newline added by that prior edit remains the only tmux diff; the available patch format cannot remove it. Xclip may be absent or fail on headless/Wayland systems and its inherited X11 display may likewise be stale; actual external delivery and safe client-specific clipboard routing remain unresolved. Official tmux [3.2a](https://github.com/tmux/tmux/blob/3.2a/window-copy.c) and [3.4](https://github.com/tmux/tmux/blob/3.4/window-copy.c) source show `copy-pipe` launches an asynchronous job and separately calls `paste_add`; clipboard failure does not remove the internal buffer. Other versions and terminal clipboard settings remain unqualified. Source reads/searches, official upstream reads and Git inspection only; no tests, syntax checks, builds, probes, sync or apply run. Existing `tests/shell/remote-sync-check.py` fleet manifest-set assertion and desktop fixture assume older manifests/selection and need later review alongside current selector requirements; do not weaken assertions. Next: remove that incidental tmux newline with a suitable editor, independently review shell failure handling, safe display and clipboard routing, update stale fixtures/assertions only with justified user-visible acceptance coverage, then obtain scoped approval for isolated and native qualification. All four hosts, cutover/recovery and final revision remain unqualified. |
-| 3 | Supply all selected desktop runtimes and coherent launcher/plugin releases with supported platform facts and fail-closed providers. Reconcile installed helpers and actual runtime compatibility; package admission alone is not native readiness. Decide retained host extras separately. |
-| 4 | Preserve GitHub/Gist credential-helper precedence and which helpers receive approved credentials. Resolve `gh`, libsecret and Secret Service availability without silently changing authentication policy. Explicitly resolve retained `gum` and `libinput-gestures` scope. The repeat/upgrade blocker below is critical. |
-| 5 | Deliver retained development tools and CLI workflows on selected hosts with explicit providers and safe incumbent ownership. Preserve personal managers, project choices and history. Qualify clean-home execution, updates, cutover and recovery; headless hosts remain core-only as stated above. |
-| 6 | Curate static user payloads, helpers, themes and hardware inputs without importing mutable state or checkout-dependent links. Qualify installed clean-home payloads and ownership; system-scoped SDDM and polkit are not user-manifest omissions. |
-| 7 | Retain selected launcher, menu, shell and helper outcomes with coherent compatible inputs and runtime owners. Resolve unimplemented actions and supported behavior explicitly; qualify real menu actions, personal preferences and old-owner cutover. Do not revive the retired Elephant Copilot plugin. |
-| 8 | Establish one appropriate session owner for launchers, clipboard and retained hardware/desktop services, with safe activation and recovery. Existing unit declarations or active status do not establish UI, plugin, focus, clipboard or hardware readiness. |
-| 9 | Reconcile retained system services, networking, printing, Docker, usershares, multilib, application defaults and Zoom where selected. Preserve personal settings and existing service/data ownership; qualify native activation and incumbent recovery. Vendor browser lifecycle effects and Docker's normal networking/security effects must not be hidden. |
-| 10 | Close remaining system and desktop policy, keyboard, app/tray/helper, icon, firewall and hardware gaps with declared owners and explicit dispositions. Validate actual platform facts and preserve customization; source wiring is not native evidence. |
+| 1 | Keep static inputs separate from generated theme, GTK and launcher state. The [guarded apply source receipt](#package-and-target-ownership-observations) binds the reconciled source, not home target actions. Keep source and target safety refusals; verify managed initialization, refresh, and personal-state preservation on the final revision. |
+| 2 | **Source and offline evidence only; acceptance open.** Core Neovim/tmux remain shared; Kitty and Fcitx5 are Hyprland-selected; [Kitty is the sole managed desktop terminal](#row-2-kitty-only-desktop). Local sync and SSH use the same [optional app selections](#row-2-optional-app-config); the separate mobile profile is unchanged. Sync prunes only matching journal-owned source entries, not home targets. Guarded apply is not adoption or existing-home cleanup. The gated `ops` function in `packages/zsh/.config/zsh/functions/misc-utils.zsh` still joins incremental OpenCode JSON text events without inserting separators, rejects producer/parser failure before copying or emitting a completed script, and uses hex for untrusted partial output or failed clipboard delivery. That behavior is not a guarantee for other CLI versions or a proof of output correctness. `packages/zsh/.config/zsh/profile.zsh` still defaults unset browser variables to Vivaldi only with a declared display and executable, preserving explicitly set values. The tmux vi-y binding remains xclip-only; attached sessions may retain stale display variables, and safe client-specific external clipboard delivery is unresolved. The tmux [3.2a](https://github.com/tmux/tmux/blob/3.2a/window-copy.c) and [3.4](https://github.com/tmux/tmux/blob/3.4/window-copy.c) source separately adds the internal buffer even if the external clipboard job fails. Next: review external clipboard routing independently and qualify selected app configuration and final-revision apply on authorized clean managed homes. |
+| 3 | Supply all selected desktop runtimes and coherent launcher/plugin releases with supported platform facts and fail-closed providers. **2026-11-28:** `scripts/install/deps.manifest.toml` selects official Arch Extra `gcr-4` (not `gcr4`) for `firedragon`; `ubuntu-mobile-dev` retains apt `gcr4`. Neither headless plan selects these desktop providers. See [provider and agent evidence](#package-and-target-ownership-observations). Reconcile installed helpers and actual runtime compatibility; package admission alone is not native readiness. Decide retained host extras separately. |
+| 4 | Preserve GitHub/Gist credential-helper precedence and approved credential routing; settle `gh`, libsecret, Secret Service, `gum` and `libinput-gestures` without changing user policy. **2026-11-28:** `infra/ansible/roles/packages/tasks/git-libsecret.yml` selects `infra/ansible/roles/packages/files/git-libsecret-apt-upgrade.py --install-helper`. The helper now checks the dpkg updates journal and helper status/info residue before apt, rechecks the journal at hook entry and rechecks helper absence at the actual unpack, retaining exact archive and apt witness checks. Worker reported five offline cases in `tests/shell/git-libsecret-enrollment-check.py`; no real apt or dpkg transaction. Next qualify enrollment, verified repeat/upgrade and credential behavior, and preserve unknown or interrupted state for review. |
+| 5 | Deliver retained development tools and CLI workflows with explicit providers and safe incumbent ownership; preserve personal managers, project choices and history. **2026-11-28:** `packages/zsh/.config/zsh/profile.zsh` routes interactive `aptu` through the guarded managed caller when present and refuses recognized managed state without it. Raw apt, unattended upgrades and the explicit, confirmation-gated unguarded path are outside that guard. The worker also reported passing the focused `tests/shell/update.bats` upgrade-structure assertion; source confirms it checks both the selected Git guard and the plain `--no-remove` branch, superseding the historical mismatch below. Clean-home execution, updates, cutover and recovery remain unqualified; headless hosts remain core-only. |
+| 6 | Curate static user payloads, themes, hardware inputs and installed helpers through the selected chezmoi manifests, not package markers or checkout links. Keep system-scoped SDDM and polkit packages Ansible-owned; separate the [per-user polkit declaration and runtime](#desktop-capabilities-and-ownership). [Desktop tray delivery](#rows-67-desktop-tray-and-menu-delivery) still needs a FireDragon owner disposition. Qualify clean-home payloads and preservation on repeat/recovery. |
+| 7 | Retain launcher, menu, shell and helper outcomes. **2026-11-28:** the [launcher readiness path](#desktop-capabilities-and-ownership) replaces the managed Walker restart alias; it neither opens the popup nor recovers the pair. `packages/quiet-orbit/.config/quiet-orbit/orbit.plm` and `packages/quiet-orbit/.local/bin/dragon-orbit-action` distinguish **Restart display helpers** from full session restart (row 8). Settings uses Kitty class `termfloat`, not the `Dragon` scratchpad class in `packages/hyprland/.config/hypr/lua/rules.lua`; the earlier `uwsm` stub verified the Kitty argv, not focus or placement. `scripts/theme-manager/power-menu` keeps Wlogout as the sole graphical provider, with explicit optional gum TUI. The Elephant menu uses the shipped `dragon-control` icon; the [FireDragon tray retain/retire decision](#rows-67-desktop-tray-and-menu-delivery) remains open. Qualify these actions on both desktops; the retired Elephant Copilot plugin stays retired. |
+| 8 | Establish session ownership and recovery. **2026-11-28:** Live-inventory `select_manifests` / offline `sync_manifest.plan` verified `hyprland.lua` → `lua/autostart.lua` → installed `dragon-desktop-session start` and `dragon-session-outputs` on `firedragon` (663 entries) and `ubuntu-mobile-dev` (657). Both keep fixed `elephant.service` and `walker.service` (Elephant requested first) and omit the retired autostart/restart paths and Waybar; `microdragon` (244) and `dev-vm` (244) omit the desktop files and units. Quiet Orbit still calls the monitor/workspace-only `restart` directly. `packages/hyprland/.config/hypr/lua/bindings.lua` exits its own compositor; `scripts/theme-manager/power-menu` binds logout before menu input, and `packages/hyprland/.local/bin/dragon-session-outputs` signals only the matching compositor pidfd. The output controller no longer issues unit-name stops on exit: its `BindsTo=`/`After=` workers follow their transient anchor, WOB is a direct child, and the admitted Hokum invocation watches pidfds. No Dragonarchy exit request stops the fixed launcher pair, distributor audio or keyring/GCR; unproven shared state stays untouched. Offline checks cover stale Wlogout with reused socket paths, exact logout, anchor exit with no manager stop, and source dependency declarations (`tests/shell/{desktop-outputs,battery-lifecycle,managed-desktop-source,hokum-lifecycle,polkit-lifecycle}-check.py`; `tests/shell/power-menu.bats` updated but Bats unavailable). The exact-owner WOB case passed in 5.010s in isolation; the full unfiltered `python3 -B tests/shell/desktop-outputs-check.py -v` passed all 53 cases in 117.463s with a 360s outer budget. The earlier 120s overall cutoff did not establish a WOB hang; no caller, ownership, fixture or launcher changes were needed. Next: qualify native exit, dependency drain and replacement startup under SDDM/UWSM, including their external `graphical-session.target` lifecycle and the unchanged launcher pair's `PartOf=` edge. Shared-owner and launcher-pair recovery and incumbent conflicts remain open. |
+| 9 | Reconcile retained system services, networking, printing, Docker, usershares, multilib, application defaults and Zoom where selected. [FireDragon staging and boot evidence](#firedragon-plymouth-staging) covers guarded Plymouth staging, legacy writer removal and state-bound Limine rebuild retry, not native activation. Preserve personal settings and existing service/data ownership; qualify native activation and incumbent recovery. Vendor browser lifecycle effects and Docker's normal networking/security effects must not be hidden. |
+| 10 | Close policy, keyboard, app/tray/helper, icon, firewall and hardware gaps under declared owners. **2026-11-28:** [desktop evidence](#desktop-capabilities-and-ownership) traces the selected battery, clipboard, applets, WOB and polkit callers and delivery. `packages/hyprland/.config/hypr/lua/autostart.lua` routes hotplug without asynchronous shutdown; `workspace-indicator.lua` routes Super+grave peek to the pinned worker. `packages/theme-runtime/.local/bin/{dragon-cli,idle-status,toggle-idle}` and `packages/quiet-orbit/.local/bin/{dragon-orbit-action,dragon-orbit-status}` route idle to the controller; `orbit.luau` displays the result and `infra/ansible/roles/packages/files/pleamar-0.7.31-quiet-orbit.patch` watches transient idle units, not fixed `hypridle.service`. Qualify output, hardware effects, applet registration, authentication prompts, native idle/listener and peek behavior without overriding preferences or the scratchpad shortcut. |
 | 11 | Establish non-fingerprint Hyprlock PAM ownership from actual supported package/platform policy and retained authentication requirements. Do not assume a legacy PAM file works across distributions; separately qualify authentication. |
-| 12 | Preserve theme publication, rollback, runtime preferences and live effects under a coherent owner. Qualify installed selection, undo, refresh, personal-state preservation and recovery; do not claim whole-session rollback from a file transaction or infer system SDDM ownership from user theming. |
-| 13 | **Historical verifier split only; successor publication and acceptance open.** `infra/chezmoi/lib/target_exchange.py` factors reviewed transaction/backup provenance from live topology and makes the existing ownership loader verify the bound enrollment transaction, review, original backup, finished marker and frozen retained pre-enrollment inode separately before its unchanged live-target topology check. This is connected to existing ownership operations, not a successor command or authorization; `infra/chezmoi/README.md` documents the distinction. Existing source/target reservation, image, cancellation and release controls remain in place. The loader still refuses a displaced enrolled target; no HEAD, source/journal/target/HEAD publication, generation history or head-only rollback exists. Normal apply and legacy transitions remain gated. Source and Git reads only (`git status --short --branch -- infra/chezmoi docs/architecture/managed-lifecycle.md; git branch --show-current; git rev-parse --short HEAD`: `main`, `dbc382d`, with pre-existing dirty work); no tests, builds, lint, syntax checks, fixtures, probes, downloads, product commands or host operations ran. Next independently review the verifier split and implement an identity-bound history/topology state machine, coordinated commit/recovery/rollback and final fleet qualification. Preserve unknown, v1 and incomplete journals; never silently decode or upgrade them. |
-| 14 | **Source change only; acceptance open.** `.github/workflows/validate.yml` manifest-check no longer downloads or installs yq: it uses `scripts/lib/manifest-toml.sh` to require the first PATH-selected mikefarah yq v4, checks jq on PATH, and passes the resolved yq path to both subsequent checks. Bundle enumeration, group enumeration and group lookup now propagate parser errors instead of silently swallowing them; existing manifest and bundle assertions and job dependencies remain. Source inspection only; the job and checks were not run. Runner-image metadata listing these tools is not a future availability guarantee: missing or incompatible tools fail the job without bootstrap. `tests/docker/debian-headless/Dockerfile` remains a stale CI risk: it exercises legacy `install.sh` and does not explicitly install jq or mikefarah yq before `scripts/install/install-deps.sh`'s `manifest_validate` requires both; this is not a test failure or authorization to remove the lane or assertions. Next, replace legacy-dependent CI acceptance with meaningful managed clean-home, Stow-seeded cutover, repeat-convergence and recovery checks while preserving assertions; separately approved native package, boot and session qualification and final post-deletion qualification remain open. |
-| 15 | After retained outcomes and recovery are proven, trace and remove obsolete legacy execution, fallback dispatch, Stow ownership, migrations, fixtures, CI dependencies and instructions. A guarded legacy installer is not the permanent recovery path. Qualify the final revision after deletion. |
+| 12 | Preserve theme publication, rollback, runtime preferences and live effects under a coherent owner. **2026-11-28:** managed startup and explicit refresh use the compositor's recorded `swaybg` ownership, not the fixed service; managed swww refuses without fallback. `theme-bootstrap` rechecks protected publication and selection identities rather than accepting matching bytes or link text. See [wallpaper and publication evidence](#desktop-capabilities-and-ownership). `scripts/theme-manager/lib/live.py` preflights history and the current generation before mutating the wallpaper link or `prev-background`; three earlier `--no-gui` cases in `tests/shell/theme-background-preflight-check.py` covered unknown history, unmanaged selection and a valid update. A later history write can still fail after link/undo mutation. Qualify startup, explicit refresh, undo, interrupted-write recovery and personal-state preservation; resolve swww separately before claiming support. This is not whole-session rollback or system SDDM ownership. |
+| 13 | Keep normal local and SSH managed source reconciliation, source-only recovery and the guarded-apply receipt. The [second source wave](#rows-16131415-second-source-wave) removed the reviewed-bundle, target-exchange and successor entrypoints. Keep the [historical transition evidence](#row-13-successor-transition-and-delivery) non-operating. Qualify interruption and refusals on the final managed paths. |
+| 14 | **Source and offline evidence only.** `.github/workflows/validate.yml` retains managed checkout checks, including the desktop source check; `infra/validate-parity.sh` and `scripts/install/export-package-plan.sh` remain. `.github/workflows/debian-vm-e2e.yml`, `scripts/ci/{debian-headless-smoke,debian-vm-e2e}.sh` and `tests/docker/debian-headless/Dockerfile` are absent; no CI run or native acceptance is implied. Run the full managed exporter with mikefarah yq v4; separately qualify clean-home, repeat and managed interruption/recovery on the final revision. |
+| 15 | The [hard cut](#rows-1415-hard-cut-source-and-documentation) removed `install.sh`, legacy Stow provisioning and standalone `migrations/` scripts; `./install` remains. The retired desktop paths are `packages/hyprland/.config/hypr/config/autostart.conf`, `scripts/theme-manager/restart-autostart` and `packages/hyprland/.config/systemd/user/dragon-desktop-restart.service`. The excluded Waybar config and legacy Hypr keybind no longer dispatch the obsolete restart actions. No package symlink or bin-link manifest entry selected either startup leaf. [Earlier Stow evidence](#row-15-legacy-entrypoint-and-migrations) is historical, not a retirement precondition. Review remaining provider/ownership gaps, then qualify the final managed revision on all three incumbents; older installed systems remain separate manual work. |
+
+#### Row 2 Kitty-only desktop
+
+- `infra/chezmoi/manifests/{devtools-desktop,session-core}.manifest` withdraw
+  `packages/alacritty/.config/alacritty/{alacritty,font}.toml` and its font
+  default. `packages/theme-runtime/.local/bin/theme-bootstrap` only seeds
+  the Kitty font; `scripts/theme-manager/font-menu` only updates that
+  personal file. Linux `term` in
+  `packages/zsh/.config/zsh/functions/app-launchers.zsh` launches Kitty
+  or reports it missing. `packages/hyprland/.config/hypr/{lua/rules.lua,config/windowrules.conf}`
+  retain the Kitty animation without Alacritty rules.
+- Retain `packages/themes/.config/themes/*/alacritty.toml`: existing home
+  configurations can still import `current/theme/alacritty.toml`; separately,
+  `infra/chezmoi/manifests/mobile/common.manifest` maps Gruvbox for Omalauncher's
+  palette reader. No home cleanup, adoption, source safety change, or package
+  selection change. Existing Stow links into the deleted checkout files can
+  become dangling; leave those for separate manual disposition.
+- Offline: `tests/shell/theme-publication-identity-check.py` (9),
+  `tests/shell/mobile-safety-check.py` (4), two desktop source cases in
+  `tests/shell/managed-desktop-source-check.py`, and Python/Zsh/Lua syntax
+  passed. A disposable source fixture confirmed journal-owned pruning,
+  refusal on drift, preservation of home files, and that `chezmoi managed`
+  can still list unjournaled source files. Both desktop source plans and
+  stubbed font selection and `term` checks passed. No native qualification.
+  Next: audit one optional application bundle using the existing inventory
+  package-group and chezmoi manifest selections; qualify the Kitty path only
+  with separate native authorization.
+
+#### Rows 6/7 desktop tray and menu delivery
+
+- `infra/chezmoi/lib/host_selection.py` adds
+  `infra/chezmoi/manifests/session-autostart-debian.manifest` to Debian
+  Hyprland selection. It excludes `dot_config/autostart/arch-update-tray.desktop`
+  from the shared `session-shell.manifest` mapping for `ubuntu-mobile-dev`.
+  Narrowing a disposable source prunes the journal-owned copy; this is not
+  permission to remove a launcher from an incumbent home.
+- `firedragon` still selects `packages/hyprland/.config/autostart/arch-update-tray.desktop`
+  with `Exec=arch-update --tray` and `Icon=arch-update_updates-available-blue`.
+  Neither dependency is provisioned by the managed plan. Earlier icon aliases
+  relied on pre-existing system Cachy SVGs, not a managed provider. Obtain an
+  explicit retain/retire decision before changing
+  the FireDragon declaration or claiming support. The Elephant Dragon menu
+  in `packages/hyprland/.config/elephant/menus/dragon.toml` now names
+  `dragon-control`, the icon already shipped by `session-core.manifest`.
+- **Rechecked 2026-11-28:** `/usr/bin/python3 -B` ran only
+  `RemoteSyncTest.test_inventory_scoped_sources_survive_isolated_transport_for_active_fleet`
+  from `tests/shell/remote-sync-check.py`, with the `dev-vm` iteration omitted
+  in memory and the repository fixture unchanged. One test passed across
+  four historical selections, including the three incumbent hosts,
+  in verified private scratch on `/workspaces`. The fixture compared source
+  paths, modes and bytes between checkout sync and extracted frozen-bundle
+  sync with target inventory lookup blocked. It verified tray presence only
+  on `firedragon`, pruning from the other seeded sources, and
+  preservation of both personal sentinels. It did not run a publication,
+  recovery or apply executor, contact a host, or test tray runtime or icon
+  rendering. The unrelated `dev-vm` state was neither changed nor counted.
+  Read-only checks confirmed the row IDs, new cross-references and stated
+  source removals; `git diff --check` passed for this ledger and
+  `scripts/lib/README.md`.
+
+#### Row 15 legacy entrypoint and migrations
+
+**Historical pre-removal checkpoint.** These were observations about an earlier
+working tree, not supported commands, admission rules or current prerequisites.
+
+- Deleted `hosts/{firedragon,microdragon}/setup.sh` and
+  `hosts/legacy/{dragon,goldendragon}/setup.sh`, not their payloads. `install.sh`
+  resolves the explicit or detected target once and refuses unsupported
+  targets before loading install state or starting reset, package or Stow
+  work. Archived Dragon and GoldenDragon are refused by name or directory
+  identity even with legacy opt-in.
+- **Inventory-independent legacy entrypoint admission (2026-11-28).**
+  `install.sh` now admits only the explicitly selected `desktop` and
+  `headless` fixtures with real profile directories, or the three incumbent
+  recovery profiles (`firedragon`, `microdragon`, `ubuntu-mobile-dev`) with
+  both `DOTFILES_SYSTEM_OWNER=ansible` and `DOTFILES_LEGACY_INSTALL=1`.
+  Detection still resolves an incumbent short hostname; it does not select
+  a fixture. Directory aliases to an incumbent still receive that
+  incumbent's guards and canonical name; a redirected canonical recovery
+  path is refused. Name-based mobile recovery still works without a legacy
+  directory. Archive identity refusal takes precedence. Unknown and other
+  managed targets refuse before state, without reading inventory or
+  `host_vars` or launching Ansible.
+  The historical host model reserved the fixture names
+  against canonical enrollment and excludes non-incumbent collisions with
+  recovery names and directory identities. No current collision was found.
+  Ansible-owned legacy recovery still refuses `--packages-only` and
+  `--reset-packages` before state and skips package dispatch. `microdragon`
+  forces headless mode, refuses non-`core_only` bundles, and skips user Stow,
+  theme, utility and post-setup actions. Direct `scripts/install/install-deps.sh`
+  keeps its distinct inventory-backed managed-local ownership refusal below.
+  This slice does not authorize recovery or retire live writers, Stow or CI.
+  In verified private scratch, `bash -n` passed for `install.sh` and
+  `scripts/install/install-deps.sh`; three focused `tests/shell/host-scope-check.py`
+  tests passed (canonical enrollment, pre-state refusal/admission with and
+  without inventory, and mocked dispatch). All five
+  `tests/shell/install-deps-admission-check.py` and all three
+  `tests/shell/legacy-desktop-assets-check.py` tests passed. The changed checks
+  use mock state and writers; no native install, adoption or recovery ran.
+- **Direct package admission (2026-11-28).** `scripts/install/install-deps.sh`
+  handles help and rejects malformed arguments, Ansible or invalid system
+  ownership, and implicit selection without explicit legacy ownership.
+  On an unmanaged system the legacy path requires `--host`, `--bundle` or
+  `DOTFILES_SYSTEM_OWNER=legacy`. It checks both the detected local hostname
+  and the requested host against `infra/ansible/inventory/host_vars`, including
+  case-folded and short DNS names: a bundle or alternate selection cannot
+  bypass a managed local identity. This is a refusal check, not proof that an
+  unlisted system is unmanaged. Unsupported platform, unknown bundle and
+  Debian `--best-effort` also refuse before `scripts/lib/install-state.sh`
+  creates state. Worker reported five passing offline mocks in
+  `tests/shell/install-deps-admission-check.py`: CLI, ownership, managed local
+  and selected names, invalid selection, and admitted fixture paths reaching
+  only the mocked package boundary. No real package manager ran.
+- Deleted `migrations/20260111_0002_fix-stow-conflicts-kitty-walker.sh` and
+  `migrations/20260111_0004_remove-user-hicolor-override.sh`.
+  `migrations/20260111_0001_fontconfig-path-and-stow-safe-theme.sh` now only
+  prepares the current fontconfig directory, leaving the old path alone.
+  `migrations/20260111_0003_remove-home-usr-symlink-from-sddm.sh` backs up and
+  removes only a direct `~/usr` link to the exact existing SDDM payload and
+  refuses an occupied backup path. The narrowed scripts keep their filenames
+  and explicit legacy ownership checks. These source edits did not run a
+  migration or change installed files, links or migration state.
+- **User Stow preservation.** Deleted `scripts/lib/stow-helpers.sh`.
+  `install.sh` sends base packages and admitted host overlays through
+  `scripts/install/stow-user.pl`; `scripts/lib/fresh-mode.sh` and `--fresh`
+  affect first-run flow, not conflict handling. The wrapper uses the GNU
+  Stow 2.4.x planner with adoption and directory folding disabled, reads
+  only the base checkout's `packages/.stowrc` ignore options, and refuses
+  conflicts before applying that pass. It permits exact restow of links to
+  live entries in selected packages (including unfolding an exact old link),
+  not deletion or backup-and-replacement of personal files, arbitrary links
+  or directories, or temporary rewrites of package symlinks. Base discovery
+  still skips system-scoped packages, and `--no-dotfiles` skips both passes.
+  These are per-pass checks, not whole-installer rollback or a managed-home
+  takeover. `packages/README.md` documents the narrower recovery path.
+- **Reported disposable evidence, not rerun here:** all six
+  `NativeUserStow` cases in `tests/shell/legacy-user-stow-check.py` passed
+  with real GNU Stow 2.4.1: clean then repeat, unfolding then repeating the
+  exact dot-package link, refusal of a personal file despite `--adopt`,
+  refusal through a personal symlink parent without changing its referent,
+  refusal of another package's link despite `--override`, and refusal of a
+  stale other-package link. These checks are separate from the 124 reported
+  offline checks and do not establish existing-home cutover or native fleet
+  readiness.
+- **Root Stow and duplicate polkit rule.** Removed root dispatch from
+  `install.sh` and deleted `scripts/install/stow-system.sh`,
+  `packages/polkit/.package` and
+  `packages/polkit/etc/polkit-1/rules.d/49-wheel-admin.rules`. The managed
+  system rule remains in `infra/ansible/roles/base/tasks/configure.yml`.
+  This did not remove an installed rule or alter the native polkit package,
+  the separate user agent, the system-scoped SDDM payload or archived host
+  payloads. Legacy polkit startup still needs resolution.
+- **Legacy setup writers.** `scripts/install/setup.sh` no longer dispatches
+  `scripts/install/setup/{pacman-tweaks,steam,user-services}.sh`; all three
+  files were deleted. The Steam hook was a duplicate multilib writer, not
+  a Steam uninstall; managed multilib remains in
+  `infra/ansible/roles/base/tasks/pacman.yml`. The dispatcher limits
+  `scripts/install/setup/samba-usershare.sh` to non-headless installs with
+  explicit `DOTFILES_SYSTEM_OWNER=legacy`; direct calls without that owner
+  return before creating install state. The selected managed Samba role
+  and existing shares are not retired. Deleting `user-services.sh` removes
+  the unpinned workspace-indicator latest-release installer and its fixed
+  workspace-indicator/dynamic-monitors enable/start calls, not the selected
+  package provider or compositor-owned monitor/workspace outcomes.
+  Admitted generic `hosts/{desktop,headless}/setup.sh` hooks and legacy CI
+  remain, as do incumbent state and qualification gates.
+
+#### FireDragon Plymouth staging
+
+- FireDragon declares `plymouth` in `infra/ansible/inventory/host_vars/firedragon/00-defaults.yml`.
+  The package role maps it to the native Arch package in
+  `scripts/install/deps.manifest.toml`. The `site.yml` import chain reaches
+  `infra/ansible/playbooks/hot-path-tranche-1.yml`, whose post-task selects
+  `infra/ansible/roles/base/tasks/plymouth.yml` after packages. The task
+  requires Arch Hyprland and the resolved native package selection.
+- The reported offline staging covers nine assets under
+  `scripts/theme-manager/plymouth/dragon`; this checkpoint rechecked all nine
+  are regular, nonempty files and did not run staging. The guarded destination
+  is `/usr/local/share/dragonarchy-plymouth-stage`, outside Plymouth's active
+  theme path. The role checks protected parents without following symlinks,
+  requires a private root-owned stage with the exact owner marker if it
+  already exists, and refuses changed or unsupported assets rather than
+  replacing them. There is no active theme selection, kernel parameter or
+  initramfs/boot hook change, and no boot activation was performed.
+- **Historical boot and icon evidence (rows 6/9/12/15).** The pre-hard-cut
+  installer removed its orphaned Plymouth setup writer and narrowed the
+  remaining refresh and system hicolor writers to full legacy desktop runs.
+  The three mocked cases in
+  `tests/shell/legacy-desktop-assets-check.py` passed (full-install scope,
+  managed or ambiguous markers, and direct-command admission). No active
+  theme or system icon change ran. Retained boot and icon payloads are not
+  retired.
+- **Limine rebuild retry (rows 9/12/15, 2026-11-28).**
+  `scripts/lib/bootloader.sh` requires one supported local Limine config
+  under `/boot` or `/boot/limine`. It appends missing parameters only to
+  explicit Linux entries, preserving other input and refusing conflicting
+  or unsupported syntax. Before replacing the config it flushes a unique
+  adjacent backup and records the selected path, filesystem identities and
+  before/after hashes in `/boot/.dragonarchy-limine-rebuild-pending`. An
+  exact unchanged pre-image permits a fresh append; an exact published image
+  permits retry only when no further edit is needed. Missing or failed
+  rebuild tools leave the receipt pending; success clears it only after
+  rechecking the state. Changed or ambiguous state requires review, not
+  restoration or adoption. The helper serializes its own writes, not
+  independent writers. See
+  [FireDragon's Limine reference](../../hosts/firedragon/docs/LIMINE_SETUP.md#what-the-shared-append-helper-can-edit).
+  The worker's `tests/shell/limine-append-check.py` evidence covers mocked
+  mkinitcpio/dracut, same-request retry and no-op, injected failures on
+  either side of replacement, and refusal on receipt or config drift.
+  These checks do not qualify actual initramfs output, the firmware-selected
+  file, generated or checksum-enrolled configs, retries across remount or
+  reboot, or Plymouth activation. No real `/boot` edit, initramfs rebuild
+  or boot activation ran.
+
+#### Row 13 successor transition and delivery
+
+**Historical, non-operating evidence.** The pre-removal working tree explored
+an explicit one-leaf successor exchange and retained review bundle. Those
+experiments are not managed onboarding, update or recovery procedures.
+The prototype bound readiness and forward/reverse intent to exact filesystem
+evidence, recorded each exchange prefix, and changed the generation pointer
+last. Its separate exchanges could expose mixed generations; quiescence was
+an operator assertion, not mechanically established.
+
+The owner evidence lives at `<source>.chezmoi-sync-target-ownership/`, not
+in the original target transaction or the transport archive. It retains
+`SUCCESSOR-INTENT.json`, readiness, `SUCCESSOR-FORWARD.json`,
+`generation-successor-<intent-sha256>.json`, and, on rollback,
+`SUCCESSOR-REVERSE.json` and `generation-restored-<intent-sha256>.json`.
+After rollback, `HEAD.json` points to the restored generation; the prior
+committed pointer stays at `SUCCESSOR-REVERSE-HEAD.json`. Neither result makes baseline
+restore/release, ordinary sync/apply or a second successor available. Retain
+all controls, original review inputs, images and exchanged names. The writer
+reopens both names and compares parent, mount and inode/metadata evidence
+against the pinned operands immediately before every pair or reverse HEAD
+exchange. This does not make the name-based syscall safe against racing,
+noncooperating writers.
+
+**Delivery evidence:** The prototype review bundle carried an offline inventory
+receipt, selected payload and reviewed import closure; ordinary remote sync
+excluded the reviewed components. Bundle consistency was not authentication or
+target authorization.
+
+**Evidence:** The writer worker reported 38 initial pure/mocked checks. The
+independent worker reported 29 pure/mocked checks after the pinned-operand
+recheck fix, including refusal for a replaced inode, changed mount or last
+name-stat mismatch in `tests/shell/chezmoi-successor-transition-check.py`.
+These are overlapping runs, not 67 distinct tests. Separately, the delivery
+pass ran `python3 -B scripts/lib/remote-sync.py --host HOST --review-bundle
+DEST --review-inventory-json INVENTORY`, `create_archive` and `tar --extract
+--same-permissions --no-same-owner` in verified private scratch for four
+synthetic selections, including the three incumbent host names. All four
+extracted copies passed v2 receipt verification,
+`make_plan` with a mocked target tuple and absent synthetic home/source, and
+the two wrappers' Bash `--help` paths for candidate, readiness, inspection
+and the three writer commands. All four ordinary archives, built with mocked
+inventory resolution, excluded reviewed components. This pass changed only
+this ledger and the remote wrapper instructions in
+[`infra/chezmoi/README.md`](../../infra/chezmoi/README.md). No successor,
+adoption, recovery, publication or exchange executor ran, even in scratch.
+No live, remote, crash or fleet result was established.
+
+**Reader admission follow-up (2026-11-28):**
+`infra/chezmoi/lib/target_exchange.py` now rejects each live-name transition
+without `--readers-quiescent` before inventory or lock access.
+`infra/chezmoi/README.md` documents the assertion and its scope. The `Dispatch`
+test in `tests/shell/chezmoi-successor-transition-check.py` passed in verified
+private scratch: all three transitions reject the missing flag with exit 2
+and `the following arguments are required: --readers-quiescent`, and only
+dispatch with it; fence inspection, planning and readiness still dispatch
+without it. Inventory, lock and operation calls were mocked; no executor or
+native qualification ran. The separate source/journal transition retains its
+existing `--readers-writers-quiescent` requirement. This is historical prototype evidence, not a qualification requirement.
 
 Row 5 offline syntax follow-up: `infra/ansible/roles/packages/tasks/native-cli-preflight.yml`
 and `infra/ansible/roles/packages/tasks/yazi.yml` now use folded YAML scalars
@@ -323,12 +1901,15 @@ and version, both `ansible-playbook -i inventory/hosts.yml playbooks/site.yml
 playbooks/update.yml --syntax-check` passed from `infra/ansible`. An extracted
 shell `bash -n` check and six private fixture cases passed: zero, one offline,
 one online and multiple Mains supplies, plus invalid and missing online state.
-Another worker was editing package upgrade paths during this work, so the
-playbook checks do not establish a stable final combined snapshot; rerun them
-after those edits finish. No host operations ran. These offline checks do not
+Another worker was editing package upgrade paths during this work. The
+later [source checkpoint](#four-host-source-checkpoint--2026-11-28)
+rechecked both playbooks, not a final post-deletion revision. No host
+operations ran. These offline checks do not
 qualify real hardware, cutover or fleet acceptance; those remain open.
 
 ### Rows 4–8, 10, 13–15: combined offline checkpoint
+
+Historical, non-operating evidence predating the hard cut.
 
 On `main` at parent `89dfa194d0e2fe5371058d8a7f7f629a9063b7f8`, the
 combined changes in this checkpoint comprise these exact paths:
@@ -363,7 +1944,8 @@ personal source ACLs remain refused. Checkout writers must be trusted and
 quiescent. Battery profile reconciliation now relinquishes completed receipts
 on a known source transition without a cross-source restore; pending or
 otherwise ambiguous writes remain blocked. This supersedes the earlier
-source-only description below that retained every completed transition receipt.
+[source-only description](../archive/managed-lifecycle-desktop-checkpoints-2026-11-24.md#power-monitors-and-window-shortcuts)
+that retained every completed transition receipt.
 Cursor initialization preserves existing preferences, and the retired
 `--secrets-only` flag is rejected before installer state initialization.
 The Docker change only makes a validation pipeline propagate failure; it does
@@ -387,1771 +1969,326 @@ scratch TMPDIR after verifying the required ext4 mount and ownership; no
 host, service, package, SSH, Docker, VM or download operation ran.
 `git diff --check` passed before this ledger update.
 
-**Open blockers:** desktop `stop` currently fails closed and stops no units;
-session ownership, progression and recovery remain unsolved. The managed
-Debian smoke still uses a legacy driver, and its fixture distro/provider is
-unsupported; Docker, VM and native qualification were not run. The existing
-`guarded_apply` target/generation authorization gap remains. No clean-home
-fleet, cutover, recovery, repeat convergence, hardware or final post-deletion
-qualification is established.
+**Blockers at that checkpoint:** desktop `stop` failed closed; session
+progression and recovery remained unsolved. Debian smoke used the legacy
+driver; Docker, VM and native qualification were not run. Guarded apply did
+not then carry a source generation receipt. See the
+[current gates](#open-gates-and-next-repository-actions) for what changed;
+reviewed target authorization and incumbent fleet qualification remain open.
 
-**Next:** establish identity-bound session ownership and safe stop/recovery;
-design and verify target/generation-bound guarded apply; replace the
-legacy-driven Debian smoke with supported managed clean-home and recovery
-acceptance without weakening assertions. Independently review the ACL and
-profile transitions and rerun their full suites after the final refinements.
-Obtain separate authorization for native and live qualification, then complete
-all four hosts and the final post-retirement revision.
+The next actions from that checkpoint are tracked in the
+[current gates](#open-gates-and-next-repository-actions). The ACL and profile
+transitions still need independent review and a full rerun after refinements.
 
 ## Current source checkpoint
 
-The implementation checkout contains substantial uncommitted work, not a
-qualified baseline. The following observations are source inspection only and
-must be rechecked as concurrent work proceeds:
-
-* **Rows 7/8/10, desktop power and window controls, source implementation
-  only:** `packages/quiet-orbit/.local/bin/dragon-orbit-status` now reads power
-  once on system-monitor startup/reconnection, rather than waiting for a bus
-  signal; the existing telemetry timer does not poll power. Its inotify watch
-  includes the runtime power journal and parent, so atomic `effects.json`
-  replacements by the policy, including the battery-monitor notification
-  action, trigger a fresh read. The existing system-bus signals continue to
-  invalidate power. Status reads no longer chmod the journal directory or
-  lock; the watcher ignores attribute events, matching
-  named journal content/structural events and watched-directory removal or
-  replacement instead. `dragon-orbit-action` action 12 runs the existing
-  disable command, then creates and removes a uniquely named empty directory
-  under the user-owned runtime directory as an explicit named CREATE event,
-  including after failure or no-op. It does not touch the policy journal or
-  recursively remove anything; an interrupted or failed cleanup may leave
-  that private directory for inspection. A refresh-request error is
-  reported without masking an earlier disable error. This is an invalidation
-  only, not another policy owner.
-  Failed readback, a failed event watch or a retired system monitor reports
-  power unavailable; starting `dbus-monitor` does not prove bus acceptance,
-  and subsequent stream failure invalidates the initial successful read.
-  Journal-watch recovery requires a later filesystem event; custom bus
-  addresses retain the existing no-path-retry limitation. Native delivery of
-  provider signals, loss/restart behavior and action failure remain unqualified.
-  `battery-monitor.timer` already runs every 30 seconds after its initial
-  minute, and its journal saves can trigger reads; no new polling timer was
-  added. Current `session-core.manifest` delivers Orbit and native bindings to
-  both Hyprland desktops, while `host_selection.py` selects
-  `session-battery.manifest` only for declared battery capability:
-  `firedragon` selects battery/ASUS; `ubuntu-mobile-dev` selects PPD but not
-  battery. The shared journal helper is delivered on both desktops, but its
-  battery actions remain unavailable without the declared capability, not
-  inferred from PPD. `hyprland.lua` loads the bindings and autostart
-  reaches `dragon-desktop-session` and `dragon-quiet-orbit.service`.
-* The unsafe class-regex `pkill` binding in
-  `packages/hyprland/.config/hypr/lua/bindings.lua` is now native
-  `d.window.close()` on Super+Q: it requests closure of the active window,
-  not termination of every matching application process and not delayed
-  forced termination. Super+W remains the explicit native force-kill binding.
-  `git show 9130ea2` shows Super+Q was originally a close binding before the
-  class-wide command; that commit also introduced Super+C close. The legacy
-  `keybinds.conf` and `keybinds-clipboard.conf`, plus history `aae4bc9` and
-  `26150fd`, retained three ambiguous overlaps. The user selected “Minimize;
-  move exit”: `packages/hyprland/.config/hypr/lua/bindings.lua` retains
-  **Super+Shift+M** for the minimized-workspace toggle and moves direct
-  `uwsm stop` session exit to **Super+Ctrl+Alt+M**, removing the obsolete
-  overlap comment. The selected power menu's logout path remains unchanged.
-  The user also selected “Close; move copy”: the same `bindings.lua` retains
-  **Super+C** for close and moves universal copy, still sending Ctrl+Insert,
-  to **Super+Ctrl+C**; its obsolete overlap comment was removed. The matching
-  shortcut entry in `packages/hyprland/.config/clipse/README.md` was updated;
-  the legacy-oriented README's other content was not reviewed for accuracy.
-  The user selected “Monitor; move group (Recommended)”: the same
-  `bindings.lua` retains **Super+Tab** for the next monitor and moves the next
-  grouped window to **Super+Ctrl+Tab**, removing the obsolete overlap comment.
-  **Super+Alt+Tab** remains the previous grouped window and **Super+Shift+Tab**
-  remains the previous monitor. Actual native dispatch and the changed
-  shortcuts require separately authorized qualification. Source inspection
-  found no existing managed binding for the new exit, copy or group shortcuts;
-  mutable personal inputs can add bindings and have not been qualified. These
-  decisions used source reads and
-  `git status --short --branch`, `git diff` and `git worktree list` only; no
-  tests, builds, lint, syntax checks, fixtures, probes or live operations ran.
-  Source/Git reads only: `git status --short --branch`, `git log`/`git show`
-  for the bindings, and `cat`, `rg`, `sed` and file reads of the paths above,
-  the power helpers, scene, inventory and reference ledger. One `rg` included
-  nonexistent `hosts/ubuntu-mobile-dev` and exited 2 after printing other
-  matches; inventory host vars were read separately. No tests, lint, syntax,
-  builds, probes, product commands or native operations were run. The
-  feedback-loop correction likewise used only source and Git reads; event
-  masks, initial/replaced journal handling, temporary-marker cleanup, error
-  precedence and installed callers have not been executed. Next:
-  independently review the source refresh/failure path and separately
-  authorize real desktop, shortcut, personal-binding, battery,
-  event-loss and cutover/recovery qualification. These rows and fleet closure
-  remain open.
-
-* **Rows 7/8/10, battery panel and keyboard brightness, source implementation
-  only:** `scripts/theme-manager/dynamic-monitors` delegates its selected
-  battery/AC transition to `scripts/hardware/power-saving-mode` instead of
-  separately writing panel and keyboard brightness. Under the existing
-  `dragonarchy-power/lock`, the power policy now keeps one panel baseline and
-  independent battery 40% and manual 30% intents. The effective target is the
-  lowest active cap and the captured baseline: ending either layer keeps the
-  other, and ending the last restores the baseline only if actual brightness
-  still equals the last applied/read value. A different readback relinquishes
-  that episode rather than overwriting a personal adjustment. The independent
-  ASUS keyboard-backlight receipt retains battery-off/restore behavior; an
-  absent keyboard is not fabricated. Panel and keyboard identity include the
-  resolved sysfs path, device/inode and maximum. Missing, ambiguous, changed,
-  invalid or unreadable devices fail closed and preserve existing receipts.
-  The panel floor is one native brightness unit; keyboard off remains zero.
-  Writes record a pending intent before touching hardware and verify identity,
-  source and readback afterward. An interrupted/ambiguous write leaves a
-  pending receipt for manual review, not an automatic retry or claimed
-  restoration. Comparing readback cannot detect a personal change that returns
-  to the same value, and the sysfs read/check/write is not atomic against
-  uncooperative writers. Native panel brightness keys now use the same
-  exclusive journal lock as the manual and monitor panel transitions. Before
-  a key write, the owner records the selected device identity, observed value
-  and requested direction in `panel_key_pending`; an existing
-  panel effect is marked as a personal override in that same publication.
-  Pending policy or key writes and changed panel identity block the key; a
-  pending key also blocks managed panel transitions, without blocking
-  independent profile, Bluetooth or keyboard effects. A verified key readback
-  removes only its intent and preserves an existing override, so ending that
-  policy episode does not restore over the key choice. An interruption,
-  mismatch or uncertain write preserves the intent for review, even when
-  readback later happens to match. The key passes the original native
-  `brightnessctl` relative `+5%`/`5%-` operation under the lock; it records
-  the validated observed result before clearing the intent rather than
-  guessing a target or imposing the policy panel floor. Old v2 absolute-target
-  key intents remain readable but block pending review. Native success and a
-  direction-consistent readback are not atomic proof against external writers.
-  The WOB client is called before releasing that same lock, preventing a later
-  cooperative key from sending WOB before an earlier key's delayed feedback.
-  WOB failure is reported separately and does not relabel a completed hardware
-  write as failed; the WOB client's existing absent-renderer behavior remains.
-  Key journal acquisition waits up to five seconds, then reports failure
-  without a hardware write; separate key processes need not acquire in input
-  order. Uninterruptible filesystem operations may outlast the deadline.
-  First use prepares a private unique directory containing an exclusively
-  created, held lock and synced ownership marker, then publishes the complete
-  candidate with `renameat2(RENAME_NOREPLACE)`. A simultaneous first writer
-  opens the winner's lock rather than adopting an unmarked live directory.
-  Interrupted or losing candidates remain for review; no unknown candidate is
-  cleaned automatically. An existing unmarked directory or a marked directory
-  with no lock remains preserved and refused by all journal writers, including
-  manual and thermal profile writers. These changes prevent adoption of
-  ambiguous state. Read-only status still never
-  creates or reconciles journal state. The monitor now reads and reconciles its
-  policy-authoritative source under the journal lock at the existing five-second
-  interval, before handing that source to the brightness transition. A later
-  brightness call rereads under the lock and uses the handed-off source only
-  as an expectation, never as an older journal event. If source observation
-  fails, the monitor reports it and defers brightness. A separate fresh
-  display-only sysfs read chooses the layout refresh, requiring an identifiable
-  system battery and external supply; it never enters the journal or authorizes
-  a brightness write. If that read is unavailable or invalid, the watch loop
-  uses an explicit unknown state rather than assuming AC. External-only
-  layouts and an available explicit internal refresh still apply. With mixed
-  outputs and automatic internal refresh, the internal rule is omitted and
-  external outputs begin at the rightmost observed internal edge using its
-  current x, width and scale; only valid untransformed internal geometry is
-  accepted. If that geometry is missing, invalid or transformed, the mixed
-  layout is deferred rather than guessing positions. Internal-only automatic
-  layout remains unchanged until the source is known. In a safe mixed layout,
-  `dynamic-monitors` applies the external subset transiently and never
-  replaces the complete `monitor-runtime.lua` with partial rules. The existing
-  file is preserved without assuming its connector identities still match
-  after hotplug; if none exists, none is fabricated. On compositor reload,
-  the retained file may therefore be stale or absent and transient external
-  positions may be lost until a complete layout can be selected.
-  `packages/hyprland/.config/hypr/hyprland.lua` refuses a transient partial
-  layout when any captured personal monitor rule exists: replaying those
-  rules could change the omitted internal output, and their selectors cannot
-  safely be assumed not to match an external. Normal complete layouts still
-  reapply personal rules last. The transient path uses a distinct compositor
-  function so an older loaded consumer cannot silently ignore its guard.
-  Before a transient update, the monitor now also uses the complete
-  publication path's existing runtime-file check: a symlink or an existing
-  file without the managed marker is preserved and the update is refused.
-  A missing file or marked file passes that check without being created or
-  rewritten by the transient path. The marker is not authentication, the
-  path checks are not atomic against replacement, and the file's current
-  contents do not prove which rules the compositor previously loaded.
-  This conservative refusal leaves the current
-  layout and runtime file alone; external placement is deferred. Geometry is
-  a snapshot and cannot protect against concurrent personal or compositor
-  changes; a failed compositor call can have partially applied effects.
-  While mixed layout is deferred for unsafe internal geometry, the existing
-  watch poll compares internal connector/right-edge readiness and reconsiders
-  only when that signature changes; successful layouts are not continuously
-  re-enforced. Invalid or unavailable explicit internal modes and refused
-  transient layouts are not reapplied until source or refresh preference
-  changes or the owner restarts; monitor hotplug already restarts the owner.
-  Source observation continues on the existing poll. Panel and keyboard transitions acquire the journal
-  separately and nonblocking, so lock contention cannot hold the layout loop
-  waiting for a manual hardware operation and a panel failure does not suppress an independently safe
-  keyboard restoration. A malformed shared journal still blocks both, because
-  safely saving either would otherwise overwrite unknown receipt contents.
-  Their errors are aggregated. Pre-write source mismatches are returned as
-  75 (panel), 76 (keyboard), or 77 (both); pre-acquisition journal contention
-  uses 78, 79, or 80 for the corresponding device set. If source mismatches and
-  contention occur together, the contention code covers their retryable set;
-  stderr retains each reason. Other independent errors are still reported.
-  The helper also returns per-device `ok`, `retry` or `error` outcomes with
-  details. The monitor retries only the identified safe devices at most twice,
-  one existing poll apart; it retains and reports each permanent failure even
-  if another device's retry succeeds. A permanently failed device is excluded
-  from subsequent source-transition attempts until owner restart and review.
-  Exhaustion of proven pre-write contention or source-mismatch retries is
-  retained and reported separately, without labeling the effect permanently
-  failed: a later successfully observed source transition starts a fresh
-  bounded attempt for that effect. A successful attempt on that later source
-  clears the prior exhaustion report; it does not prove convergence on the
-  earlier source. Each newly unresolved effect also attempts a critical
-  notification bounded by five seconds; delivery failure is reported on stderr.
-  This retained failure state is in memory, not a durable recovery record;
-  the underlying pending/unknown receipts remain preserved independently.
-  Pending or otherwise ambiguous failures are not blindly retried; permanent
-  failures require review and owner restart. Layout remains
-  independent, and earlier recorded effects can remain in place. The
-  nonblocking guarantee applies only to journal lock acquisition, not to
-  filesystem operations or the existing hardware subprocess timeouts once a
-  transition has acquired it.
-  The firedragon drop-in selects the five-second battery policy; the shared
-  service's default leaves it off on the non-battery `ubuntu-mobile-dev`.
-  Source/Git inspection only: `git worktree list`, `git status --short --branch`
-  for these two scripts and this ledger, plus `rg` and reads of the helpers,
-  drop-in, manifest and inventories. No tests, builds, lint, syntax checks,
-  fixtures, probes or live operations ran. Next: independent source review
-  and separately authorized contention, interrupted-write and display
-  qualification. This source update changed
-  `scripts/theme-manager/dynamic-monitors` and this desktop/hardware ledger
-  only. `git worktree list`, `git status --short --branch -- scripts/theme-manager/dynamic-monitors docs/architecture/managed-lifecycle.md`,
-  `git show HEAD:scripts/theme-manager/dynamic-monitors` and targeted `rg`
-  and source reads traced the watch loop, baseline, compositor consumer and
-  hotplug restart. No tests, builds, lint, syntax checks, fixtures, probes or
-  live operations ran. Next: independent source review and separately
-  authorized mixed-topology, personal-rule, refresh and restart qualification.
-  The subsequent partial-layout correction changed
-  `scripts/theme-manager/dynamic-monitors`,
-  `packages/hyprland/.config/hypr/hyprland.lua`, and this ledger section.
-  `git worktree list`, `git status --short --branch -- scripts/theme-manager/dynamic-monitors docs/architecture/managed-lifecycle.md`
-  and targeted source reads and `rg` inspected the owner, runtime consumer and
-  hotplug handler; no executable checks or live operations ran. Next:
-  independent source review and separately authorized compositor reload,
-  deferred geometry, personal-rule and hotplug qualification.
-  The runtime-file guard follow-up changed
-  `scripts/theme-manager/dynamic-monitors` and this ledger section only.
-  `git worktree list`, `git status --short --branch -- scripts/theme-manager/dynamic-monitors packages/hyprland/.config/hypr/hyprland.lua docs/architecture/managed-lifecycle.md`,
-  targeted `rg`, and source reads inspected both layout paths and the
-  compositor's rule capture. No executable checks or live operations ran.
-  Next: independent review and separately authorized unknown-file, symlink,
-  stale-loaded-rule and compositor qualification.
-* The power journal now requires an owned v2 marker and a matching policy
-  identity, validates directory/lock/receipt metadata and compares its
-  previously read receipt before replacing it; first publication is exclusive.
-  Existing unmarked `effects.json`/`effects.new`, a changed policy identity,
-  or any existing `dynamic-monitors-power` legacy path blocks the affected
-  transition without reading or deleting that legacy receipt. The exact old
-  `/run/user/<uid>/power-saving-mode.state` also blocks new manual, automatic
-  profile and monitor brightness operations via `lstat`, including for a
-  symlink, without reading, adopting or deleting it. No automatic
-  migration or adoption is authorized, even for an apparently empty legacy
-  directory. The marker is cooperative provenance, not authentication against
-  another same-UID writer; metadata checks and replacement are not an atomic
-  CAS; staged-file and journal-directory fsync are attempted, but filesystem
-  and crash durability are not qualified. Legacy or
-  interrupted state needs a separately approved quiescent cutover/recovery.
-  `session-core.manifest` delivers `dynamic-monitors` and
-  `thermal-profile-cycle` and its shared `power-saving-mode` journal helper;
-  `session-battery.manifest` delivers the battery timer/helper only for
-  battery-capable desktops. The firedragon monitor drop-in sets `MONITOR_BATTERY_POLICY=1`
-  and its inventory selects unique panel, battery and ASUS policy. The
-  notification action calls the same `manual` function while holding the
-  journal; Orbit action 12 calls disable and requests invalidation, and Orbit
-  watches `effects.json` while status now reads actual panel brightness.
-  `ubuntu-mobile-dev` receives the shared helper for profile journaling, but
-  battery operations remain capability-gated; headless selections receive
-  neither desktop helper.
-  The existing `packages/hardware/.local/bin/power-saving-mode` source symlink
-  remains unchanged. Source/Git inspection only; no tests, builds, lint,
-  syntax checks, fixtures, product commands, hardware, service, Ansible,
-  SSH or live operations ran. Next: independent source review and separately
-  approved isolated multi-order/override/failure and native hardware,
-  metadata, old-receipt cutover and recovery qualification.
-* **Profile and Bluetooth pending intents, source implementation only:**
-  `scripts/hardware/power-saving-mode` retains the existing v2 completed
-  `profile` and `bluetooth` receipt shapes and adds separate
-  `profile_pending`/`bluetooth_pending` records before enable or restore
-  writes. Each records operation, observed and intended values, original
-  baseline, reason, source and device identity. Profile identity contains
-  the selected backend and executable identity, plus ASUS's resolved kernel
-  profile path and inode; Bluetooth records BlueZ adapter path and address.
-  Before and after writes the policy checks source, identity and readback.
-  Failure, timeout, interruption, an unexpected comparison or ambiguous
-  result leaves the complete pending record for explicit inspection: later
-  operations on that effect refuse rather than infer whether it succeeded.
-  Successful verified enables publish the existing completed shape; verified
-  restores remove it. External value changes now refuse restoration instead
-  of reporting success after silently discarding the receipt. Existing
-  completed v2 receipts remain readable without adopting unmarked legacy
-  files. Bluetooth restore now checks for a pending intent first and, only
-  when no completed Bluetooth receipt exists, returns without querying BlueZ.
-  An owned receipt still requires adapter discovery, address comparison,
-  source and readback checks and a recorded restore intent; a pending intent
-  still blocks. Enable behavior and legacy/unknown journal guards are
-  unchanged. Source inspection of `scripts/hardware/power-saving-mode`, the
-  battery-warning caller and Orbit/legacy action references, plus
-  `git worktree list`, targeted `git status --short --branch` and `rg --hidden`,
-  is the only evidence for this follow-up. No tests or executable checks ran;
-  BlueZ availability, interrupted writes and native recovery remain
-  unqualified. Next: independent source review and separately authorized
-  adapter-loss and pending-receipt qualification.
-  Source reconciliation retains completed receipts and records
-  `profile_invalidated` on a source transition observed under the journal lock, missing prior source,
-  or receipt/source mismatch. That durable invalidation remains through later
-  source changes, even if asusd returns to the old applied value; it blocks
-  policy apply/restore until reviewed. Matching values are not renewed ownership.
-  An observed profile value different from the completed receipt likewise
-  records `external-change` invalidation before refusing; a later return to the
-  applied value cannot revive that receipt's restoration authority.
-  This deliberately defers automatic profile convergence across such a
-  transition when a receipt remains.
-  Manual operations report aggregate profile/panel/Bluetooth failures and
-  continue independent effects only after reloading the unchanged journal
-  snapshot; an unknown or externally changed journal blocks the rest.
-  `scripts/hardware/thermal-profile-cycle` takes the same journal lock for
-  user-selected ASUS/PPD writes, including the non-battery desktop. An
-  explicit set/cycle invalidates any completed profile receipt, including a
-  same-value selection, before a write; it records `profile_pending` with
-  operation `select`, user reason, source (`none` for a non-battery host),
-  backend and device identity before a native write. A timeout, interrupted
-  call or unverified result leaves that intent and any invalidated receipt
-  intact. Existing low-battery automatic and
-  notification-action callers use the same power policy functions. PPD's
-  executable identity is not proof of a particular D-Bus service instance;
-  neither it nor ASUS/BlueZ identity checks serialize external daemons or
-  arbitrary personal tools. Comparisons are not atomic hardware CAS, and a
-  daemon can still act after a readback. Source transitions that occur
-  entirely between lock-held observations, including while a lock is busy or
-  an observer is delayed or terminated, cannot be detected. An unlocked
-  warning fallback is reported but cannot safely be attributed to a receipt
-  created while the lock was unavailable; it is not replayed. A source change
-  and return in any such gap can therefore leave an existing receipt apparently
-  valid. Legacy receipts cannot prove earlier unobserved transitions. The journal fsyncs its staged file
-  and directory, but crash durability, old-receipt recovery and physical hardware
-  behavior remain unqualified. No automatic recovery of a pending intent was
-  introduced. Source inspection of the profile and battery callers, manifests
-  and this ledger, plus `git status --short --branch -- scripts/hardware/power-saving-mode
-  scripts/hardware/thermal-profile-cycle scripts/hardware/battery-monitor
-  infra/chezmoi/manifests/session-core.manifest
-  infra/chezmoi/manifests/session-battery.manifest docs/architecture/managed-lifecycle.md`
-  and `git worktree list`, confirmed the implementation worktree and its dirty
-  paths only. No executable checks or native operations ran. Next: independent
-  review of these interruption and invalidation paths, then separately
-  authorized isolated and native qualification.
-* **Ordered power observations and native lock, source implementation only:**
-  `scripts/theme-manager/dynamic-monitors` obtains its policy observation from
-  `scripts/hardware/power-saving-mode` while the latter holds the journal lock;
-  the manual, automatic, warning-action and thermal-selection callers likewise
-  reconcile fresh source reads under that lock. The thermal cycle also chooses
-  its next profile under the lock rather than using a pre-lock profile read.
-  `scripts/hardware/battery-monitor` does not replay its warning's older
-  observation after waiting. Layout-only one-shot/suspend reads and the warning
-  fallback are not ordered power-journal events. Ordering only covers successful
-  cooperative observations and saves, not physical events, external daemons,
-  process termination, filesystem failures or unobserved round trips.
-  Native ASUS/PPD writes take the journal lock first, then
-  `native-profile.lock`: `scripts/hardware/thermal-profile-cycle` opens verified
-  private runtime and power directories without following their final symlinks,
-  validates the held journal inode and the native lock's owner, type, single
-  link, mode and path identity, rejects aliases, and creates a missing lock
-  exclusively. It never chmods an existing directory or lock. Unknown or
-  replaced lock paths fail without a native write; an already published pending
-  profile intent is preserved. These checks are cooperative, not protection
-  from an arbitrary same-UID writer racing path replacement. Native lock and
-  journal behavior remain unexecuted and require independent review plus
-  separately authorized isolated and native qualification. Source reads and
-  `rg -n 'battery_status\(|reconcile_source\(|source_is\(|power_source\(|--monitor-source|--monitor-power|set_profile\(|set_native_profile\(|--automatic-profile|--warning-enable|--observe-source|native-profile\.lock' scripts/hardware scripts/theme-manager/dynamic-monitors packages/quiet-orbit/.local/bin`
-  traced the callers. `git status --short --branch` for these four scripts and
-  this ledger showed the scripts modified and the ledger untracked;
-  `git worktree list` confirmed the relocated `release-sanitized-main` tree.
-  No executable checks or live operations were run for this source batch.
-* **Battery warning independence, source implementation only:**
-  `scripts/hardware/battery-monitor` first makes a bounded, nonblocking attempt
-  to read and record source under the journal lock, then attempts the low-battery
-  warning before automatic profile work, even when the power journal, old manual
-  receipt or automatic profile is blocked. If the attempt fails, it reports
-  the error and makes an unlocked read for the warning only. Warning-action and
-  automatic workers make fresh lock-held observations rather than replaying
-  that earlier value against possibly newer ownership. Inaccessible or failed
-  source recording cannot establish whether an intervening transition affected
-  a receipt; it is not evidence that restoration remains safe.
-  Its automatic/action journal acquisition is
-  nonblocking, so a held journal cannot indefinitely postpone that warning.
-  Its separate private `dragonarchy-battery-warning-v1` runtime record and
-  lock contain notification episode state only, not hardware ownership.
-  Initial creation now locks and initializes a private temporary inode before
-  Linux `renameat2(RENAME_NOREPLACE)` publishes it; competing initializers
-  cannot observe an empty record or replace a pre-existing file/symlink.
-  Interrupted unpublished temporary files may remain for inspection. A
-  delivered/attempted warning is limited to one per low episode; explicit
-  notification-service failure is reported and retried no sooner than five
-  minutes using the existing timer, at most three attempts per episode; a
-  timed-out wait reports unknown delivery and is not re-prompted during that
-  episode. An unknown or corrupt
-  warning record itself fails closed and is preserved, so warning delivery is
-  then unavailable pending review. A selected power action marks handled only
-  after `manual` succeeds; failure attempts a critical user notification,
-  reports errors and preserves any partial effects, without repeatedly
-  prompting in the same episode. If the notification server cannot report the
-  action failure, the error remains on the service's stderr. Episode state is
-  runtime-local and subsequent in-place updates are not crash-qualified.
-  `battery-monitor.service` now allows three minutes. The warning wait is
-  bounded to 35 seconds, the synchronous selected-action child/process group
-  to 45 seconds plus up to five seconds to reap after termination, the failure
-  notification to five seconds, the source-observation child to five seconds
-  plus up to five seconds to reap, and the separate automatic-profile child to
-  20 seconds plus up to five seconds to reap. The nominal worst path is
-  therefore 125 seconds before scheduling and filesystem overhead, below the
-  service limit. This avoids summing the existing 20-second per-command limits:
-  a manual operation may enumerate multiple Bluetooth adapters and invoke
-  `busctl`, profile and brightness commands repeatedly, as well as wait on
-  the native-profile lock. Deadline termination reports failure, never marks
-  the action handled, and does not intentionally discard existing receipts.
-  Profile, Bluetooth and panel writes now record a pending intent before
-  their managed hardware calls, but a timeout still leaves an unknown outcome
-  requiring review. A machine crash can exceed the journal's established
-  durability, external owners are not journaled, and an uninterruptible
-  process or filesystem operation can still outlast the nominal deadline.
-  Neither kill/reaping nor service timing is native-qualified.
-  **Brightness-key and Orbit snapshot source follow-up:**
-  `packages/hyprland/.config/hypr/lua/bindings.lua` routes both native
-  brightness keys through the installed `dragon-orbit-action`, which calls
-  `power-saving-mode` for one explicit backlight-device write and readback,
-  sends the verified percentage to the existing WOB client, and emits the
-  existing event-only power invalidation. A failed or uncertain write also
-  emits invalidation and reports failure on stderr and, when available, by
-  notification; WOB or event delivery can independently fail. No retry or
-  second hardware owner is introduced. The panel selector uses the declared
-  battery panel on firedragon; a non-battery desktop accepts only a unique
-  backlight and reports a missing or ambiguous device rather than inventing
-  battery support. Panel `brightnessctl` operations use the backlight class.
-  `power-saving-mode status`, used by Orbit status and action 11, now reads
-  without creating the journal directory, lock, marker or receipt and without
-  reconciling source. An absent journal is reported as absent; existing
-  journals require the established metadata, marker, identity and content
-  checks under a nonblocking shared lock. Legacy, unknown or busy state is
-  unavailable rather than adopted. Battery, native profile and panel
-  readback are separate snapshot components: a missing, ambiguous or
-  unreadable panel is explicitly unavailable without hiding valid journal
-  ownership or disabling recovery for a declared battery policy. Battery and
-  profile read failures are likewise reported separately. Snapshot
-  `brightnessctl` and PPD subprocess reads use three-second individual
-  deadlines; uninterruptible filesystem access is not bounded by these.
-  The structured status retains component errors and owned effects and now
-  includes a concise two-line summary for Orbit and action 11 instead of raw
-  JSON. Battery-less snapshots leave battery-savings actions unavailable.
-  A selected non-battery liquidctl backend can use the independent unique
-  panel key path without claiming native profile readback or battery support;
-  liquidctl remains unsupported for battery policy.
-  Action 12 attempts a critical notification for failure or partial
-  restoration, reports notification failure separately and preserves the
-  original failure. After successful manual operations, the CLI releases the
-  journal and reports observational component failures in its structured
-  output instead of treating telemetry as operation failure. Action 12 reports
-  unavailable post-action readings as such, without calling the completed
-  operation partial; its notification is best effort. Genuine effect errors
-  remain failures, and post-action observations can race later changes.
-  The selected battery warning calls `manual` directly, while Orbit status and
-  action 11 use the read-only status path. The retained but unselected legacy
-  Waybar configuration calls status and disable and was not changed.
-  The notification cannot guarantee delivery.
-  `dragon-orbit-status` retries a busy snapshot on the existing journal
-  writer's lock-close event, not on every close; read-only snapshot closes
-  cannot feed that event back into another read. No new polling or service
-  was added. Snapshot components and hardware identity comparisons are not
-  atomic against external writers or source changes. Cooperative key and
-  panel-policy writes serialize; non-cooperating tools can still race them.
-  Event loss, a disappearing lock, and an unavailable
-  system bus or filesystem watch can leave status unavailable or stale.
-  Directory/marker absence and later creation can race a snapshot. These source
-  changes do not qualify hardware, event delivery, cutover or recovery.
-  Source reads and `git worktree list`, `git status --short --branch`, and
-  targeted `rg` inspected the bindings, Orbit callers, power/thermal helpers,
-  manifests and host selections. No tests, builds, lint, syntax checks,
-  fixtures, probes, product commands or live operations ran. Next: independent
-  source review and separately authorized contention, feedback-loop,
-  multi-device and selected-desktop qualification.
-  The review follow-up changed `scripts/hardware/power-saving-mode`,
-  `scripts/hardware/thermal-profile-cycle`,
-  `scripts/theme-manager/dynamic-monitors`,
-  `packages/quiet-orbit/.local/bin/dragon-orbit-status` and
-  `packages/quiet-orbit/.local/bin/dragon-orbit-action`, plus this desktop/power
-  ledger subsection. Source reads, `git worktree list`, targeted `git status`
-  and `rg` traced the selected manifests, preflight and actual callers; no
-  tests, builds, lint, syntax checks, fixtures, probes or live operations ran.
-  Next: independent review and separately authorized panel-loss, mixed-effect
-  failure, action-notification, liquidctl and desktop qualification.
-  The panel single-writer follow-up changed `scripts/hardware/power-saving-mode`
-  and this desktop/power ledger subsection. `git worktree list`, targeted
-  `git status --short --branch`, `rg --hidden` and source reads traced native
-  bindings, Orbit actions, panel selectors and policy writers. No executable
-  checks or live operations ran. Next: independent review and separately
-  authorized rapid-key, contention, interruption, legacy-journal and
-  selected-hardware qualification.
-  The subsequent initialization, native delta and WOB-order correction changed
-  `scripts/hardware/power-saving-mode`,
-  `packages/quiet-orbit/.local/bin/dragon-orbit-action` and this desktop/power
-  ledger subsection. `git worktree list`, targeted `git status --short --branch`,
-  `rg --hidden` and source reads inspected the existing callers, journal,
-  warning-state publication pattern and WOB client. No executable checks or
-  live operations ran. Next: independent source review and separately
-  authorized concurrent first-use, interruption, native delta and WOB
-  qualification.
-  The next source follow-up changed `scripts/hardware/power-saving-mode`,
-  `scripts/theme-manager/dynamic-monitors`,
-  `packages/quiet-orbit/.local/bin/dragon-orbit-action` and this desktop/power
-  ledger section. `git worktree list`, targeted `git status` and `rg`, and
-  source reads traced the manual CLI, Orbit action, battery caller and
-  per-effect retries. No executable checks or live operations ran. Next:
-  independent review and separately authorized restore/telemetry and
-  source-transition contention qualification.
-
-* **Rows 7/8/12, Hokum desktop palette, source implementation only:**
-  the selected provider is `infra/ansible/roles/packages/vars/hokum.yml`'s
-  Hokum 0.1.3 commit `541ce948545c3084dd84dbb3c4b9f694b90ef4dc`, plus
-  `files/hokum/notification-center.patch`; the official
-  [v0.1.3 tag](https://api.github.com/repos/anomalyco/hokum/git/ref/tags/v0.1.3)
-  identifies that commit. Pinned upstream
-  [`docs/theming.md`](https://github.com/anomalyco/hokum/blob/541ce948545c3084dd84dbb3c4b9f694b90ef4dc/docs/theming.md),
-  [`docs/themes.md`](https://github.com/anomalyco/hokum/blob/541ce948545c3084dd84dbb3c4b9f694b90ef4dc/docs/themes.md)
-  and [`src/theme.rs`](https://github.com/anomalyco/hokum/blob/541ce948545c3084dd84dbb3c4b9f694b90ef4dc/src/theme.rs)
-  specify KDL tokens, base inheritance, bundled-name precedence, custom path
-  references and personal config overrides. Upstream
-  [`src/watch.rs`](https://github.com/anomalyco/hokum/blob/541ce948545c3084dd84dbb3c4b9f694b90ef4dc/src/watch.rs)
-  watches the selected direct theme file; its reload reads the current config,
-  not a new theme selection. The local patch makes Reload report invalid config
-  and script errors and updates both UI owners.
-  `packages/theme-runtime/.local/bin/theme-bootstrap` derives a Capsule-based
-  KDL theme from each validated selected or retained palette and publishes
-  `current/.dragon-hokum-theme.kdl` with
-  `current/.dragon-hokum-theme.owner` in the existing file transaction. This
-  covers bootstrap, live/offline selection, refresh, preview, undo and old
-  retained generations without rewriting historical snapshots. An absent pair
-  is created exclusively; a partial, symlinked, foreign, hard-linked or
-  content-changed pair is refused rather than adopted. Before replacement both
-  are rechecked; the owner receipt is cooperative provenance, not a security
-  boundary, and the checks and multi-file publication are not atomic against
-  uncooperative writers. Existing transaction rollback and recovery records
-  include both outputs; the native reader changes below are intended to prevent
-  cooperative readers of the identified managed file from seeing an intermediate
-  generation during publication or rollback.
-  `packages/hokum/.config/dragon/hokum.defaults.kdl` and
-  `packages/hokum/.local/libexec/dragon/hokum-prepare` select that absolute
-  path only while exclusively seeding an absent personal `config.kdl`, after
-  checking the theme and receipt under the existing shared publication lock
-  and refusing unresolved `.recovery-*` records. Preparation opens that lock
-  read-only with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` before its existing
-  regular-file, owner and single-link descriptor checks and shared flock, so a
-  FIFO without a writer is refused rather than blocking on open. The adjacent
-  managed theme and receipt reads already use the same nonblocking, no-follow
-  open flags and reject nonregular descriptors before reading; their existing
-  regular-file reads remain unbounded. Preparation now reads the defaults before
-  acquiring the publication lock, using a no-follow, nonblocking open and a
-  1 MiB limit. It requires a user-owned regular single-link leaf and user-owned
-  non-symlink parent, compares named and opened inode and metadata before and
-  after reading, and rechecks the names after acquiring the lock. Changed,
-  oversized, symlinked or otherwise unknown inputs are refused without modifying
-  them. The selected manifest maps the regular repository defaults file to a
-  regular chezmoi entry, not a `symlink_` entry; a personal symlink or hard link
-  at the destination is therefore preserved but no longer accepted for seeding.
-  This is a sampled snapshot, not protection from later uncooperative writes or
-  ancestor replacement. Regular-file I/O or metadata operations can still block
-  on some filesystems, but the defaults byte read no longer holds the publication
-  lock. The lock-open and defaults changes have not been tested, built, linted,
-  syntax-checked, or run against a fixture or live service.
-  Existing configurations, tokens, rules and
-  personal theme choices are never rewritten; users of existing Capsule or a
-  custom theme do not automatically follow Dragon colors and must explicitly
-  choose the generated theme path if desired. If `config.kdl` is absent but
-  legacy `settings.json` exists, preparation refuses to seed: upstream would
-  otherwise migrate those preferences, but seeding suppresses that migration.
-  It neither migrates nor deletes the old file. A fresh no-config activation
-  before successful theme bootstrap fails rather than inventing a palette.
-  The unit now runs `hokum-prepare --exec` as its main process: preparation
-  failures exit 78 and `RestartPreventExitStatus=78` suppresses automatic
-  retries; successful preparation execs the same Hokum service. This avoids
-  three automatic attempts from one early activation. Repeated external D-Bus
-  activation can nevertheless exhaust the existing start limit.
-  `packages/hyprland/.local/bin/dragon-desktop-session` asks the already
-  selected Hokum owner to reload after successful bootstrap on start or restart;
-  a failed bootstrap no longer causes an explicit reload. It still attempts to
-  start Hokum so independent personal themes are not blocked. After a successful
-  bootstrap and before that start request, it now requests
-  `systemctl --user reset-failed dragon-hokum.service`: this clears failed/rate
-  state without restarting a running owner, allowing the selected session to
-  retry after early activation exhausted the limit. Failure is reported along
-  with other session failures. This is a bounded session-start action, not a
-  recovery-completion watcher; concurrent activations can exhaust the limit
-  again. The separate running-daemon recovery wakeup is described below; a
-  stopped daemon is not automatically started on manual recovery completion.
-  `scripts/theme-manager/lib/live.py` returns the synchronous session effects
-  to `packages/theme-runtime/.local/bin/theme-bootstrap`, which runs them after
-  releasing `.theme-bootstrap.lock`. This includes select/apply/preview/undo/
-  revert, install's apply, and background effects; `--no-gui` still skips them.
-  The separate user-owned `current/.theme-operation.lock` serializes the
-  complete cooperative command and its effects so a later command cannot
-  overtake an earlier refresh; it is checked as a regular, user-owned,
-  single-link inode and is not the lock a Hokum reader would acquire. A live
-  effect failure still reports after publication; the added lock order is
-  operation then publication. Reentrant personal session hooks that invoke
-  theme-bootstrap while an effect waits for them could still block on the
-  operation lock; the managed wallpaper, Walker and Orbit entrypoints inspected
-  do not directly invoke theme-bootstrap. The pinned upstream
-  `theme::available()` reads gallery titles directly, `source()` formerly
-  collapsed read errors into `Option`, `resolve()` follows up to four
-  KDL-parsed base references, and `config::load_src()` substitutes Capsule on
-  resolution failure. The selected
-  `infra/ansible/roles/packages/files/hokum/notification-center.patch` now
-  routes gallery titles and each resolved theme source through
-  `files/hokum/managed-theme.rs`. File reads first try to open the existing
-  user-owned, single-link `.theme-bootstrap.lock` without following its final
-  symlink, take a shared flock, and verify its named inode. Under that lock a
-  direct managed path, a canonicalized symlink alias, or an alias with the same
-  current inode is identified as managed. The reader then validates
-  the current and snapshots directories, checks for `.recovery-*`, and reads
-  the user-owned single-link output and owner receipt while the lock is held.
-  It compares the entire receipt with the v1 header, lowercase SHA-256 of the
-  exact output bytes and final newline; malformed or mismatching receipts are
-  refused without rewriting either file. Descriptor and named-inode metadata
-  are checked after the reads for replacement or sampled content changes.
-  These checks do not defeat uncooperative writers. No lock is held during
-  synchronous session effects.
-  Independent themes are eligible only if the followed input is a regular
-  file, matching upstream `theme::find()`. Metadata and a nonblocking open plus
-  descriptor check reject FIFOs and devices; opening and reading independent
-  bytes happen outside the publication lock. After opening, a second lock and
-  inode/path classification distinguish a managed input before the independent
-  descriptor is read. An uncooperative path swap remains outside the guarantee;
-  some filesystems can still block on metadata, open, or regular-file reads,
-  but those independent byte reads do not hold the publisher's lock.
-  Personal KDL is not rewritten. Resolution carries a distinguished managed
-  problem through inherited themes and managed KDL parse errors. Cold service
-  startup exits 78 rather than accepting Capsule, Reload reports the managed
-  problem, and the overlay and settings keep their last accepted state. The
-  gallery skips and logs managed errors instead of reading the partial file.
-  D-Bus Reload and SetDoNotDisturb now wait for the actual overlay callback's
-  applied/refused/stale result; a refused or superseded load is an error, not
-  a successful DND response. An applied result carries the overlay's DND
-  value. The D-Bus DND property reads the same shared aggregate updated by the
-  overlay rather than a separately stored speculative value. Notification
-  content is not returned. Settings receives the same configuration request,
-  subject to its own revision check; an overlay acknowledgement is not proof
-  that the settings window has rendered.
-  The pinned provider patch now uses `watch::Config::validate()` for service
-  startup, bus requests and both UI owners: config problems, script read
-  failures and script compile errors are refused before either owner adopts
-  the new loaded state. The overlay compiles the script under its revision
-  gate before changing theme, active script or DND; a refused or stale callback
-  preserves the previous visual/routing state and keeps history retention
-  closed. Settings validates and prepares its gallery before taking the gate,
-  then checks the revision again before replacing its state; it may show an
-  error without adopting the rejected state. This also prevents
-  `reject_config()`'s error-reporting callbacks from applying the refused
-  config. Cold service startup now exits 78 for invalid script or other
-  invalid config as well as managed-reader failures; it does not invent a
-  prior active script or theme. Both upstream headless entry paths likewise
-  validate one `watch::load()` and exit 78 on failure before constructing their
-  UI; that same validated load supplies settings state or cards sizing and
-  state. This applies to Rune's other headless flags as well as `--snap`.
-
-  The patched upstream `config::text()` now distinguishes an absent config from
-  an unreadable, redirected, nonregular, foreign-owned or replaced config or
-  native config directory.
-  Its latter errors become fatal load problems consumed by service startup,
-  Reload, the overlay and settings; settings edits also refuse them instead of
-  writing defaults. A truly absent config can still use defaults or migrate a
-  valid existing `settings.json`. Migration creates `config.kdl` exclusively,
-  reports read/parse/write failures and preserves the original legacy file
-  rather than renaming it; a failed write can leave the newly created partial
-  config for explicit inspection. The selected `hokum-prepare` continues to
-  refuse seeding when a legacy file exists.
-
-  The same provider source now closes an in-process history-retention gate at
-  the beginning of every `watch::load()`, including Reload, watcher and settings
-  reloads. Only the overlay accepting the newest load with valid config and a
-  readable, successfully compiled current script reopens it; stale queued
-  loads cannot reopen it. A refused managed/config load also sets the overlay's
-  `history_safe` false before returning. `retain_notification()` checks the
-  gate while inserting, in addition to the existing opt-in generation and
-  script/filter checks. A runtime script failure also closes the gate until a
-  later accepted reload. Existing opted-in entries and consent remain in memory;
-  the gate does not export or automatically clear them. Script reads distinguish
-  genuine absence from dangling links and other errors and reject nonregular
-  inputs without a blocking FIFO read. Settings `Edit::open` and native-config
-  editor-open failures close the gate, request one fresh load and queue it for
-  actual overlay acceptance, and retain the original error in the window. The
-  settings UI does not synchronously wait on its own event loop: if that
-  request is invalid, stale, or its overlay callback cannot run, history
-  remains closed until a later accepted load; there is no unbounded retry.
-  The existing aggregate `history_enabled` reports consent, not whether this
-  temporary safety gate is open; it does not advertise lost retention as an
-  acknowledged delivery guarantee.
-  This is not instantaneous detection of external changes: upstream's existing
-  fingerprint watcher still observes files on its 700 ms schedule, and changes
-  outside its watched graph or permission-only changes that leave its sampled
-  modification times unchanged can be missed.
-
-  Overlay configuration holds the history revision gate from current-revision
-  validation through application and the acceptance result. Notification
-  retention takes the history mutex before the gate, but both retention and
-  configuration execute on the single overlay queue; other inspected history
-  users do not take the gate while holding that mutex. The gate is not the
-  theme publication lock. DND now has its preflight load accepted before
-  editing. If preflight, `Edit::open`, save, or the post-save apply fails, it
-  makes one fresh load and requests real overlay acceptance, preserving the
-  original error and reporting a revalidation failure; it does not retry
-  indefinitely or reopen history just because an edit failed. A saved DND
-  preference is not rolled back on a later apply failure.
-
-  A subsequent bounded source correction changes
-  `infra/ansible/roles/packages/files/hokum/notification-center.patch` and
-  `scripts/theme-manager/lib/live.py`. Previously a three-second bus wait could
-  return an error while its still-queued notification, center toggle, DND
-  preflight or reload callback later ran; a user retry could then duplicate a
-  notification or reverse the requested center state. The bus callbacks for
-  Notify, ToggleCenter and the overlay `ask` path now race an atomic
-  queued-to-started claim against queued-to-cancelled on timeout. A timeout
-  winning before execution prevents that callback's mutation; if execution
-  already started, or the reply channel closes, the error says the outcome is
-  unknown. Cancellation describes only that callback, not a DND preference
-  already saved or other independent activity. The atomic protocol adds no
-  mutex or publication-lock acquisition. Once an overlay configuration
-  callback runs, it queues the settings update itself after `configure`
-  releases its revision gate, even if its bus waiter has timed out; settings
-  still applies its own revision check. This is not a rendering acknowledgement.
-  The actual `dragon-notifications` mutation caller warns that a failed request
-  may have taken effect and advises inspecting state before retry; the live
-  theme refresh reports effects as failed or unacknowledged rather than
-  claiming they necessarily failed. The session owner's request error remains
-  a request error, not an assertion that no effect occurred.
-
-  Independent source review additionally adds uncertainty warnings to the
-  pinned upstream `hokum dismiss`, `hokum invoke`, and mutating `hokum dnd`
-  error paths in `notification-center.patch`; a client-side disconnect can
-  hide even the server's started/cancelled distinction. The warnings are
-  conservative, including when failure preceded dispatch.
-
-  `packages/quiet-orbit/.config/quiet-orbit/orbit.luau` and `orbit.plm`
-  now connect the selected bell and DND actions to Pleamar's `run` completion
-  callback with stderr collection. One request is tracked at a time until an
-  explicit acknowledgement permits another despite an unresolved earlier one; a
-  pending request shows Wait, and a failed or unacknowledged request shows
-  Check, opening a labeled, scrollable status panel on the selected monitor.
-  An exact pinned-Hokum center cancellation response is identified as
-  cancelled; a synchronous launch refusal is a failure; other nonzero or
-  missing outcomes, including all DND errors after dispatch, are unknown.
-  DND's normal JSON is not mistaken for an error. A later successful callback
-  after the warning reports acknowledgement, not rendering. A 15-second
-  watchdog does not retry or claim cancellation: its explicit acknowledgement
-  says the old request may still run and permits a deliberate later request.
-  Old callbacks cannot clear a newer request. The event-driven status watcher
-  can update availability and DND but cannot clear the notice or prove the
-  request's result. An unavailable owner still permits opening a pending
-  notice. Existing `dragon-notifications` arguments and its inherited
-  `XDG_ACTIVATION_TOKEN` path are unchanged; neither Orbit nor the status
-  panel becomes a notification owner. The existing session manifests already
-  deliver the scene, logic and control helper.
-
-  Pleamar's pinned `run` launches on a worker and its completion callback gets
-  collected output and exit code; it does not provide an execution timeout or
-  a child handle. A logic reload preserves facts but retires callbacks, so a
-  pending request becomes an explicit unknown notice. The watchdog and
-  acknowledgement do not fence other clients or cancel such work. Result
-  matching intentionally treats unrecognized diagnostics as unknown, and a
-  client failure before dispatch may be reported conservatively.
-
-  A further source-only review changed
-  `packages/quiet-orbit/.config/quiet-orbit/orbit.luau` and `orbit.plm`.
-  Fresh process starts no longer invent an uncertain request or require
-  acknowledgement when none was observed. Logic reload still preserves a real
-  outstanding request as an unknown notice, and preserves an existing notice.
-  A full process restart, however, loses both pending and notice facts: if an
-  actual request was in flight or its result was already unknown, the new
-  process cannot distinguish that interruption from a clean start and does not
-  show its warning. The user must inspect state before manually retrying after
-  such an interruption. This is a real recovery limitation, not a claim that
-  the prior request was cancelled or succeeded. The watchdog is installed only
-  if the request is still pending after `run` returns, also avoiding a spurious
-  timer if callback scheduling ever becomes synchronous.
-
-  Below 420 logical pixels the bell was hidden, including its Check entrypoint;
-  the System button now shows Wait/Check and opens details for a notice there.
-  `SUPER+O` opens a notice panel on the focused monitor, where `a` explicitly
-  acknowledges and Up/Down scroll. The message no longer has an eight-line
-  cutoff. `packages/hyprland/.config/hypr/lua/settings.lua` uses preferred monitor
-  mode and allows personal overrides, not a fixed fleet width. Thus accessibility
-  at every selected width or height is **not established**: very small surfaces,
-  text clipping, keyboard focus, pointer scrolling and actual renderer behavior
-  require native qualification. Acknowledgement does not stop a prior request.
-
-  The selected `dragon-notifications` wrapper simply execs the patched Hokum
-  binary; it owns no request state. Pinned Pleamar's `run` uses
-  [`apart`](https://github.com/k4ditano/pleamar/blob/33b2a81ea5a75a56120680a6aaded9bc4517c0ef/src/platform/mod.rs), which
-  gives the child a process group but does not invoke `die_with_parent`; it
-  retains a completion callback, not a child handle. `spawn` uses the separate
-  parent-death and tracked-child path. The selected
-  `packages/quiet-orbit/.config/systemd/user/dragon-quiet-orbit.service` has
-  `KillMode=control-group`, but stopping clients cannot cancel a server callback
-  that has started or prove its result. `run` inherits the process environment
-  with `child_env` overrides, and the wrapper preserves the existing activation
-  token path. `packages/quiet-orbit/.local/bin/dragon-orbit-action` creates only
-  uniquely named transient power-refresh directories; it is not a request
-  journal. `scripts/hardware/power-saving-mode` demonstrates that safely owning
-  persistent runtime state requires validated private directory, lock and
-  identity handling. A notification marker would additionally need to be
-  established before dispatch, coordinate startup, callbacks and explicit
-  acknowledgements, and preserve unknown pre-existing personal paths. That
-  durable protocol materially exceeds this bounded correction; no marker,
-  automatic mutation retry, ownership inference or personal-file cleanup was
-  added. A watcher sample cannot substitute for a request result.
-
-  Source evidence: pinned Pleamar
-  [`logic_luau.rs`](https://github.com/k4ditano/pleamar/blob/33b2a81ea5a75a56120680a6aaded9bc4517c0ef/src/logic_luau.rs)
-  checks permissions synchronously, returns no child handle, starts `run` on a
-  worker, sends `(output, exit code)` back to the logic event loop, trims output,
-  and appends trimmed stderr after stdout with `errors = true`. Spawn or wait
-  errors reach the callback with code -1; timers are minimum 1 ms, dispatched
-  on the logic loop, and cancellation removes scheduled timers, not callbacks
-  already collected as due. Fresh logic copies facts and the monotonic process
-  ID but retires callbacks and timers; the request generation and pending check
-  guard late callbacks/timers within a logic instance. The pinned
-  [`compiler.rs`](https://github.com/k4ditano/pleamar/blob/33b2a81ea5a75a56120680a6aaded9bc4517c0ef/src/language/compiler.rs)
-  handles named column layouts, `view`, `lines: 0`, and key rules; its language
-  reference describes wheel scrolling and key names. These are source readings,
-  not a syntax or runtime check. For center cancellation, the patch emits
-  `center: cancelled before execution` plus the generic warning; pinned
-  [zbus 5.19.0 error formatting](https://github.com/dbus2/zbus/blob/zbus-5.19.0/zbus/src/error.rs)
-  and Pleamar trimming explain the exact match. DND can emit JSON before an
-  error, so every nonzero DND outcome remains unknown. A changed name owner,
-  status/connection error, malformed reply, or output failure is likewise
-  unknown; the watch can report unavailable or exit and retry without resolving
-  an action. Its failure or a silently stalled watch can leave stale availability.
-  `dragon-notifications` reads an inherited `XDG_ACTIVATION_TOKEN` for center
-  requests, and Pleamar's `run` does not create a fresh press token in the
-  inspected path; focus on tokenless/stale-token requests is not established.
-  No manifest or pin change was needed; the existing session manifests deliver
-  these exact files and the wrapper still execs the selected Hokum binary.
-  Review used `git status --short`, `git rev-parse --short HEAD`,
-  `git branch --show-current`, and
-  `git status --short -- packages/quiet-orbit/.config/quiet-orbit/orbit.luau packages/quiet-orbit/.config/quiet-orbit/orbit.plm docs/architecture/managed-lifecycle.md`,
-  `git rev-parse HEAD`, source reads/searches and read-only official
-  source/metadata; no tests,
-  builds, syntax or lint checks, fixtures, probes, patch application, product
-  commands, or live operations ran. Next, separately qualify those paths and
-  real multi-monitor, narrow-screen, restart and accessibility behavior.
-  This continuation used
-  `git status --short --branch -- packages/quiet-orbit packages/hokum/.local/bin/dragon-notifications infra/ansible/roles/packages/files/hokum/notification-center.patch docs/architecture/managed-lifecycle.md`,
-  `git rev-parse HEAD`, `git branch --show-current`, and
-  `git status --short -- packages/quiet-orbit/.config/quiet-orbit/orbit.luau packages/quiet-orbit/.config/quiet-orbit/orbit.plm docs/architecture/managed-lifecycle.md`,
-  alongside source reads and official pinned upstream source. No executable
-  validation or live operation was performed.
-
-  Review used `git status --short`, `git branch --show-current`,
-  `git rev-parse HEAD`, `git diff -- scripts/theme-manager/lib/live.py`,
-  targeted source reads/searches, and read-only pinned Hokum, Rune, Pleamar
-  and zbus upstream source; no patch application or executable checks were
-  run. Next, separately qualify the connected UI and patch behavior.
-
-  The protocol cannot cancel a started callback, a settings callback already
-  queued by it, an independently triggered reload, or a request whose client
-  times out or loses its bus connection before the server's own timeout.
-  A started callback can still finish after an unknown response. A closed
-  channel may also mean a callback unwound after partial work. A DND save can
-  precede an unacknowledged apply, and concurrent DND toggle callers can still
-  derive the same requested value from the same snapshot. External state can
-  change after acknowledgement; queued property signals are not a whole-session
-  ordering guarantee.
-
-  A running daemon additionally subscribes to inotify events on the existing
-  `.theme-snapshots` directory before an initial reload; creation/removal or
-  rename of `.recovery-*` requests a reload of both UI owners. It takes the
-  reader lock inside the reload, not while waiting for events, and does not
-  recover or poll. This is bounded by filesystem events, not a guarantee of
-  automatic recovery: watch setup failure, directory replacement, a stopped
-  daemon, or manual recovery that does not coordinate with the publication
-  lock require explicit review and another session/reload request. The existing
-  upstream 700 ms direct-theme fingerprint remains unchanged and does not watch
-  inherited files. Event and existing watcher/reload queues can race each other;
-  whole-session visual atomicity and monotonic UI ordering are not established.
-  Quiet Orbit consumes `dragon-notifications watch`; no Quickshell notification
-  watcher was found in the earlier repository search. The watcher subscribes
-  before its initial sample, filters event sender by the sampled unique owner,
-  and compares per-owner versions; owner changes trigger a new sample without
-  activating a daemon. Previously, a lost final `StatusChanged` emission or a
-  stalled subscription could leave a live watcher and stale available status
-  indefinitely, because no later event was required. The pinned
-  [zbus connection](https://github.com/dbus2/zbus/blob/zbus-5.19.0/zbus/src/connection/mod.rs)
-  documents that a full unfiltered queue blocks reception: the existing watcher
-  creates its iterator before adding both match rules on that connection, so a
-  burst while awaiting an AddMatch reply can also stall setup. Its separate
-  query connection does not prevent that setup stall.
-
-  The subsequent source correction changes
-  `infra/ansible/roles/packages/files/hokum/notification-center.patch`,
-  `packages/quiet-orbit/.config/quiet-orbit/orbit.luau` and `orbit.plm`.
-  Hokum repeats its aggregate through the existing status channel after a
-  five-second interval, taking the history mutex while reading and enqueueing
-  it. Mutations increment and enqueue under the same mutex, so these aggregate
-  messages enter that channel in version order; no theme lock is taken.
-  The watcher accepts a strictly newer version or an exact repetition of its
-  current version and payload from the currently checked owner, forwarding the
-  latter as a heartbeat. Older versions and conflicting same-version payloads
-  do not refresh the presentation. Version exhaustion retains the existing
-  fail-closed owner exit rather than wrapping; a different owner receives a new
-  sampled version domain.
-
-  Orbit validates the aggregate types and arms a 20-second watchdog after each
-  valid watch line, including unavailable lines. A silent or malformed stream
-  invalidates the display, kills only that spawned watch, then uses the existing
-  backoff to start another subscribe-before-sample watch; a quiet no-owner watch
-  is periodically resampled without activating an owner. Watch and timer
-  generations prevent a retired child's lines, exit callback or already-due
-  watchdog from reviving or invalidating a newer watch. Unknown availability
-  shows `--`, not the Bell/DND value inferred from the internal false default.
-  Existing pending/notice action feedback and mutation behavior are unchanged.
-
-  This is bounded convergence under a responsive bus, owner, pipe and Orbit
-  event loop, not instantaneous or proven delivery. A blocked setup, stopped
-  emitter or failed final emission expires the displayed status and prompts a
-  fresh snapshot, but a successful snapshot can appear available again before
-  another expiry if signals remain broken. Buffered old output or a stalled
-  Orbit event loop can delay expiry; owner validation, snapshot, signal delivery
-  and presentation are not atomic, and a replacement can race a displayed
-  snapshot. A heartbeat proves neither rendering nor the result of a command.
-  The inotify, stale-theme-event and crash-durability gaps remain unchanged.
-
-  Independent source review found that the first heartbeat worker read the
-  history mutex directly, without traversing the overlay's notification queue.
-  A stalled overlay could therefore keep emitting a stale, apparently available
-  aggregate indefinitely, preventing Orbit's silent-watch watchdog from firing.
-  The bounded correction in
-  `infra/ansible/roles/packages/files/hokum/notification-center.patch` queues
-  the heartbeat through the same Rune overlay update path as notification work,
-  using `update_if` without requesting a redraw. The worker waits for each
-  callback before scheduling another, so a stalled queue has at most one
-  heartbeat queued; it periodically checks a weak history reference and exits
-  after history disappears, lock/send failure, or callback-channel closure.
-  Once executed, the callback reads and enqueues under the same history lock
-  as mutations. Pinned Rune
-  [`overlay.rs`](https://github.com/anomalyco/rune/blob/c1fd012dd191ea8cc3d4d1c038be455fe4f72298/crates/rune/src/overlay.rs)
-  describes and implements queued `update_if` handling for hidden overlays.
-  Neither that source reading nor a successful heartbeat proves settings-window
-  presentation, rendering, an action result or end-to-end service health. A
-  successful initial status snapshot can still display available until the
-  watchdog expires when the overlay is stalled; buffered signals and a stalled
-  Orbit event loop can delay that expiry. No mutation or activation-token path,
-  source pin, lockfile or manifest changed.
-
-  This review used
-  `git status --short --branch -- infra/ansible/roles/packages/files/hokum infra/ansible/roles/packages/vars/hokum.yml infra/ansible/roles/packages/tasks/hokum.yml infra/chezmoi/manifests/session-notifications-hokum.manifest infra/chezmoi/manifests/session-core.manifest packages/quiet-orbit packages/hokum docs/architecture/managed-lifecycle.md`,
-  `git rev-parse HEAD`, `git branch --show-current`, source reads/searches and
-  read-only official pinned Hokum, Rune, zbus and Pleamar source. No upstream
-  patch application, tests, build, syntax or lint checks, fixtures, probes,
-  product commands or live operations ran. Patch context, compilation and
-  actual outage/recovery behavior remain to be separately qualified.
-  Source inspection used
-  `git status --short --branch -- docs/architecture/managed-lifecycle.md infra/ansible/roles/packages/files/hokum packages/quiet-orbit infra/ansible/roles/packages/vars/hokum.yml`,
-  `git rev-parse HEAD`, targeted source reads/searches, and read-only official
-  pinned Hokum 0.1.3, zbus 5.19.0 and Pleamar source. No patch application,
-  build, syntax or lint checks, tests, fixtures, probes, product commands or
-  live operations ran. The existing provider hashes the changed patch into its
-  build identity; no source pin, lockfile or manifest changed. Independent
-  review and separately authorized native outage, replacement, ordering and
-  actual Orbit presentation qualification remain necessary.
-
-  This is a **bounded source slice, not parity closure**. An uncooperative
-  concurrent alias/path replacement, an orphaned hard link to an earlier inode,
-  or a missing multi-hop dangling symlink when the lock is unavailable cannot be
-  reliably identified as managed. Such aliases and replaced directory/lock
-  inodes require a stronger coordinated identity protocol; no filesystem
-  safety against uncooperative writers is claimed. Native config loading checks
-  the `hokum` directory itself, not every ancestor after session preparation;
-  concurrent ancestor redirection and preference replacement need stronger
-  coordination. Malformed personal
-  config that cannot be parsed cannot expose its intended inheritance graph.
-  Headless validation is a snapshot, not protection against subsequent external
-  changes or against the remaining alias and identity races.
-  A process or machine crash can leave prepared recovery evidence or a partial
-  migration file; neither the watcher nor the in-memory gate repairs it, and
-  theme publication's existing journal is not a crash-atomic durability proof.
-  No prior backup is automatically trusted or recovered. The Ansible task
-  copies the Rust reader into the exact pinned source before patch/build, and
-  `vars/hokum.yml` includes both reader and patch hashes in the source/build
-  identity. The patch exposes `ring` 0.17.14 directly for SHA-256; that exact
-  version is already in the pinned lock through rustls. The task checks the
-  patched lock by removing only Hokum's single direct `ring` entry and hashing
-  the result against the original pinned lock before `cargo build --locked`.
-  This does not introduce a new transitive package or permit re-resolution.
-  Existing selected service, session and manifests remain the callers.
-  The local patch's main initialization context was corrected against pinned
-  upstream `src/main.rs`, and the nearby bus signal-thread closing context
-  against pinned `src/bus.rs`; other patch contexts were inspected without
-  applying the patch. Patch application, build, callback behavior and the
-  reader/watcher remain unverified.
-  The systemd
-  [service documentation](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)
-  says `RestartPreventExitStatus` applies only to the main process, not
-  `ExecStartPre`, motivating the main-process wrapper. The palette regex in
-  `theme-bootstrap` has the closing `\)` after its six-or-eight-digit
-  alternation; the alleged alpha truncation was not adopted as a finding.
-  `session-core.manifest` already delivers the engine and
-  `session-notifications-hokum.manifest` delivers the defaults, preparation,
-  service and control helper; the system provider supplies the patched binary.
-  No SwayNC owner is revived. Source/Git reads and official upstream HTTP
-  source/metadata only; no tests, syntax, lint, builds, fixtures, product CLI,
-  service, live apply or native operations ran. Existing
-  `tests/shell/remote-sync-check.py` theme/undo callers were inspected but not
-  run; the SwayNC-specific assertions have since been reconciled as described
-  below, while other stale desktop assertions remain.
-  The subsequent correction was inspected using `git status --short --branch`,
-  `git rev-parse HEAD`, `git diff --stat`, targeted `rg` searches and source
-  reads in the specified dirty worktree, plus read-only official pinned Hokum
-  source and Rune tree metadata. HEAD was
-  `dbc382d03da6c32684454ad9dc741df8e54c1aef`; the checkout contained extensive
-  pre-existing changes. No patch application, tests, builds, lint, syntax
-  checks, fixtures, probes, product commands or live operations ran. The patch
-  hash remains part of the existing computed build identity; no pin or source
-  hash was changed.
-  Next: independent source review of the queue protocol, patch contexts,
-  reader identity and watcher,
-  address the concrete gaps above, then separately authorized real KDL,
-  bootstrap, selected/personal config, refresh, old-generation undo, failure
-  rollback, concurrent-writer and native session qualification; this is not a
-  parity or recovery certification.
-
-* **Rows 6/12/14/15, retired SwayNC renderer, source only:**
-  `scripts/theme-manager/generate-swaync-themes` was removed. Exact repository
-  searches and inspection of `theme-bootstrap`'s explicit renderer list,
-  `live.py`, `session-core.manifest`, `session-shell.manifest`,
-  `sync_manifest.py`'s script allowlist, `remote-sync.py`'s manifest-driven
-  bundle, and `scripts/tools/bin-links.manifest` found no retained managed
-  execution or delivery caller. `host_selection.py` selects the core, shell
-  and Hokum manifests for Hyprland; the Hokum provider/config helper and
-  Quiet Orbit scene consume their own KDL and Pleamar palette, not SwayNC CSS.
-  `session-shell.manifest` excludes incumbent `swaync/`; the repository's
-  SwayNC config, style base, generated theme assets and historical archive
-  documentation are preserved, not automatically removed. The retained
-  `style-base.css` comment and archived history still name the old renderer.
-  The later package-selection slice below removes the obsolete Waybar and
-  SwayNC selections while retaining the older groups and their other packages.
-  `docs/architecture/theme-manager-contract.md` now describes actual Lua,
-  Clipse JSON, Hokum, Orbit and selected renderer owners and explicitly
-  distinguishes staged file rollback from crash-atomic publication and live
-  effects; the Hokum reader/recovery gap above remains open.
-  `tests/shell/remote-sync-check.py` no longer copies or disables the retired
-  renderer. Its SwayNC fixture instead checks preservation of personal files;
-  the structural input/failure checks now target selected Walker/Pleamar.
-  Its broad installed-theme scenario still expects an excluded Waybar source,
-  Waybar keyboard helper and Waybar theme publication, and has other legacy
-  fixture assumptions; those unrelated assertions were not removed or
-  qualified. Reconcile that scenario against selected Orbit/Hokum in a
-  separate bounded change without weakening recovery assertions.
-  Source/Git reads only; no tests, builds, lint, syntax, fixtures, product CLI,
-  service or live operations ran. This retirement is not clean-home, cutover,
-  recovery, final-revision or native qualification.
-
-  **Package and caller closure, source only:** The owner explicitly retired
-  Waybar/SwayNC fallback and selected Hokum as the sole notification server.
-  `scripts/install/deps.manifest.toml` no longer selects `swaync` or `waybar`
-  in Arch `pacman.hyprland_base`, `swaync-widgets-git` in Arch
-  `paru.hyprland_aur`, or `waybar` in Debian `apt.hyprland_base`. It retains
-  `wlogout`: `scripts/theme-manager/power-menu` uses it as the selected power
-  UI. No other old-group package was reassigned or omitted. `desktop_base`
-  still composes these groups; `desktop`, `desktop_smb` and `creative` extend
-  it. `scripts/install/install-deps.sh` resolves bundle membership and, without
-  a bundle, selects `hyprland_` prefixes on Arch and all matching groups on
-  Debian; its provider preflight still requires selected tiers. It refuses
-  managed inventory hosts because its selection cannot express their
-  capabilities. The old groups cannot yet be deleted: these legacy bundle and
-  dispatcher callers, `.github/workflows/debian-vm-e2e.yml`,
-  `scripts/ci/debian-vm-e2e.sh` and the `wleave-git` assertion in
-  `tests/shell/power-menu.bats` still consume them, and the remaining package
-  dispositions are not established. Ansible's `roles/packages/tasks/resolve.yml`
-  requires every selected group, and `tiers-preflight.yml` still fails on
-  unprovided AUR/script tiers; no fail-closed rule was relaxed.
-
-  `infra/ansible/inventory/host_vars/{firedragon,ubuntu-mobile-dev}/00-defaults.yml`
-  select `hyprland_session`, not the old groups; the two server hosts inherit
-  `core_cli` from `group_vars/server.yml`. `host_selection.py` selects
-  `session-core.manifest`, `session-shell.manifest` and
-  `session-notifications-hokum.manifest` for Hyprland. Native Lua autostart
-  calls `dragon-desktop-session`, which requests Hokum and Quiet Orbit;
-  `orbit.plm`/`orbit.luau` use `dragon-notifications` for its bell and DND
-  and Pleamar for the scene. Orbit's status/action helpers still consume
-  `keyboard-layout`, `disk-usage` and `thermals`; these and the retained
-  `wlogout` layout/icons, Elephant menus and Dragon hicolor icons remain.
-  The excluded Waybar/SwayNC payloads, theme assets, icon helpers and
-  `hosts/legacy/{dragon,goldendragon}` remain intact, as do archived history
-  and personal incumbent files. `scripts/lib/hosts.sh` still uses the word
-  `waybar` as one legacy host-detection heuristic; removing it without resolving
-  that caller's compatibility would change detection, not retire a package.
-
-  The directly connected old checks were reconciled: `install.sh` no longer
-  demands Waybar to reuse package state; `scripts/install/validate.sh` no
-  longer reports it as a required archive-track component; the Packer
-  `infra/packer/scripts/bootstrap-arch-graphical-validation.sh` template no
-  longer preinstalls it (its HCL build and VM workflow remain). `README.md`,
-  `docs/HYPRLAND_AUTO_DETECTION.md`, `docs/design/install-elevation.md`,
-  `hosts/firedragon/docs/GESTURES_QUICKSTART.md` and
-  `packages/fcitx5/README.md` distinguish the selected desktop from those
-  retired controls. This does not make the legacy bundles a managed desktop
-  provider. Existing `tests/shell/remote-sync-check.py` still has the stale
-  Waybar assertions noted above; it was not modified or run.
-  `git status --short --branch`, `git worktree list`, targeted `git diff`,
-  source reads and repository searches were used; no tests, builds, lint,
-  syntax, fixtures, probes, product commands, package/service/network or
-  native operations ran. Next: independently review these source changes,
-  resolve remaining old-group/package and detection consumers, reconcile the
-  stale acceptance scenario without weakening recovery assertions, then obtain
-  separate authorization for clean-home, cutover/recovery, repeat convergence,
-  final-revision and all-host native qualification.
-
-* **Rows 7/8/10, desktop media and Clipse clear, source implementation and
-  blocker only:** `packages/hyprland/.config/hypr/lua/bindings.lua` routes the
-  six media keys to `scripts/utilities/moonlight-media`. Its non-Moonlight
-  branch now execs installed `packages/hyprland/.local/bin/dragon-media-local`;
-  that existing helper reads the loudest sink channel for both its 100% cap
-  and WOB value, rather than the first channel. Mute still sends WOB 0, volume
-  operations still use `dragon-wob`, playback still uses `playerctl`, and
-  neither local path sends a notification. A failed Hyprland/jq focus query
-  now fails the key action instead of assuming local focus. Valid first-action
-  handling and the prior treatment of extra arguments remain unchanged.
-  Focused Moonlight still requires the private `dragon/moonlight-ssh-host`
-  alias, uses the existing fixed remote commands and never falls back to local
-  on alias/SSH failure; its separate remote first-channel cap is unchanged.
-  `session-core.manifest` delivers the router and bindings and
-  `session-shell.manifest` delivers the local helper; `host_selection.py`
-  selects both on `firedragon` and `ubuntu-mobile-dev`. The desktop package
-  groups declare `pactl`, `playerctl`, jq and WOB providers; native availability,
-  audio, focus, WOB and SSH behavior are unqualified.
-* **Clipse clear remains blocked:** Super+Ctrl+Alt+C now calls
-  `clipboard-menu --review-clear`; the same action replaces the menu's former
-  `clipse -clear-all` choice. It warns that this action did not clear history
-  and opens the user's Clipse `config.json` in Kitty/Neovim to review
-  `historyFile` and `tempDir`. It neither deletes data nor starts/restarts a
-  clipboard owner. This is a settings-review interaction, **not** a safe clear
-  or a claim that pinned items were removed. The existing separate quick-TUI
-  choice remains available, but its deletion behavior is not certified safe.
-  The selected managed provider is Clipse 1.2.1 commit
-  [`95d666b6`](https://api.github.com/repos/savedra1/clipse/git/ref/tags/v1.2.1).
-  Its [`cmd/root.go`](https://github.com/savedra1/clipse/blob/95d666b6cd8cbaec22732d605bc838365f144617/cmd/root.go)
-  declares `-clear-all` including pinned items, and
-  [`config/history.go`](https://github.com/savedra1/clipse/blob/95d666b6cd8cbaec22732d605bc838365f144617/config/history.go)
-  writes the configured history but also calls `DeleteAllImages` on the
-  configured `tempDir`. Despite its name,
-  [`utils/files.go`](https://github.com/savedra1/clipse/blob/95d666b6cd8cbaec22732d605bc838365f144617/utils/files.go)
-  removes every removable directory entry, not only Clipse-owned images.
-  `config/config.go` also continues after malformed JSON and can use defaults;
-  `WriteUpdate` can return success when low disk space prevented the write,
-  and image-removal errors are logged rather than returned. The managed
-  `clipse-text.service` and `clipse-image.service` each run `wl-paste --watch`
-  with separate `clipse --wl-store` invocations; upstream reads and rewrites
-  history without a shared transaction lock. A clear or per-item read/modify/
-  write can lose concurrent clipboard updates. In pinned upstream
-  [`app/update.go`](https://github.com/savedra1/clipse/blob/95d666b6cd8cbaec22732d605bc838365f144617/app/update.go),
-  TUI deletion asks for confirmation when selected entries are pinned, but
-  [`config/history.go`](https://github.com/savedra1/clipse/blob/95d666b6cd8cbaec22732d605bc838365f144617/config/history.go)
-  matches by recorded timestamp and deletes every matching image's stored
-  `filePath` with `os.Remove`, including an unknown file or symlink. The
-  TUI's `GetHistory` can also apply the user's `deleteAfter` setting, and
-  [`shell/common.go`](https://github.com/savedra1/clipse/blob/95d666b6cd8cbaec22732d605bc838365f144617/shell/common.go)
-  invokes `KillExistingFG` on TUI launch. Consequently per-item TUI deletion
-  is not a safe fallback merely because selection is manual, and neither
-  `-clear` nor `-clear-all` supplies the requested concurrency and ownership
-  guarantees. The selected `clipse.yml` installs the pinned official binary,
-  not a patched source build. A safe clear still needs a coordinated provider
-  change covering all history writers, personal config/path validation,
-  explicit pinned semantics, image ownership and honest errors; no new
-  provider, deletion policy or duplicate owner was introduced. Elephant
-  history is separate and was not touched. `session-core.manifest` already
-  delivers the menu, binding and existing TUI helper; no manifest change was
-  required.
-* **Clipse provider replacement prerequisite, not a clear implementation:**
-  `infra/ansible/roles/packages/tasks/clipse.yml` now compares a present
-  `/usr/local/bin/clipse` to the executable extracted from the existing
-  checksum-pinned release before copying, rejecting symlinks, nonregular files
-  and different content rather than knowingly overwriting an unknown provider.
-  This is a source-only preflight, not an atomic guarantee against a concurrent
-  privileged writer; an existing different version requires a reviewed
-  cutover. It does not install a corrected provider or change any clipboard
-  data. The upstream [Wayland image handler](https://github.com/savedra1/clipse/blob/95d666b6cd8cbaec22732d605bc838365f144617/handlers/wayland.go)
-  also creates a time-derived pathname with `os.Create` and renames it into
-  `tempDir`: a correction must prevent collisions and symlink-target writes,
-  not merely suppress history-image deletion. Its store errors are logged and
-  return without propagating failure to `cmd.Main`. In
-  [`config/history.go`](https://github.com/savedra1/clipse/blob/95d666b6cd8cbaec22732d605bc838365f144617/config/history.go),
-  initialization, expiry, add/deduplicate/eviction, delete, pin, clear and
-  sanitize all affect history; a transaction must cover the whole read/change/
-  write, including expiry, not only `WriteUpdate`. TUI multi-delete logs
-  errors while displaying deletion, so its result reporting also needs repair.
-  The current upstream [`go.mod`](https://github.com/savedra1/clipse/blob/95d666b6cd8cbaec22732d605bc838365f144617/go.mod)
-  requires Go 1.24 and identifies toolchain 1.24.7; its
-  [Makefile](https://github.com/savedra1/clipse/blob/95d666b6cd8cbaec22732d605bc838365f144617/Makefile)
-  specifies `CGO_ENABLED=0 go build -tags wayland`. The selected official
-  binary artifacts do not contain the needed fix. No verified source-build
-  provider, versioned patch, coordinated old-writer cutover or safe clear was
-  delivered in this batch. A new lock cannot serialize an old running binary,
-  and runtime/build/fixture checks and live cutover were expressly excluded;
-  those checks are needed to qualify a data-preserving replacement rather
-  than expose an unverified destructive action. Next implement and qualify
-  the complete patched provider, source/dependency integrity and quiescent
-  cross-generation handoff before reconnecting clear; retain unproven image
-  payloads and present explicit pinned semantics. Source/Git and official upstream reads only; no
-  tests, lint, syntax, build, fixtures, CLI, probes, SSH, service or live
-  operations ran. The earlier source `rg` for media/clear-specific symbols
-  returned no matches (exit 1); the broader Clipse/clipboard source search
-  found existing `tests/shell/remote-sync-check.py` helper checks, which were
-  read but not run.
-* **Clipse source preparation:** The agent-authored, incomplete and unconnected
-  `infra/ansible/roles/packages/files/clipse-1.2.1/config.go` draft was removed
-  after a repository reference search found no provider consumer. Existing
-  `/usr/local/bin/clipse`, both watchers, the TUI and the review-only clear
-  entry points remain unchanged. Safe clear is still unavailable; implement
-  and wire the coordinated history and image provider plus honest UI reporting.
-  The deferred live quiescent cutover is a deployment prerequisite, not a
-  reason to defer writing that source.
-* **Rows 7/8, additional Clipse source review; replacement still absent:**
-  The pinned upstream [`handlers/common.go`](https://github.com/savedra1/clipse/blob/95d666b6cd8cbaec22732d605bc838365f144617/handlers/common.go)
-  has a second timestamp-derived image writer, `SaveImage`, used by the
-  platform listeners. It writes directly to the configured image directory;
-  correcting only `handlers/wayland.go` would leave that writer unsafe.
-  Upstream [`shell/wayland.go`](https://github.com/savedra1/clipse/blob/95d666b6cd8cbaec22732d605bc838365f144617/shell/wayland.go)
-  interpolates image paths into shell redirections for both copying and the
-  image-capture fallback, so a personal path containing shell metacharacters
-  also needs argument-safe handling. Image deduplication depends on the
-  size-prefixed filename format in upstream `utils.GetImgIdentifier`; changing
-  image names requires retaining that behavior or an explicit equivalent.
-  TUI delete and pin identify entries by `recorded`, not an immutable unique
-  identity: even with locked writes, a stale selection or timestamp collision
-  can act on a different or newly pinned entry. The pinned confirmation must
-  therefore be checked against the current transaction, not just the displayed
-  list. The proposed config overlay's exclusive config creation is also not
-  sufficient coordination: another process can read the file before its first
-  writer finishes, and nested `null` values are not rejected.
-
-  No provider, menu, service or draft source was changed in this review:
-  the complete history/image/TUI transaction, trustworthy source-build
-  provenance and provider integration remain unimplemented. The keyboard and
-  menu still offer settings review rather than clear; the existing TUI remains
-  subject to the upstream risks above. The next source batch must address these
-  together and preserve unknown image payloads; separately approved quiescent
-  cutover remains required because old writers do not honor a new lock.
-  Only Git status, repository source and official upstream source/metadata were
-  read. By request no tests, builds, lint, syntax checks, fixtures, probes,
-  qualification, product commands or live operations were run.
-
-* **Rows 7/8, connected Clipse configuration guard only:**
-  `packages/hyprland/.local/bin/dragon-clipboard-session` is already delivered
-  by `infra/chezmoi/manifests/session-core.manifest` and called by both watcher
-  units and `scripts/utilities/clipse-wrapper` before the official TUI. Its
-  existing pre-start check now rejects duplicate JSON keys, non-JSON numeric
-  constants, noncanonical case variants of known Go struct fields, and
-  integers outside the selected 64-bit Go `int` range. This avoids some cases
-  where Python accepted a config that the pinned official provider would
-  partially decode or interpret differently; it leaves the file unchanged.
-  An empty `XDG_CONFIG_HOME` now selects the home default, as Go does. Unknown
-  fields remain allowed, while duplicate keys anywhere and alternate casing of
-  recognized fields require explicit review. The official tag metadata still
-  points to `95d666b6cd8cbaec22732d605bc838365f144617`; no version or source
-  artifact was invented.
-
-  This is a narrow, connected preservation improvement, **not** a replacement
-  provider or safe clear. The config can change after the check; already-running
-  watchers are not stopped by a later rejection. The official binary still
-  races independent history writers and can remove arbitrary image paths; a
-  new lock around only one caller would not coordinate it. Existing TUI,
-  capture and review-only clear remain as described above. Next implement a
-  complete source-verified provider covering all history transactions, image
-  provenance and stale selections, wire every caller and provider without
-  bypassing incumbent checks, then arrange separately authorized quiescent
-  cutover and recovery. Source/Git and official upstream reads only; no tests,
-  builds, lint, syntax checks, fixtures, probes, upstream patch application,
-  native qualification or product/live operations were run.
-
-* **Rows 7/8, further Clipse source inspection; no provider change:**
-  The pinned `app/model.go` carries a timestamp, value, path and pinned state
-  in displayed items, but `SelectedItem` omits the path and upstream deletion
-  ultimately identifies items by timestamp alone. A replacement must carry
-  and compare the complete displayed selection inside the history transaction,
-  including after the pinned confirmation; merely serializing `DeleteItems`
-  can remove a different entry or one newly pinned. Upstream `GetHistory`
-  returns no error and can expire entries, so error propagation and locking
-  must include its TUI and output callers as well as apparent write calls.
-  The realtime reader polls the history pathname, which also matters when
-  replacing in-place writes with crash-safe publication. Separately, upstream
-  `SaveImage` and Wayland image capture both create image files, while image
-  copy uses shell interpolation. These paths cannot safely be left on the
-  official implementations by changing only history or menu code.
-
-  No replacement source, build, package-provider wiring, menu clear or service
-  change was completed in this pass. The official binary and the previously
-  recorded clear and data risks remain. Quiescent incumbent handoff is a
-  deployment prerequisite, not a reason to omit the source implementation;
-  the remaining implementation work is to close all the transactions and
-  image/caller paths together without adopting unknown state. Git and source
-  reads only, including pinned official source and tag metadata; no tests,
-  builds, lint, syntax checks, fixtures, probes, upstream patch application,
-  product commands, network mutation or live operations ran.
-
-  Subsequent owner direction requires confirmed clear to handle image files as
-  well as history, not a records-only completion. The official
-  [Go downloads metadata](https://go.dev/dl/?mode=json&include=all) lists
-  Go 1.24.7 Linux archive SHA-256 values
-  `da18191ddb7db8a9339816f3e2b54bdded8047cdc2a5d67059478f8d1595c43f`
-  (amd64) and
-  `fd2bccce882e29369f56c86487663bb78ba7ea9e02188a5b0269303a0c3d33ab`
-  (arm64); this metadata was read, not downloaded or verified as artifacts.
-  It does not itself resolve the source implementation. No product code or
-  provider wiring was changed in this follow-up, and no image/history clear
-  was implemented or executed. Next implement and wire the complete
-  coordinated provider and recoverable image handling described above; do
-  not represent these metadata reads as progress on caller closure.
-
-* **Rows 7/8, incomplete Clipse substitute removed:** The unexecuted
-  `scripts/utilities/clipse-image-backup` review-and-backup substitute and its
-  manifest and source-allowlist entries were removed. The menu and binding
-  again offer settings review with clear explicitly unavailable. The substitute
-  did not coordinate with the official writer and was not the requested clear.
-  The patched provider and recoverable confirmed history **and image** clear,
-  including caller wiring and the other safeguards above, remain open. No
-  history, image, backup or clipboard data was deleted, and no test, build,
-  lint, syntax check, fixture, probe, product command or live operation ran.
-
-* **Rows 7/8, Clipse continuation:** The PATH-shadowing image shell adapter
-  and its manifest, session, wrapper and ledger additions from the preceding
-  attempt were removed; they are not part of the provider. The existing
-  official binary remains selected, and clear remains unavailable in the menu
-  and binding. No replacement patch or partial provider was left in the tree.
-
-  The connected native replacement is still unimplemented. In the pinned
-  source, `GetHistory` can mutate history for expiry while returning no error;
-  `DeleteItems` and `TogglePinClipboardItem` identify selections only by
-  `recorded`; both image creation paths write before calling
-  `AddClipboardItem`; and deletion, deduplication and eviction can remove image
-  paths without ownership evidence. A safe implementation needs these calls
-  changed together, including image publication and recoverable clear, rather
-  than a lock or source patch that leaves competing mutations outside its
-  transaction. This is unfinished implementation work, not a claim that a
-  product disposition is needed. Independently, `handlers/wayland.go` indexes
-  `input[1:4]` after checking only that input is nonempty; one- to three-byte
-  inputs beginning with `0x89` can panic. Preserve old binaries and require a
-  separately authorized quiescent handoff; a new lock cannot govern them.
-
-  The continuation inspected Git state, repository source and pinned official
-  upstream source only. No patch application, tests, builds, lint, syntax
-  checks, fixtures, probes, downloads, product commands, or live operations
-  ran. Next implement and integrate the native transaction and owned-image
-  protocol with honest partial-image errors, then qualify it and obtain separate
-  cutover authorization; do not present the current review action as clear.
-
-  Further pinned-source caller tracing: `shell.WLCopyImage` returns no error
-  through `display.WaylandDS.CopyImage` and the `display.DS` interface to
-  `app.Model.handleChooseOperation`, which can display a copied status or
-  quit after that call. Correcting only the shell command would still hide
-  copy failure from the TUI. The fallback `shell.WLSaveImage` does return an
-  error, but `handlers.StoreWLData` logs it and returns, and `cmd.Main` then
-  returns zero for `--wl-store`; the watcher cannot infer successful capture
-  from that exit status. Its normal image path uses `os.Create` and a later
-  `os.Rename`, while `handlers.SaveImage` uses `os.WriteFile`: an exclusive
-  fallback alone does not prevent other image collisions or overwrites.
-  The managed watcher units invoke `dragon-clipboard-session --run` and
-  `/usr/bin/wl-paste --watch /usr/local/bin/clipse --wl-store`; the managed TUI
-  wrapper starts those units and executes `/usr/local/bin/clipse
-  -enable-real-time`. Both still select the official binary release recipe in
-  `infra/ansible/roles/packages/tasks/clipse.yml`, not patched source.
-
-  No source patch, build recipe, coordination, ownership protocol or clear was
-  implemented in this continuation. The existing provider check does not
-  authorize replacing an incumbent or coordinate already-running binaries.
-  Implement the connected native patch and provider with honest failure
-  propagation, then the history/image transactions and recoverable confirmed
-  clear; preserve unproven image paths and require separately authorized
-  quiescent cutover. Only Git status, repository source and official upstream
-  source/metadata were read; no patch application, tests, builds, lint, syntax
-  checks, fixtures, probes, downloads, product commands or live operations ran.
-
-  **Provider preflight continuation:** The selected package role now inspects
-  `/usr/local/bin/clipse` in `providers-preflight.yml`, before package actions,
-  and rejects an existing symlink, non-regular file or non-root-owned file.
-  `clipse.yml` repeats the root-ownership check alongside its existing official
-  executable checksum comparison immediately before installation. This
-  preserves an obvious non-system incumbent earlier; it does not identify all
-  unknown root-owned executables until the later comparison, close races with
-  privileged writers, detect running incumbents, or install a source build.
-  The selected watchers and TUI still run the official binary and the menu and
-  binding still offer review, not clear.
-
-  Read-only official Go proxy metadata associates `v1.2.1` with commit
-  `95d666b6cd8cbaec22732d605bc838365f144617`; the Go checksum database records
-  module sum `h1:F/4EPGOYJ57GcUJmpIE9gkoyna/z2lKQy/+2CKbQ7Zo=` and go.mod sum
-  `h1:nemm8szZm+a2DTmhu4Ygs/4AANFNZY+Xb7YhDZg5xA8=`. These are metadata only,
-  not verified downloads or a source-build provider. The native transaction,
-  provenance-bound image creation and recoverable confirmed history-and-image
-  clear remain unwritten, as do full identity/pin validation, argument-safe
-  image commands and copy/watcher error propagation. Next implement those in
-  the real provider, wire all selected callers, and qualify before any
-  separately authorized quiescent cutover. No clear was executed. No tests,
-  builds, lint, syntax checks, fixtures, probes, patch application, downloads
-  or live operations were run.
-
-  **Bounded pinned-source provider, not clear parity:** The selected
-  `infra/ansible/roles/packages/tasks/clipse.yml` now describes a fresh-install
-  build from official commit `95d666b6cd8cbaec22732d605bc838365f144617`.
-  It selects the recorded official Go 1.24.7 architecture checksum, uses a
-  dedicated unprivileged build identity and job, checks the clean Git commit
-  and the official Git blob IDs for `go.mod` and `go.sum`, builds with
-  read-only module metadata and the Go checksum database, and preserves the
-  upstream license. The role consumes the checked-in source overlays and
-  `callers.patch` under `infra/ansible/roles/packages/files/clipse-1.2.1/`.
-  This is authored source, not an executed or qualified build.
-
-  The source overlays replace the shell-interpolated Wayland image operations
-  with file-descriptor input to `wl-copy` and captured output from `wl-paste`.
-  Both image writers use exclusive no-follow creation of a final
-  size-prefixed, numeric `.png` name; the old replacing rename is gone.
-  Wayland copy errors reach the TUI rather than a success status, and
-  `--wl-store` returns failure for reported storage errors; the low-disk
-  history write also returns an error. Short PNG signatures no longer panic.
-  A failed image write or history insertion leaves its newly created image in
-  place for inspection rather than guessing whether it is safe to remove.
-  The selected Wayland callers remain the two curated units through
-  `dragon-clipboard-session` and the TUI through `clipse-wrapper`, all using
-  `/usr/local/bin/clipse`. TUI launch no longer automatically kills another
-  Clipse foreground process.
-
-  `clipse-preflight.yml` and `providers-preflight.yml` reject an existing
-  `/usr/bin/clipse`, a foreign `/usr/local/bin/clipse`, unprotected provider
-  directories, or an unrecognized build identity. Repeated runs recognize
-  only a root-owned provider record matching the published executable SHA-256.
-  Publication uses a no-replace hard link; interruption before the owner record
-  deliberately requires explicit recovery. Existing official binaries are not
-  adopted or replaced, and no running owner is stopped or switched. A separately
-  authorized quiescent cross-generation cutover remains necessary.
-
-  This batch does **not** coordinate history writers or expiry, validate stale
-  selected identity and pinned confirmation, establish image provenance, or
-  implement recoverable confirmed history-and-image clear. Upstream dedup,
-  eviction and TUI deletion can still remove paths without provenance. The
-  selected Wayland build reports image copy as unavailable rather than calling
-  the legacy X11/Darwin void APIs. The menu and binding remain settings review,
-  not clear. Next implement the shared transaction and provenance/recovery
-  protocol across every history and image caller, then qualify the complete
-  provider and obtain scoped cutover authorization. Git/source and official
-  upstream source/metadata were read only; no tests, builds, lint, syntax
-  checks, fixtures, probes, patch application, downloads, product commands,
-  clear, service changes or live operations were run.
-
-
-  **Connected history transaction continuation; clear remains incomplete:**
-  `infra/ansible/roles/packages/files/clipse-1.2.1/config/history.go` is now
-  selected by `infra/ansible/roles/packages/tasks/clipse.yml` for a fresh source
-  build. Initialization and the pinned upstream history entry points for reads,
-  expiry, stores, deduplication, eviction, pin, delete, sanitize and the
-  remaining clear modes use a shared per-directory advisory lock and atomic
-  history publication. The lock is outside the replaced history inode; aliases
-  of the parent directory resolve to the same lock. Symlinked or hard-linked
-  history files, other owners, unknown JSON fields and unsuitable locks are
-  refused rather than rewritten. Image files are no longer unlinked by these
-  history operations: image entries may be removed while their payloads remain.
-  This avoids deleting unproven paths, but accumulates orphaned images and is
-  not image-clear parity. `-clear-all` and `-clear-images` return an error
-  without clearing rather than claiming to remove images; the keyboard/menu
-  action remains the existing settings review. The existing source provider
-  does not replace an already recorded install, and old Clipse binaries do not
-  honor the lock. Separately authorized quiescent cutover remains required.
-
-  The `callers.patch` app hunk had an incorrect new-line count; it was corrected,
-  and its old low-disk hunk was removed because the selected history overlay
-  now returns that error itself. Neither patch application nor a build was run.
-  The transaction and overlay are unqualified source, not a readiness claim.
-  Pinned deletion and pin toggling still identify selections by timestamp and
-  do not revalidate the full displayed identity or confirmation; the TUI can
-  still report deletion on an error. Image creation is outside the history lock,
-  has no durable ownership journal, and has no recoverable image-removal
-  protocol. The overlay also rejects some existing history layouts, and atomic
-  replacement does not preserve extended ACLs/xattrs. The upstream config load
-  can still race or accept malformed preferences outside the curated guard;
-  lock replacement or other noncooperating same-user writers are not governed.
-  Do not expose a confirmed clear as complete yet. Next implement transactional
-  selection and pin confirmation, provenance-bound image creation and
-  interruption recovery together with the real confirmed menu/keybinding caller;
-  then qualify all callers and separately authorize cutover. This continuation
-  read Git state, repository source, and official pinned upstream source/tag
-  metadata only. No tests, build, lint, syntax checks, fixtures, probes,
-  patch application, downloads, product commands or live operations were run.
-
-
-  **Connected image-store and history publication continuation, not clear
-  completion:** `infra/ansible/roles/packages/tasks/clipse.yml` now also selects
-  `infra/ansible/roles/packages/files/clipse-1.2.1/config/image.go`.
-  The selected Wayland watcher passes decoded PNG data through `SaveImage` in
-  `handlers/common.go`, as do upstream platform-listener image callers. That
-  helper now calls `config.StoreImage` inside the same history lock and
-  read/change/publication transaction used by text stores. A fresh, private,
-  marked subdirectory of the configured temp directory contains an exclusive,
-  synced intent; an exclusively created image; a hard-link inode anchor; and a
-  separate synced creation record containing device, inode, canonical history
-  path and entry identity. The creating descriptor remains open through anchor
-  verification. Interrupted/failed stores retain their intent, image, anchor
-  and/or record for review; a creation record by itself does not prove history
-  publication. Existing temp-directory files and historical image paths are not
-  adopted or removed. Image history deduplication no longer treats equal byte
-  lengths as equal image content; only the same path and title deduplicate, so
-  repeated copied images may now remain as separate records.
-
-  `config/history.go` no longer uses `os.Rename` to replace an existing history
-  path. It resolves existing symlink targets, rejects hard-linked history files,
-  checks the open inode and configured pathname, and writes in place only after
-  recording and syncing a private before/after recovery journal. This retains
-  inode ACLs and user xattrs; set-id and potentially write-sensitive security or
-  other xattrs fail before history mutation. An existing or interrupted journal
-  blocks subsequent operations for review. Missing history is initialized by
-  linking a fully synced private file with no replacement. A crash during that
-  initialization can leave an extra `.clipse-history-init-*` hard link and
-  require review. Null or missing `clipboardHistory` is accepted; duplicate,
-  ambiguous or unknown JSON fields are refused rather than silently discarded.
-  Journal contents include clipboard data and are mode 0600. None of this
-  coordinates an old or other noncooperating writer, prevents a malicious
-  same-user process replacing paths between system calls, or supplies automatic
-  recovery; the private anchor/record protocol is not an authorization boundary
-  against the account owner. Existing binaries are still not adopted, and
-  separately authorized quiescent cutover remains mandatory.
-
-  This is an unbuilt source subset, not the requested confirmed clear. No code
-  consumes the creation records to clear images, validate all live references,
-  quarantine/remove owned inodes or recover interruptions. Unknown images must
-  remain preserved and reported as incomplete. `-clear-all` and `-clear-images`
-  still refuse, and the actual menu/keybinding still opens settings review.
-  The TUI still passes timestamps rather than the displayed value, path and
-  pinned state to deletion and pinning, and its multi-delete can falsely display
-  success after failure. The upstream config race and error propagation gaps
-  also remain; this source must not be represented as qualified or a finished
-  clear. Next implement and connect provenance-consuming recoverable clear,
-  explicit CLI and real menu confirmation, full transactional selected identity
-  and pinned confirmation, and honest TUI failure handling; then build and
-  exercise the complete protocol under separately authorized qualification.
-  Git state, repository source and pinned official upstream source were read
-  only. No tests, builds, lint, syntax checks, fixtures, probes, patch
-  application, downloads, product commands, installation, service changes,
-  deletion, cutover or live operations ran.
-
-
-  **Confirmed Clipse history-and-image clear, source implementation only:**
-  `infra/ansible/roles/packages/files/clipse-1.2.1/{config/clear.go,config/history.go,config/image.go,cmd/dragon_clear.go,callers.patch}`
-  and `infra/ansible/roles/packages/tasks/clipse.yml` connect the selected
-  source build to `clipse -dragon-clear`. The command validates the existing
-  configuration, requires an interactive terminal and the typed word `CLEAR`,
-  and explicitly says pinned entries are included and Elephant/current
-  clipboard are not cleared. `scripts/utilities/clipboard-menu` launches this
-  command in a retained Kitty window from its clear choice, and
-  `packages/hyprland/.config/hypr/lua/bindings.lua` routes Super+Ctrl+Alt+C to
-  that same action. The distinct flag is not upstream `-clear-all`; an old
-  upstream binary rejects it rather than invoking its unrestricted removal.
-  Existing source-owned binaries are not automatically upgraded by this role.
-
-  Under the history lock, a fresh clear builds a private synced plan of the
-  exact before/after history, inode, current pinned state and individually
-  selected images. It preserves image entries without unique matching creation
-  intent, record, anchored inode and unchanged content/metadata; text and
-  positively identified image entries are selected, including pinned ones.
-  New image creation records also include content hash, size and inode change
-  time as change detectors, not as ownership authority. Older creation records
-  missing those fields are retained and reported incomplete. The image-store
-  scan reports unpaired intents, orphaned records and unrecognized entries;
-  personal files outside that store are not scanned or removed. The source
-  rejects clears over 64 MiB history, 4096 history entries or 16384 store
-  entries, treats images over 128 MiB as incomplete, and selects at most 512
-  images or 512 MiB per clear. A partial result
-  reports the preserved paths/reasons and exits nonzero.
-
-  A synced per-image start marker precedes unlinking the image; its verified
-  anchor remains until the first unlink is synced. A synced completion marker
-  then records the removed pair. History publication follows the image steps
-  and uses the existing before/after history journal. A pending plan blocks
-  ordinary cooperating history operations; another separately confirmed
-  `-dragon-clear` resumes recognized marker phases and a matching partial
-  journal on the same history inode. Changed paths, mismatched or malformed
-  evidence, unsupported metadata, incomplete marker/journal writes and other
-  unrecognized states are preserved for review, not automatically repaired.
-  History entries remain until the image steps complete, so an interruption can
-  leave visible entries for already removed images, explained by the retained
-  plan. A crash during plan/marker creation may need manual review rather than
-  automatic retry. This does not authenticate same-user writers, coordinate old
-  binaries or prove cross-generation quiescence; separately authorized cutover
-  remains mandatory. Configuration can still be raced by a noncooperating
-  writer.
-
-  **Source-level follow-through, still unqualified:** The clear command now
-  initializes from its validated configuration snapshot without upstream
-  `Init`, which otherwise could create history or use a changed configuration
-  before the post-confirmation check. Missing image directories are treated as
-  absent, while existing image entries without evidence remain a partial result;
-  an absent history is not initialized by clear. A missing history parent still
-  prevents locking and requires review. Recovery syncs an existing image start
-  or completion marker and syncs the image directory after observed unlinks
-  before progressing, including after an earlier sync failure. Malformed or
-  incomplete journals and records remain review-only, not automatic recovery.
-  History entries missing serialized fields and history objects missing their
-  history field are now refused rather than silently rewritten. Unknown
-  preference fields, including nulls, remain allowed.
-
-  The caller patch now passes the displayed value, timestamp, image path and
-  pinned state into locked TUI delete and pin operations, rejects changed or
-  non-unique selections, and displays failure without removing a list entry or
-  claiming success. The selected menu already uses `kitty --hold`, retaining
-  success, partial and failure output; the keybinding reaches that same menu
-  action. The existing legacy timestamp API now also rejects ambiguous
-  timestamps. These source changes have not been applied to upstream or run.
-  The provider record is `dragonarchy-clipse-source-v2` so a previously
-  recorded v1 binary is not mistaken for this implementation; v1 is preserved
-  and refused, not silently upgraded. The build-cache identity remains v1
-  because its ownership protocol has not changed.
-
-  The image policy still preserves unproven historical images and orphaned or
-  incomplete provider records, so a partial result is possible; it does not
-  claim to remove all past images. Old writers remain uncoordinated, and
-  same-user path races are outside this cooperative protocol. This is authored
-  source only, not evidence that clear, patch application, build, recovery, or
-  host integration works. Git/source and pinned official upstream source and
-  metadata were read only. No tests, builds, lint, syntax checks, fixtures,
-  probes, patch application, downloads, product commands, deletion,
-  installation, service changes, cutover or live operations ran. Next
-  independently review and qualify the exact pinned build, selection, confirmed
-  success/partial and each interruption boundary in an authorized isolated
-  environment, then separately review a quiescent cutover.
-
-  **Independent source correction, still unqualified:** In the selected
-  `infra/ansible/roles/packages/files/clipse-1.2.1/config/{clear,history,image}.go`
-  overlays, clear no longer interprets a missing configured image directory as
-  a relative directory under the process working directory; a dangling final
-  symlink is refused. It also reports and preserves image-looking entries
-  directly in the configured temp directory, including unreferenced upstream
-  images, as a partial result. This nonrecursive, extension-based scan cannot
-  discover every possible historical image or images elsewhere. The original
-  Clipse 1.2.1 Wayland and common handlers stored images directly there; names
-  are not proof of ownership. Matching, unchanged provider-created images
-  with unique live history entries remain selected for the same confirmed
-  clear. Missing temp directories without image references remain clearable.
-
-  History and confirmed-clear configuration decoding now refuse invalid UTF-8
-  and unpaired Unicode surrogates that Go's JSON decoder would otherwise
-  replace, potentially changing a path or history on rewrite. The legacy
-  timestamp-only pin API now refuses ambiguous matches. The root-filesystem
-  disk-space heuristic was removed from history publication and image storage:
-  upstream checks `/` rather than the configured target filesystem; actual
-  file creation, write and sync errors still stop the operation and preserve
-  its journal or image evidence. Official v0.0.71, v1.0.0, v1.1.0, v1.1.5
-  and pinned v1.2.1 history sources inspected here serialize all four entry
-  fields; empty arrays and null history are supported, while missing or
-  unrecognized fields remain review-only rather than silently normalized.
-  The pinned tag and official module blob metadata match the selected recipe.
-
-  Orphaned/incomplete creation records and images changed after planning can
-  still require review; a pending plan can block cooperating writers until
-  resumed or reviewed. Normal expiry, eviction and TUI deletion can orphan
-  provider images because those paths do not remove the payload. Old binaries
-  and noncooperating writers do not share the lock; existing provider binaries
-  are not upgraded by this recipe. These changes do not authorize cutover or
-  establish readiness. This continuation used Git/source and read-only
-  official upstream source/metadata only; no tests, builds, lint, syntax
-  checks, fixtures, probes, patch application, downloads, product commands or
-  live operations were run. Next qualify the exact source build, common and
-  partial clears, and interruption recovery in an authorized isolated job,
-  then separately review quiescent cutover.
-
-  **Generation-bound orphan clear, source implementation only:** The existing
-  confirmed `-dragon-clear`, menu and Super+Ctrl+Alt+C path now also plans a
-  provider-created orphan when its history has no entry at that image path and
-  its complete creation record and intent uniquely match an unchanged anchored
-  inode, content and metadata. `config/image.go` first publishes a random
-  `dragonGeneration` field in the history and a private generation record
-  binding that token to the canonical history path, device and inode. New
-  version-2 image intents and creation records carry that binding. The generation
-  is preserved across history updates and confirmed clears. The optional
-  history field is a deliberate format extension: pinned upstream's JSON
-  decoder ignores it, but an upstream or older writer can discard it on rewrite;
-  those writers are not coordinated and still require quiescent cutover.
-
-  `config/clear.go` indexes intent paths and creation paths/inodes across the
-  shared image store and requires unique claims. It refuses an orphan when the
-  history generation or inode differs, a history entry still refers to its
-  path, creation evidence is incomplete, a competing claim is present or an
-  unreadable claim prevents establishing uniqueness. Version-1 creation records
-  lack a history-generation binding and remain partial when orphaned; they are
-  not retroactively adopted. A complete version-2 record left after a store
-  stopped before history insertion can qualify, but an intent alone, a partial
-  record, a pending history journal, a missing history or changed image does
-  not. The existing plan records whether each image is orphaned, keeps the
-  history generation unchanged, and rechecks claims and evidence before the
-  same durable image start/completion markers and retry path. Pinned live
-  entries remain covered by the original explicit confirmation. Existing work
-  limits and partial reports remain; ambiguous or interrupted evidence is
-  preserved rather than inferred from names, hashes or absence alone.
-
-  `config/history.go`, `config/image.go`, `config/clear.go` and
-  `cmd/dragon_clear.go` contain the source change. The system-provider identity
-  in `tasks/clipse-preflight.yml` and `tasks/clipse.yml` advances to
-  `dragonarchy-clipse-source-v3` because v2's history decoder does not accept
-  the new field; an installed v2 provider is preserved and refused, not
-  silently adopted or upgraded. The build-cache identity is unchanged.
-  Because separate histories may use the same image directory, the v3 image
-  store and confirmed clear also take a private image-store lock after the
-  history lock and hold it through publication or clear. A missing image store
-  is not created by clear; it is rechecked before completion. The new lock
-  coordinates v3 participants only, not old binaries or arbitrary writers.
-  Random generation tokens and inode checks are a cooperative protocol, not
-  authentication against another same-user process copying or changing state.
-  This is unbuilt, unqualified source; the exact pinned build, history-format
-  compatibility, orphan and referenced-image outcomes, conflicts and
-  interruption boundaries still require separately authorized isolated
-  qualification before any quiescent host cutover. This continuation used
-  Git/source and read-only official upstream source only. No tests, builds,
-  lint, syntax checks, fixtures, probes, upstream patch application, downloads,
-  product commands, deletion, installation, recovery or live operations ran.
-
-  **Independent generation-bound follow-through, unqualified:** The selected
-  `config/clear.go` now counts cleaned and symlink-resolved history image paths,
-  so a differently spelled live reference cannot be mistaken for an orphan.
-  Relative or inaccessible image references prevent image removal rather than
-  guessing. Intent and creation claim paths must use the exact canonical store
-  pathname; an alternate spelling is an ambiguous claim, not a separate image.
-  Under the store lock, clear also reads other histories named by generation
-  receipts or image claims, including v1 claims, and preserves images referenced
-  there; inaccessible, changed, journaled or pending known histories make the
-  result partial. Retry repeats those checks before image removal. It deliberately does not acquire
-  another history lock while holding the store lock: a writer may hold that
-  history lock while waiting for the store. Cooperating image stores take the
-  locks in history-then-store order, and normal selected history callers do not
-  insert arbitrary image paths.
-
-  Generation receipts and claims are not a complete registry of all personal
-  or older histories. A legacy/unregistered history, or a noncooperating writer adding
-  references or replacing paths during inspection, remains outside this
-  guarantee; quiescent cutover and explicit review remain required. Unreadable
-  or stale foreign generation receipts can conservatively block image removal.
-  The source now re-syncs a recovered clear plan before unlinking and re-syncs
-  a recovered history journal before publishing; if history already has the
-  after bytes it syncs those bytes and the directory before dropping the plan.
-  `cmd/dragon_clear.go` no longer claims unknown personal files were not
-  scanned; it clarifies the limited scope of reported unproven images and warns
-  that unregistered histories may reference the selected images.
-  These are source corrections, not proof of cross-history, interruption,
-  patch, build or runtime behavior. Git state and repository source were read
-  only; no tests, builds, lint, syntax checks, fixtures, probes, patch
-  application, downloads, product commands, deletion, service changes,
-  recovery or live operations ran. Next qualify the selected source, especially
-  aliased references, shared histories, incomplete journals and interrupted
-  fsync/unlink phases, before any separately authorized cutover.
+### Desktop capabilities and ownership
+
+Both Hyprland desktops select SDDM and the managed session; `microdragon`
+does not select a desktop session. The desktop observations below describe
+selected source, not installed behavior.
+
+- **Session and retired fallback (rows 6–8, 12, 14–15).** Native Lua
+  `autostart.lua` calls [`dragon-desktop-session`](../../packages/hyprland/.local/bin/dragon-desktop-session),
+  which verifies its compositor owner before environment import and shared
+  activation. [`session-core.manifest`](../../infra/chezmoi/manifests/session-core.manifest)
+  installs [`dragon-session-outputs`](../../packages/hyprland/.local/bin/dragon-session-outputs)
+  instead of delivering fixed monitor/workspace/desktop-restart units, the
+  monitor power drop-in or fixed `hypridle.service`. The pidfd-bound
+  `dragon-output-owner-*.service` anchors `dragon-output-{monitors,workspace,idle}-*.service`
+  and the transient owners below. `dragon-desktop-session` no longer exposes
+  a full `stop` command. The remaining shared services still lack a safe
+  full-session teardown and recovery protocol.
+  Quiet Orbit/Pleamar is the desktop surface and Hokum the sole notification
+  server. The obsolete Waybar/SwayNC package selections,
+  start/restart paths and SwayNC renderer are removed; excluded payloads and
+  personal state are not automatically removed. Retain `wlogout`, status
+  helpers, Elephant menus and icons while consumed. The old bundle
+  provisioner, Debian VM driver and legacy Waybar restart callers were
+  retired. Reconcile the stale installed-theme
+   acceptance scenario in `tests/shell/remote-sync-check.py` without weakening
+   recovery assertions. [Fallback and caller evidence](../archive/managed-lifecycle-desktop-checkpoints-2026-11-24.md#waybar-and-swaync-fallback-retirement).
+- **Distributor audio (rows 3/8/10).**
+  [`dragon-audio-session`](../../packages/hyprland/.local/bin/dragon-audio-session)
+  requests only non-active distributor `pipewire.socket`, `pipewire-pulse.socket`
+  and `wireplumber.service` with `--job-mode=fail`. It inspects the loaded
+  vendor definitions, socket services and activation dependencies before
+  dispatch: queued jobs, overrides, unreviewed pulls/conflicts and
+  nonquiescent legacy/shutdown stop targets, unexpected stop propagation or
+  legacy audio processes cause refusal without fallback. It does not stop,
+  enable or take ownership of
+  the units or write the old `owners` receipt. The cooperative check is not
+  atomic with queueing and cannot establish sound or safe shared teardown.
+  See `tests/shell/audio-lifecycle-check.py` for mocked request/refusal cases.
+- **Launcher (rows 7/8/12/15).** Startup still requests fixed
+  `elephant.service` then `walker.service`; its bounded, optional diagnostic
+  runs after startup is recorded and cannot fence it. The
+  [Elephant menu](../../packages/hyprland/.config/elephant/menus/dragon.toml)
+  opens held Kitty for `dragon-cli launcher-check`; the
+  [CLI](../../packages/theme-runtime/.local/bin/dragon-cli) terminal menu and
+  [`walker-dragon`](../../scripts/walker/dragon/walker-dragon) expose the same
+  diagnostic. `dragon-session-outputs launcher-check` checks pinned
+  binaries, invocation and session, a providerless Elephant socket round
+  trip and Walker's D-Bus owner PID, without opening Walker's toggle socket
+  or restarting either unit. [`live.py`](../../scripts/theme-manager/lib/live.py)
+  no longer requests Walker restart on theme publication; the code expects
+  CSS to load on the next open, which is not proof of native theme refresh.
+  Scope is the two managed desktops, the checksum-pinned Walker 2.17.2 /
+  Elephant 2.22.1 pair and the 15 same-release plugins listed in
+  [`vars/launcher.yml`](../../infra/ansible/roles/packages/vars/launcher.yml);
+   this is not approval to add providers or reintroduce Copilot. The legacy
+   `dragon-launcher-session` and `scripts/install/setup/user-services.sh`
+   callers were removed. The exact pinned endpoint behavior and its coupling
+   to the selected provider builds, pair recovery and native menu/plugin
+    behavior remain open. The diagnostic is not evidence that the pair can
+    recover.
+- **Private launcher namespace reservation (rows 3/7/8/15).**
+  <a id="private-launcher-namespace-reservation"></a>
+  On 2026-11-28, the installed
+  [`dragon-session-outputs`](../../packages/hyprland/.local/bin/dragon-session-outputs)
+  private helper gained one exclusive descriptor-relative `mkdir` after exact
+  terminal compositor, invocation, pidfd and cgroup proof. It verifies the
+  private runtime anchor and the incumbent and new directory identities, then
+  rechecks terminal evidence before yielding the fresh, empty `0700` directory
+  and its context-owned descriptor. Collisions are not adopted or retried.
+  Exit or refusal closes the helper's descriptors; a refusal after creation can
+  leave a directory because the helper never removes a path. These checks do not
+  fence a noncooperating same-UID process.
+  The [controller](../../tests/shell/launcher-controller-pair-check.py) (22)
+  and [collector](../../tests/shell/launcher-cgroup-evidence-check.py) (14)
+  checks passed with mocked process and manager evidence and synthetic
+  filesystems. The [prototype pair](../../tests/shell/launcher-private-pair-check.py)
+  (8) and [public readiness](../../tests/shell/launcher-readiness-check.py) (9)
+  checks also passed. The fixed units, selected providers and read-only
+  `launcher-check` did not change; no caller, service action or recovery was
+  enabled. The immutable private-pair artifact remains unapproved. Review its
+  passive transport and provider coupling before any cutover, and separately
+  authorize native desktop launcher and final-revision incumbent qualification.
+- **Power, display and input (rows 7/8/10/15).** `firedragon` selects ASUS/battery
+  policy, panel and keyboard effects. [`session-battery.manifest`](../../infra/chezmoi/manifests/session-battery.manifest)
+  delivers `scripts/hardware/battery-monitor` as `~/.local/bin/battery-monitor`.
+  Startup calls `battery-start`; declared `battery.enabled` gates the
+  compositor-bound `dragon-output-battery-*.timer`/oneshot `.service` pair
+  (one minute after activation, then 30 seconds after completion, with a
+  ten-second accuracy setting). `battery-check` rechecks the compositor,
+  policy and fixed-unit quiescence before running the retained helper.
+  `battery-status` only reads the recorded pair and manager properties.
+  The fixed `packages/hardware/.config/systemd/user/battery-monitor.{timer,service}`
+  sources are deleted; incumbent timer/service names remain cutover checks.
+  Status does not prove that the schedule ran or delivered a warning.
+  `ubuntu-mobile-dev` selects PPD and brightness controls, not battery policy.
+  `power-saving-mode` coordinates panel keys, monitor and manual policy
+  writes with cooperative locking and pending intents; known source
+  transitions relinquish completed profile receipts without cross-source
+  restoration. Unknown and pending receipts stay blocked for review.
+  `dynamic-monitors` separates brightness policy from display layout, defers
+  unsafe mixed layouts and does not persist partial layouts over personal
+  rules. Orbit reads status without mutating the journal; event and readback
+  failures do not prove the effects are absent. Review native hardware,
+  interrupted writes, warning delivery, notification feedback, personal
+  overrides and hotplug/reload behavior before cutover.
+  [Power and input progression](../archive/managed-lifecycle-desktop-checkpoints-2026-11-24.md#power-monitors-and-window-shortcuts)
+  · [firedragon power policy](firedragon-power-policy.md).
+- **Window shortcuts and media (rows 7/8/10).** Super+Q and Super+C request
+  native close; Super+W is explicit force-kill. Keep Super+Shift+M for
+  minimize and Super+Tab for next monitor. The owner moved session exit to
+  Super+Ctrl+Alt+M, universal copy to Super+Ctrl+C and next grouped window to
+  Super+Ctrl+Tab. `moonlight-media` refuses a failed focus query. Focused
+  Moonlight uses the private SSH alias and does not fall back on alias/SSH
+  failure. The local path caps volume using the loudest channel and reports
+  through WOB. Qualify actual focus, audio, SSH and personal-binding behavior
+  separately.
+  `dragon-wob` forwards values to `dragon-session-outputs wob-show`; local
+  media (`dragon-media-local`) and legacy `config/keybinds.conf` brightness
+  use that wrapper. The controller feeds `/usr/bin/wob` through anonymous
+  stdin in the anchor's cgroup, not a separate unit; personal `wob.ini`
+  stays excluded. The fixed `dragon-wob.service` source and the legacy
+  `/tmp` FIFO startup in `config/autostart.conf` and `restart-autostart`
+   are gone. The owner reaps the exact child and budgets at most three
+   replacements (1, 2 and 4 seconds backoff); unconfirmed exit or a failed
+   relaunch stops the retry sequence. Input remains nonblocking and drops
+   feedback when the renderer or pipe is unavailable. Native overlay and
+   key/audio/brightness behavior remain unqualified.
+  [Shortcut evidence](../archive/managed-lifecycle-desktop-checkpoints-2026-11-24.md#power-monitors-and-window-shortcuts)
+  · [media evidence](../archive/managed-lifecycle-desktop-checkpoints-2026-11-24.md#media-keys-and-clipse).
+- **Applets and platform polkit (rows 8/10/15).** `applets-start` requests
+  separate `dragon-output-applet-{fcitx5,swayosd,network-applet,udiskie}-*.service`
+  workers for Fcitx5, SwayOSD, `nm-applet --indicator` and Udiskie
+  (`--tray --notify --automount`); core excludes the four deleted fixed
+  `packages/hyprland/.config/systemd/user/dragon-*.service` counterparts.
+  `polkit-start` uses `dragon-output-polkit-*.service`. The Arch and Debian
+  manifests deliver platform `polkit-agent.conf` as `~/.config/dragon/polkit-agent`:
+  literal MATE agent paths under `/usr/lib/mate-polkit/` and `/usr/libexec/`,
+  respectively, not a fallback search. The worker checks its effective
+  logind session before exec; known fixed/desktop/autostart incumbents are
+   refused, not disabled. Core excludes the old fixed agent and drop-ins;
+   the Hyprland fixed unit, hardware
+   `graphical-session.target.wants/polkit-agent.service` link and the
+   `dragon-launcher-session` / `restart-autostart` callers are removed from
+   source, not from incumbent homes. Qualify applet registration,
+   exit/failure and real prompts before cutover.
+- **Wallpaper (rows 3/7/8/10/12/15).**
+  [`theme-bg-apply`](../../scripts/theme-manager/theme-bg-apply) and
+  [`live.py`](../../scripts/theme-manager/lib/live.py) pass the committed
+  generation to [`wallpaper-apply`](../../scripts/theme-manager/wallpaper-apply).
+  Managed startup can admit a new compositor-bound `swaybg` worker but
+  never restarts an incumbent. Explicit refresh requires the compositor's
+  recorded renderer, rechecks the invocation and executable, signals only
+  that renderer via pidfd, and waits for exit and unit settlement before
+  replacing it. Unconfirmed operations are not replayed. The broken legacy
+  autostart and `restart-autostart` dispatch, the package link
+  `packages/hyprland/.local/bin/theme-bg-apply` and its entry in
+  `scripts/tools/bin-links.manifest` are gone. The managed manifest still
+  delivers the working wrapper. Quiet Orbit Settings opens `dragon-cli`, whose
+  Next background action uses `theme-bg-next` and the same live-theme engine;
+  Restart display helpers is not a wallpaper restart.
+  `scripts/install/deps.manifest.toml` requires native `swaybg` in Arch and
+  Debian `hyprland_session`. Its only `swww` mapping is in Arch `pacman.hyprland_base`,
+  not any declared profile. The package role resolves native tiers but has no
+  separate swww provider or admission path. `auto` now selects only owned
+  swaybg, regardless of swww binaries on `PATH`; explicit `swww` refuses
+  before an owner request. `session-core.manifest` and `sync_manifest.py` no
+  longer deliver the fixed `dragon-wallpaper.service` or standalone
+  `wallpaper-run` launcher, and `wallpaper-apply` no longer offers `--legacy`.
+  The controller still checks for unknown incumbent services/processes and
+  refuses to adopt or disturb them. Personal `wallpaper.conf`, image selection,
+  mode, color and saved swww settings are not replaced by the cut.
+  **2026-11-28 offline:** Real inventory and package export retained native
+  swaybg on `firedragon` (476 planned payload entries) and `ubuntu-mobile-dev`
+  (469), and excluded desktop wallpaper on `microdragon` (58) and the separate
+  `dev-vm` profile (244). Neither swww nor opencode-runtime was selected;
+  a separate Arch exporter probe retained swww only in `hyprland_base`.
+  `tests/shell/managed-wallpaper-check.py` passed 8 cases and
+  `tests/shell/package-plan-export-check.py` passed 7; four focused mocked
+  desktop/anchor cases passed. These are dirty-tree source plans, not native
+  acceptance or authorized target changes.
+  Next: qualify a supported swww client/daemon pair and a compositor-bound
+  invocation with an exclusive endpoint; prove endpoint ownership and request
+  routing at connect time, plus replacement and exit without touching another
+  daemon. Neither a socket pathname nor a systemd MainPID establishes that
+  binding. No native swww path is qualified on either desktop.
+- **Theme and notification recovery (rows 7/8/12).** `theme-bootstrap` owns the
+  Hokum KDL palette and its receipt; `hokum-prepare` preserves personal or
+  legacy config rather than overwriting it. The provider's patched
+  `themes::source` calls
+  [`managed_theme::read`](../../infra/ansible/roles/packages/files/hokum/managed-theme.rs),
+  which holds a shared `flock` on `current/.theme-bootstrap.lock` across the
+  actual managed palette and receipt read. `theme-bootstrap` takes the
+  exclusive lock on the same publication path. The Rust reader checks
+  lock and file identities, rejects unresolved recovery and verifies the
+  receipt digest; personal reads are not made under the publication lock.
+  `packages/theme-runtime/.local/bin/theme-bootstrap`
+   captures and rechecks the protected Hokum output/receipt and current
+   selection identity across render and publication, including same-byte
+   replacements, same-destination symlinks and no-write outputs. New
+   publications do not overwrite an unexpectedly occupied path; ordinary
+   rollback checks destination and backup identities, and interrupted or
+   unconfirmed writes retain recovery evidence. See
+    `tests/shell/theme-publication-identity-check.py`. The inotify recovery
+    watcher subscribes before sampling, but watcher loss, alias and
+    noncooperating-writer races are not qualified; this is not crash-atomic
+    publication, rollback or live refresh. After successful theme bootstrap,
+  startup requests `orbit-start` for `dragon-output-orbit-*.service`; core
+  still delivers scene files and `dragon-orbit`, not the deleted fixed
+  `dragon-quiet-orbit.service` or `dragon-orbit-session`. The worker validates
+  the current scene and managed palette and uses a private `orbit.sock`;
+  `bindings.lua` Super+O calls `dragon-orbit peek` against the recorded peer.
+  Theme `live.py` calls `dragon-orbit reload`, which rechecks inputs and
+  try-restarts only the recorded running unit; an absent or stopped scene
+  is not started.
+
+  [`session-notifications-hokum.manifest`](../../infra/chezmoi/manifests/session-notifications-hokum.manifest)
+  still delivers fixed `dragon-hokum.service` and the
+  `org.freedesktop.Notifications.service` activation entry. The entry has no
+  direct launch fallback; the `Type=notify` unit runs `dragon-session-outputs
+  hokum-run`, which admits the exact systemd invocation to a live
+  compositor, runs `hokum-prepare`, and watches its registered child and
+   notification bus owner. The explicit `dragon-desktop-session start`
+   request for `dragon-hokum.service` comes only after `theme-bootstrap`
+   succeeds; a successful start request is followed by `hokum-reload`.
+   Refused publication skips both requests, as the two mock startup tests
+   confirm. That gate applies to this explicit startup caller, not separate
+   D-Bus activation or the `hokum-recover` command. Theme `live.py` (via
+   `dragon-notifications reload`) also routes through `hokum-reload`. The
+  [provider patch](../../infra/ansible/roles/packages/files/hokum/notification-center.patch)
+  pins the admitted child and compositor and addresses the unique D-Bus
+  owner for reload, without activation or retargeting. `dragon-desktop-session
+  hokum-recover` verifies the live controller, requests start of that fixed
+  activation unit and checks the admitted server; it neither resets history
+  nor restarts another owner. Orbit consumes Hokum status and
+  tracks requests; timeout, heartbeat or acknowledgement does not prove
+  rendering, and a full Orbit restart loses in-flight request notices.
+  Review and qualify the exact provider build, theme bootstrap/undo,
+  failed publication and restart, config/history safety, and native
+  presentation and outage recovery.
+  [Theme contract](theme-manager-contract.md)
+  · [Hokum and Orbit evidence](../archive/managed-lifecycle-desktop-checkpoints-2026-11-24.md#hokum-quiet-orbit-and-theme-recovery).
+- **Clipboard (rows 3/7/8/10/15).** Core delivers
+  [`packages/hyprland/.local/libexec/dragon/clipboard-session`](../../packages/hyprland/.local/libexec/dragon/clipboard-session)
+  as `~/.local/bin/dragon-clipboard-session`. Startup calls `clipboard-start`;
+  Lua `bindings.lua` sends the restart chord to `clipboard-restart`.
+  `scripts/utilities/launch-clipse.sh` calls the managed wrapper's `--start`,
+  which checks the recorded group rather than independently starting it.
+  A single `dragon-output-clipboard-*.service` supervises the text and image
+  `wl-paste` watchers and `wl-clip-persist`; restart verifies the recorded
+   group and refuses incumbents or ambiguous state. The fixed
+   `clipse-text.service`, `clipse-image.service` and `wl-clip-persist.service`
+   sources were removed. The separate package-tree helper is not selected
+   for managed delivery and is not a fallback. The selected Clipse 1.2.1 source provider
+  (`dragonarchy-clipse-source-v3`) wires `clipboard-menu` and
+  Super+Ctrl+Alt+C to confirmed `-dragon-clear`. It includes pinned entries,
+  not Elephant or current clipboard, and removes images only with sufficient
+  ownership evidence, including eligible generation-bound orphans. Unknown
+  or shared references, ambiguous state and interrupted receipts must be
+  preserved; older providers are not silently upgraded and do not share the
+  protocol. Independently qualify the exact build, clear/partial and
+  cross-history cases, and interruption recovery before quiescent cutover.
+  [Clipse progression](../archive/managed-lifecycle-desktop-checkpoints-2026-11-24.md#media-keys-and-clipse).
+
+### Package and target-ownership observations
+
+- **Vendor keyring/GCR (rows 3/4/8/10, November 28).**
+  `dragon-desktop-session` inspects the vendor sockets and services, their
+  loaded activation/stop dependencies and socket incumbents before any
+  `--job-mode=fail` start. It does not take ownership of those units or
+  stop an incumbent. `packages/hyprland/.config/hypr/lua/environment.lua`
+  defaults only an unset `SSH_AUTH_SOCK` to `$XDG_RUNTIME_DIR/gcr/ssh`,
+  preserving inherited personal/forwarded values and explicitly empty
+  values. The caller requests GCR only for the selected vendor endpoint
+  and excludes `SSH_AUTH_SOCK` from its own systemd/D-Bus imports; the
+  vendor socket's own manager-environment hook is separate. The
+  [package contract](../../infra/ansible/roles/packages/README.md#desktop-keyring-and-ssh-agent)
+  records the official Arch Extra `gcr-4` file list and Debian-family `gcr4`
+   selection with `gnome-keyring` on both desktops. The removed `packages/.stowrc`
+   had excluded `.config/systemd/user/sockets.target.wants/gcr-ssh-agent.socket`;
+   source retirement does not remove an existing enablement link.
+  The reported offline batch above is not a new run of
+  `tests/shell/session-auth-check.py`. Those mocked guard cases are not
+  native socket activation, PAM unlock, Secret Service or Git
+  credential-routing evidence.
+
+- **Guarded apply source receipt (rows 1/6/13/15, November 28).**
+  [`install`](../../install) captures the local `chezmoi-sync
+  --print-apply-generation` stdout and passes it as `--source-generation`;
+  the normal frozen [`remote-sync.py`](../../scripts/lib/remote-sync.py)
+  play registers the same remote stdout and passes it to the remote guard.
+  Both run identity preflight before reconciliation.
+  [`sync_engine.py`](../../infra/chezmoi/lib/sync_engine.py) emits a
+  `v1:<sha256>` receipt only for the just-reconciled completed source under
+  lock, covering source path, desktop/Zoom selection, lock and v2 journal
+  identities, journal bytes and the full tree including retained entries.
+  [`guarded_apply.py`](../../infra/chezmoi/lib/guarded_apply.py) requires the
+  receipt, reacquires the source lock, rechecks the user/home/source tuple,
+   absence of foreign markers, completed topology and exact receipt, and
+  retains withdrawn-mapping checks before apply and post-actions. This
+  closes the ordinary split-lock **source** handoff, not target-path
+  approval, existing-home takeover, protection against noncooperating
+  writers, or transactional post-apply recovery. Separate authorization
+  is still required before apply or cutover.
+
+The following detailed checkpoints record source observations from earlier
+revisions and dirty checkouts. Reinspect the implementation and evidence before
+reusing a finding. They are non-operating evidence, not procedures or prerequisites.
 
 * **Row 4 Git provider, source implementation only:** `scripts/install/deps.manifest.toml`,
   `infra/ansible/roles/packages/{vars/git-libsecret.yml,tasks/git-libsecret-preflight.yml,tasks/git-libsecret.yml,tasks/install.yml,tasks/upgrade.yml,files/git-libsecret-package-check.py}`
@@ -2187,10 +2324,11 @@ must be rechecked as concurrent work proceeds:
   deletion of a persistent policy, and an unavailable hook aborts apt. The
   installed-native-CLI admission now uses a scoped list rather than replacing
   the selected apt plan. `playbooks/update.yml` is the managed upgrade caller;
-  the separate user shell alias `aptu` in `packages/zsh/.config/zsh/profile.zsh`
-  still invokes plain `apt upgrade` and is **not protected** by this change.
-  Other personal apt commands and unattended upgrades are also outside this
-  transaction-local boundary. The existing trusted-administrator, serialized
+  at this checkpoint the separate user shell alias `aptu` in
+  `packages/zsh/.config/zsh/profile.zsh` still invoked plain `apt upgrade`.
+  The later interactive caller (row 5) supersedes that observation. Other
+  personal apt commands and unattended upgrades are outside this transaction-local
+  boundary. The existing trusted-administrator, serialized
   package-operation and non-hostile maintainer-script assumptions remain.
   Apt configuration, solver and hook behavior, including explicit-version
   handling on supported distributions, requires independent qualification;
@@ -2330,7 +2468,7 @@ must be rechecked as concurrent work proceeds:
   native qualification; equivalence to all supported Ansible versions is not
   established.
 
-  **Still unsafe / open:** fresh UFW/native actions and the initial local Git
+  **Open at this checkpoint:** fresh UFW/native actions and the initial local Git
   deb use the original module; the latter's direct dpkg action must enroll
   the locally built helper, but its prior apt dependency transaction is not
   guarded. The fresh-build incumbent absence check remains in place.
@@ -2409,8 +2547,9 @@ must be rechecked as concurrent work proceeds:
   does not establish a guard. The original and guarded package actions inherit
   caller privilege escalation; inspection explicitly becomes root. Guarded
   execution requires `/usr/bin/python3` with python-apt and does not bootstrap
-  it. Vivaldi, fresh UFW/native package actions, fresh Git deb dependencies,
-  `aptu`, unattended upgrades and other out-of-band callers remain unguarded.
+  it. At this checkpoint Vivaldi, fresh UFW/native package actions, fresh Git
+  deb dependencies, `aptu`, unattended upgrades and other out-of-band callers
+  were outside the guard; see the later selected-caller checkpoints below.
   Source and Git reads only, including
   `git status --short`, `git branch --show-current`, `git rev-parse HEAD` and
   source file inspection; no tests, builds, lint, syntax checks, fixtures,
@@ -3001,7 +3140,7 @@ must be rechecked as concurrent work proceeds:
   source, not this change. `infra/chezmoi/lib/host_selection.py` selects
   `manifests/session-zsh.manifest` even for `host_desktop_stack: none`;
   that manifest supplies `packages/zsh/.zshrc` and `.config/zsh`, and `.zshrc`
-  sources `profile.zsh`. This includes `microdragon` and `opencode-runtime`,
+  sources `profile.zsh`. This includes `microdragon`,
   whose server inventory selects `core_cli`; the canonical Debian
   `core_cli` script tier selects `git-credential-libsecret`. The inventory
   resolver and package preflight, not shell helper presence, select the provider.
@@ -3152,17 +3291,14 @@ must be rechecked as concurrent work proceeds:
   Source wiring is not operational proof: independently review shell parsing,
   ownership and crash recovery, source/system revision coordination, sudo policy,
   apt option and hook behavior, and detection limits, then seek separate approval for
-  isolated and native qualification. The four hosts and final revision remain
+  isolated and native qualification. The incumbent fleet and final revision remain
   unqualified.
-* **Deferred test mismatch (row 4):** source inspection of
-  `tests/shell/update.bats:217-220` shows it assumes the Debian upgrade block
-  contains exactly two `ansible.builtin.command` tasks and expects
-  `apt-get upgrade -y`. The current
-  `infra/ansible/roles/packages/tasks/upgrade.yml` block instead starts with
-  package facts, a set-fact and preflight import, and uses
-  `apt-get upgrade -y --no-remove`. This is a source-derived mismatch, not a
-  test result. The test and its assertions remain unchanged; test execution
-  and resolution are deferred.
+* **Historical test mismatch (row 4):** the older `tests/shell/update.bats`
+  assertion expected exactly two Debian upgrade command tasks and
+  `apt-get upgrade -y`. It predated the guard in
+  `infra/ansible/roles/packages/tasks/upgrade.yml` and the `--no-remove`
+  fallback. That source-only finding is superseded by the current focused
+  assertion (row 5), not by native upgrade qualification.
 * Debian Policy
   [§7.6](https://www.debian.org/doc/debian-policy/ch-relationships.html#overwriting-files-and-replacing-packages-replaces)
   says file collisions with another package are normally errors but `Replaces`
@@ -3792,23 +3928,21 @@ must be rechecked as concurrent work proceeds:
 **Next actionable work:** complete independent review of the new Git package
 source and, with separately scoped authorization, qualify fresh installation,
 verified install/hold repeats, apt upgrade, collision refusal and
-interrupted-state preservation. Resolve and run the stale upgrade test under
-an authorized validation scope without weakening its safety assertions.
+interrupted-state preservation. The focused offline upgrade assertion (row 5)
+does not establish these behaviors.
 Repair and migration of old hard-link or unknown states remain manual review;
 no automatic repair or adoption is implemented.
-In parallel only as separately bounded row 13 work, independently review and
-qualify the source-and-journal transition and establish enforceable target ownership,
-writer coordination and recovery before normal apply can safely take over an
-existing home. Preserve unsupported journals, unknown targets and personal
-state; no automatic adoption or destructive retry.
+For row 13, verify the retained managed guards and source-only recovery on
+final code. Preserve unsupported journals, unknown targets and personal state;
+no automatic adoption or destructive retry.
 
 ## Qualification and operating boundary
 
-Completion requires each of the four hosts to function for its declared role
+Completion requires each of the three incumbent hosts to function for its declared role
 and retained capabilities, independently of legacy provisioning: clean-home
-acceptance with Stow absent, Stow-seeded cutover and recovery, repeat
-convergence, appropriate native package, boot, user-session and hardware
-qualification, and qualification of the final post-deletion revision. A working
+acceptance with Stow absent, repeat convergence and interruption/recovery
+for managed operations on the final post-deletion revision, with appropriate
+native package, boot, user-session and hardware qualification. A working
 desktop, source sync, empty pending tier, static check or legacy-seeded home is
 not fleet acceptance. Missing evidence or deferred checks keep the gate open.
 
@@ -3817,10 +3951,26 @@ authorize live host, SSH, native package, VM, service, boot, apply, cutover or
 destructive target operations; each needs scoped approval. Do not stage, commit,
 push or open a PR without a request.
 
-For this source-ledger restoration only, inspection was limited to repository
+Before asking for execution approval, freeze the exact candidate revision and
+review each baseline host's inventory tuple (host/transport, account, home and
+source), platform facts, retained capability selections and incumbent owners.
+Review exact provider packages/builds and activation contracts against that
+baseline; unresolved selected AUR/script tiers, platform compatibility, or
+swww ownership must fail closed, not default to an unreviewed replacement.
+Get separate approval for read-only inspection on each native target and any native clean-home run or
+other mutation. Specify the exact target, allowed operations, preserved state
+and stop conditions. A disposable check would not qualify a native target
+or authorize cutover.
+
+The managed installer is not a conversion path for a previously provisioned
+host. Handle any such host manually, case by case, under separate approval.
+Keep personal data, unknown ownership and independent backups intact. There is
+no recovery or host execution authorization in this document.
+
+**Historical source-ledger restoration:** inspection was limited to repository
 source and Git state. No tests, lint, syntax checks, builds, fixtures, runtime
 plans, package or service operations, live inspection, SSH, VM, apply or
 cutover were run. Current-tree validation of the implementation, real
 repeat/upgrade behavior, source and target recovery, clean-home flows and
-native four-host qualification remain deferred; earlier reference-checkout
+native incumbent fleet qualification remain deferred; earlier reference-checkout
 results are historical and are not asserted for this tree.

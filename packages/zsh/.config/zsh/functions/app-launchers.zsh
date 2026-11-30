@@ -48,14 +48,8 @@ term() {
         Linux*)
             if command -v kitty >/dev/null 2>&1; then
                 runfree kitty
-                elif command -v alacritty >/dev/null 2>&1; then
-                runfree alacritty
-                elif command -v gnome-terminal >/dev/null 2>&1; then
-                runfree gnome-terminal
-                elif command -v konsole >/dev/null 2>&1; then
-                runfree konsole
             else
-                print -u2 -- "[ERROR] No supported terminal found"
+                print -u2 -- "[ERROR] Kitty not found"
                 return 1
             fi
         ;;

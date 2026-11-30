@@ -6,12 +6,9 @@ Complete guide for fingerprint authentication setup, troubleshooting, and mainte
 
 ### Initial Setup
 
-```bash
-cd ~/dotfiles
-./infra/ansible/run-playbook.sh infra/ansible/playbooks/site.yml --limit goldendragon
-```
-
-The legacy `hosts/goldendragon/setup.sh` path no longer owns fingerprint package installation; packages are owned by `scripts/install/deps.manifest.toml` plus the Ansible `packages` and `fingerprint` roles.
+GoldenDragon is archived and is not an install target. These notes are
+historical; see the [managed fingerprint contract](../../../README.md#capability-model)
+for current requirements on an explicitly declared host.
 
 ### Enroll Your Fingerprint
 

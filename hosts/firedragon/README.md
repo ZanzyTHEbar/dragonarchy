@@ -143,7 +143,7 @@ cd ~/dotfiles
 > ansible-playbook -i infra/ansible/inventory/hosts.yml infra/ansible/playbooks/site.yml --limit firedragon --connection=local
 > ```
 
-The host-specific `setup.sh` is a legacy reference that exits before applying any changes. Do not run or source it. It is not a fallback for gaps in managed bring-up; use the [managed lifecycle contract](../../docs/architecture/managed-lifecycle.md) to check what remains unqualified.
+There is no supported legacy system setup for FireDragon. See the [managed lifecycle contract](../../docs/architecture/managed-lifecycle.md) for the remaining qualification gates.
 
 ## Post-Installation
 
@@ -171,12 +171,17 @@ After managed bring-up, use these checks:
    - Create custom profiles for performance/quiet modes
    - Enable auto-start if desired
 
-5. **Test Battery Monitoring**:
+5. **Inspect Battery Monitoring** from a terminal in the managed Hyprland session:
 
    ```bash
-   battery-status
-   systemctl --user status battery-monitor.timer
+   ~/.local/bin/dragon-session-outputs battery-status
    ```
+
+   This read-only command asks the current compositor owner for its recorded
+   timer and service, then lists only those exact units in the user manager.
+   If the owner is unavailable, the submission is unconfirmed, or no schedule
+   is recorded, it does not look for a fallback. A recorded name alone does
+   not mean the unit is loaded or that a battery check succeeded.
 
 6. **Verify Hardware Acceleration**:
 7. **Update Firmware & ASUS EC Tools**:
@@ -292,7 +297,7 @@ VDPAU_DRIVER=radeonsi          # VDPAU driver
 ### User Configuration
 
 - `~/.config/zsh/functions/firedragon.zsh` - Shell aliases and environment
-- `~/.local/bin/battery-status` - Battery status script
+- `~/.local/bin/dragon-session-outputs battery-status` - Inspect the current session's battery schedule
 
 ## Troubleshooting
 

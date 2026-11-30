@@ -1,6 +1,6 @@
 name = "dragon"
 name_pretty = "Dragon Control"
-icon = "dragon"
+icon = "dragon-control"
 history = false
 search_name = true
 
@@ -26,10 +26,10 @@ icon = "media-skip-forward"
 "menus:default" = '"$HOME/.local/bin/dragon-cli" theme-bg-next'
 
 [[entries]]
-text = "Restart Walker Service"
-icon = "view-refresh"
+text = "Check Walker and Elephant (terminal)"
+icon = "dialog-information"
 [entries.actions]
-"menus:default" = '"$HOME/.local/bin/dragon-cli" walker-restart'
+"menus:default" = 'kitty --hold --class termfloat --title "Launcher check" -e "$HOME/.local/bin/dragon-cli" launcher-check'
 
 [[entries]]
 text = "Utilities"

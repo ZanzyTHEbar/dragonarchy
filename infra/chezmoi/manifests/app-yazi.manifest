@@ -1,0 +1,4 @@
+# mode|source|dest
+# Hidden source-only inputs. The guarded publisher, not bulk chezmoi, consumes them.
+required|packages/yazi/.config/yazi/keymap.toml|.dragonarchy-yazi-keymap.toml
+required|packages/yazi/.config/yazi/yazi.toml|.dragonarchy-yazi.toml

@@ -2,7 +2,9 @@
 
 ## Status
 
-Implementation hand-off document for the next agent.
+Historical engineering design for the retired shell package path. Do not run
+the installer examples. See the
+[managed package contract](../../architecture/package-manifest-contract.md).
 
 ## Summary
 
@@ -28,7 +30,7 @@ The implementation agent should study these files before writing code:
 - `scripts/lib/manifest-toml.sh`
 - `README.md`
 - `tests/vm/debian-headless/README.md`
-- `docs/design/install-elevation.md`
+- Retired installer-elevation design (Git history).
 
 Why they matter:
 

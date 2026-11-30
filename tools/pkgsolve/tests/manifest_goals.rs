@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use pkgsolve::manifest;
 
 #[test]
-fn resolves_legacy_headless_and_default_goals_from_repo_manifest() {
+fn resolves_minimal_and_default_apt_goals_from_repo_manifest() {
     let manifest_path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/install/deps.manifest.toml");
 
@@ -13,19 +13,13 @@ fn resolves_legacy_headless_and_default_goals_from_repo_manifest() {
             "debian",
             "apt",
             bundle,
-            Some("headless"),
+            Some("microdragon"),
             &[],
         )
         .expect("manifest goals should resolve");
 
         assert!(goals.iter().any(|goal| goal.package == "vim"));
         assert!(goals.iter().any(|goal| goal.package == "git"));
-        assert!(
-            goals
-                .iter()
-                .any(|goal| goal.package == "stow" && goal.strict),
-            "legacy selection {bundle:?} must require Stow"
-        );
         assert!(goals
             .iter()
             .all(|goal| goal.manager.as_deref() == Some("apt")));

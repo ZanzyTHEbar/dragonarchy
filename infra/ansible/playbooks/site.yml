@@ -1,14 +1,14 @@
 ---
 - import_playbook: hot-path-tranche-5.yml
 
-- name: Retained desktop system service ownership from the canonical package plan
+- name: Retained system service ownership from the canonical package plan
   hosts: all
   gather_facts: true
   any_errors_fatal: true
   roles:
     - role: keyboard
       when: host_desktop_stack == 'hyprland'
-    - role: desktop_services
+    - role: system_services
     - role: thermal_control
     - role: samba_usershare
       when: "'nemo_share' in packages_manifest_resolved_groups"

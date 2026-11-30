@@ -74,18 +74,24 @@ if [[ "$ZSH_TTY_UI" == "true" ]]; then
     # Load function files
     setopt localoptions nullglob
     for func_file in "$HOME"/.config/zsh/functions/*.zsh; do
+        [[ "${func_file:t}" != opencode-utils.zsh ]] || continue
         [[ -r "$func_file" ]] && source "$func_file"
     done
 
     # Load aliases and remaining configuration
     for conf_file in "$HOME"/.config/zsh/*.zsh; do
         case "${conf_file:t}" in
-            profile.zsh|init.zsh)
+            profile.zsh|init.zsh|opencode.completions.zsh)
                 continue
                 ;;
         esac
         [[ -r "$conf_file" ]] && source "$conf_file"
     done
+    if (( $+functions[dragon_opencode_enabled] )) && dragon_opencode_enabled; then
+        for conf_file in "$HOME"/.config/dragon/opencode/zsh/{attach,completion}.zsh; do
+            [[ -f "$conf_file" && ! -L "$conf_file" && -r "$conf_file" ]] && source "$conf_file"
+        done
+    fi
 fi
 
 if [[ "$ZSH_TTY_UI" == "true" && -f "$HOME/.config/zsh/hosts/$HOSTNAME.zsh" ]]; then

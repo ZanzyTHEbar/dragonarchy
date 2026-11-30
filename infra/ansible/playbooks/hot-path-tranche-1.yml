@@ -35,12 +35,12 @@
       ansible.builtin.import_role:
         name: thermal_control
         tasks_from: preflight
-    - name: Admit selected desktop service owners before base package actions
+    - name: Admit selected system service owners before base package actions
       ansible.builtin.import_role:
-        name: desktop_services
+        name: system_services
         tasks_from: preflight
       when: >-
-        (resolved_package_list_pacman + resolved_package_list_apt) | intersect(['cups', 'bluez', 'docker', 'docker.io', 'docker-ce']) | length > 0 or
+        (resolved_package_list_pacman + resolved_package_list_apt) | intersect(['cups', 'bluez']) | length > 0 or
         host_capabilities | intersect(['bluetooth', 'docker']) | length > 0
     - name: Admit selected native CLI owners before base package actions
       ansible.builtin.import_role:
@@ -110,3 +110,10 @@
     - role: base
     - role: packages
     - role: users
+
+  post_tasks:
+    - name: Stage the selected Plymouth theme after native package provisioning
+      ansible.builtin.import_role:
+        name: base
+        tasks_from: plymouth
+      when: "'plymouth' in host_capabilities"

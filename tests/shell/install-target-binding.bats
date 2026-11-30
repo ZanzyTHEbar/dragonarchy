@@ -279,6 +279,16 @@ run_install() {
   [[ "$output" == *"--user requires a non-empty value"* ]]
 }
 
+@test "rejects retired transition options before inventory resolution" {
+  for option in --cutover-plan --cutover-inventory --offline-local-inspection; do
+    run env HOME="$TARGET_HOME" PATH="$MOCK_DIR:$PATH" "$INSTALL" \
+      --host microdragon --user remoteuser "$option"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Unknown option: $option"* ]]
+    [ ! -s "$LOG" ]
+  done
+}
+
 @test "binds a local profile to one user home source and local connection" {
   run_install local local-profile localuser --target local-profile --connection local --system-only
 
@@ -291,13 +301,21 @@ run_install() {
   [[ "$(<"$LOG")" == *"dotfiles_target_connection=local"* ]]
 }
 
-@test "binds opencode-runtime as an explicit local container" {
-  run_install container opencode-runtime coder --target container --connection local --system-only
+@test "binds a synthetic host declared as a local container in inventory" {
+  run_install container container-fixture coder --target container --connection local --system-only
 
   [ "$status" -eq 0 ]
   [[ "$(<"$LOG")" == *"ansible-playbook"* && "$(<"$LOG")" == *"--connection local"* ]]
   [[ "$(<"$LOG")" == *"dotfiles_target_profile=container"* ]]
   [[ "$(<"$LOG")" == *"dotfiles_target_user=coder"* ]]
+}
+
+@test "rejects a container profile when inventory does not opt in" {
+  run_install local container-fixture localuser --target container --connection local --system-only
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"does not match inventory profile 'local-profile'"* ]]
+  [[ "$(<"$LOG")" != *"ansible-playbook"* ]]
 }
 
 @test "remote user convergence preserves the controller home sentinel" {
@@ -308,6 +326,7 @@ run_install() {
 
   [ "$status" -eq 0 ]
   [ "$(<"$sentinel")" = "preserve-me" ]
+  [ ! -e "$TARGET_SOURCE" ]
   [[ "$(<"$LOG")" == *"ansible-playbook"*"sync.json --limit microdragon --connection ssh" ]]
   run python3 - "$LOG.payload" <<'PY'
 import json, pathlib, sys
@@ -334,8 +353,11 @@ guard = ['python3', '-B', remote + '/infra/chezmoi/lib/guarded_apply.py',
 assert preflight['ansible.builtin.command']['argv'] == guard + ['--preflight-only']
 assert preflight['changed_when'] is False
 assert sync['ansible.builtin.command']['argv'] == [
-    'bash', remote + '/infra/chezmoi/bin/chezmoi-sync', '--host', 'microdragon', '--source-dir', source]
-assert apply['ansible.builtin.command']['argv'] == guard
+    'bash', remote + '/infra/chezmoi/bin/chezmoi-sync', '--host', 'microdragon',
+    '--source-dir', source, '--print-apply-generation']
+assert sync['register'] == 'dotfiles_source_reconciliation'
+assert apply['ansible.builtin.command']['argv'] == guard + [
+    '--source-generation', '{{ dotfiles_source_reconciliation.stdout }}']
 cleanup, = transaction['always']
 cleanup_argv = cleanup['ansible.builtin.command']['argv']
 assert cleanup_argv[:2] == ['python3', '-c']
@@ -365,7 +387,8 @@ PY
   mkdir -p "$fixture/infra/chezmoi/manifests" "$fixture/packages/fixture" "$staging"
   (cd "$REPOSITORY_ROOT" && cp --parents install scripts/lib/logging.sh \
     scripts/lib/manifest-toml.sh scripts/lib/target-tuple.py scripts/lib/remote-sync.py \
-    infra/chezmoi/bin/chezmoi-sync "$fixture")
+    infra/chezmoi/bin/chezmoi-sync infra/chezmoi/manifests/app-opencode-disabled.manifest \
+    infra/chezmoi/app-state/opencode-disabled "$fixture")
   cp -R "$REPOSITORY_ROOT/infra/chezmoi/lib" "$fixture/infra/chezmoi/lib"
   touch "$fixture/infra/chezmoi/manifests/git-ssh.manifest" \
     "$fixture/infra/chezmoi/manifests/session-zsh.manifest"

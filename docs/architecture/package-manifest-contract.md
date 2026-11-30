@@ -15,9 +15,18 @@ AUR (`paru`), vendor tarballs, and `script`-channel installs remain **required w
 | **platform** | `host_platform_family` | `arch` → manifest `arch`; `debian` → manifest `debian`. |
 | **host** | `inventory_hostname` | Matches `requires_hosts` / `exclude_hosts` and `host_*` groups. |
 | **features** | Derived in Ansible | Desktop, display manager, declared capabilities and the AMD GPU selection feed manifest `requires_features`. |
-| **groups** | `host_profile_packages` plus derived selections | Profiles name manifest group keys. The role derives hardware, GPU, NFS and display-manager groups from inventory declarations; those groups must not be duplicated in profiles. |
+| **groups** | `host_profile_packages` plus derived selections | Profiles name manifest group keys. The role derives hardware, GPU, NFS, Docker and display-manager groups from inventory declarations; those groups must not be duplicated in profiles. |
 
-Bundles (`[bundles.*]` in the manifest) are used by `install-deps.sh --bundle`; Ansible convergence uses **explicit group lists** per host so inventory stays explicit. You can still align a host’s list with a bundle’s group set when desired.
+Declare package groups explicitly in inventory. The role adds groups for selected capabilities; there is no separate bundle or package installer.
+
+`dev` is an explicit package group, not a desktop or laptop default.
+`firedragon` and `ubuntu-mobile-dev` retain `hyprland_session` and its required
+desktop and capture dependencies without the broad developer toolchain.
+`microdragon` retains only `core_cli`; `dev-vm` retains `core_cli`, `dev` and
+`dev_vm_toolchain`, and opts in to Docker. Debian `eza`, `lazygit` and `git-delta` remain in `dev`, not
+the core or desktop session. Static configuration and available commands are
+separate selection concerns. GUI, creative and font catalog entries are
+optional; selecting an unprovided requirement still blocks package actions.
 
 ## Package tiers
 
@@ -36,20 +45,18 @@ Managed convergence requires `fail` and rejects `report`: selected unprovided AU
 stop before package actions. Concrete script providers are dispatched by the
 packages role.
 
-GNU Stow is in the native `legacy_stow` groups, selected by the legacy
-bundles and legacy unbundled installer, not by managed inventory profiles.
 The exporter requires an already-installed mikefarah yq v4 and decodes the
-manifest once; it accepts `--no-bootstrap` for compatibility and never
-downloads a parser. Offline checks are not native provisioning evidence.
+manifest once. It never downloads a parser. Offline checks are not native
+provisioning evidence.
 
 ## Capability-backed groups
 
 `core_cli` does not select the Kitty graphical terminal or Arch's `feh`
 viewer. Both are retained in the Arch `hyprland_session`; the Debian
 `hyprland_session` retains Kitty. Headless package selection does not remove
-previously installed packages or prune user configuration. Existing Kitty
-configuration remains in the shared user manifest pending a separate
-user-data-safe migration. Both native core groups select `kitty-terminfo` for
+previously installed packages or prune user configuration. The separate
+`devtools-desktop.manifest` supplies Kitty configuration on selected Hyprland
+hosts. Both native core groups select `kitty-terminfo` for
 remote `xterm-kitty` sessions without selecting the GUI terminal. Existing
 `xterm-kitty` entries in the native `/usr/share/terminfo/{x,78}` candidate
 paths must pass ownership checks before package changes; personal home
@@ -73,11 +80,20 @@ Support capabilities do not assert hardware or select the Bluetooth service
 role action. The generic Hyprland groups no longer imply those packages.
 Native package scripts and service presets for UI-only installations remain
 unqualified.
-Archived host groups remain unchanged. The legacy package path is
-temporarily blocked for canonical managed hosts because its bundle/pkgsolve
-selection cannot express all inventory-derived groups. Retiring that legacy
-entrypoint and its callers, or establishing one safe owner for its selection,
-remains open; the refusal is not a completed retirement.
+
+`docker` selects `native_docker` on supported native systemd targets: declared
+Hyprland desktops/laptops or headless Ubuntu 26.04 servers over SSH.
+The group must not appear in `host_profile_packages`. Its native provider is
+exactly `docker` (Arch) or `docker.io` (Debian-family), plus `docker-compose` and
+`docker-buildx`. The package gate rejects missing components, alternate
+providers or another group introducing these package requirements. Explicit
+service activation follows only the capability, not package presence.
+Opting out does not stop or disable services or remove installed packages,
+configuration or data. See the [system service contract](../../infra/ansible/roles/system_services/README.md)
+for supported release facts and incumbent safety checks.
+
+Archived host payloads are not package selections. A package plan is not
+authorization to update a host or replace an existing owner.
 
 ## Provenance
 
@@ -88,5 +104,5 @@ Every export includes `manifest` path, `platform`, `host`, `feature_csv`, `group
 - Canonical manifest: `scripts/install/deps.manifest.toml`
 - Resolution helpers: `scripts/lib/manifest-toml.sh`
 - Plan export: `scripts/install/export-package-plan.sh`
-- Legacy installer (still uses same manifest): `scripts/install/install-deps.sh`
+- Plan resolver: `scripts/install/resolve-package-plan.py`
 - Ansible: `infra/ansible/roles/packages/`

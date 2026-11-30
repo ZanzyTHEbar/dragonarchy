@@ -184,7 +184,7 @@ scene QuietOrbit {
                     row { gap: 8; Button("Keyboard", 4, panel_open and sheet == 2 and keyboard_available); Button("Toggle idle", 5, panel_open and sheet == 2 and idle_available) }
                     row { gap: 8; Button("Thermal profile", 6, panel_open and sheet == 2 and thermals_available); Button("Activity", 7, panel_open and sheet == 2) }
                     row { gap: 8; Button("Power menu", 8, panel_open and sheet == 2); Button("Settings", 9, panel_open and sheet == 2) }
-                    row { gap: 8; Button("Restart session", 10, panel_open and sheet == 2); Button("Power status", 11, panel_open and sheet == 2 and power_available) }
+                    row { gap: 8; Button("Restart display helpers", 10, panel_open and sheet == 2); Button("Power status", 11, panel_open and sheet == 2 and power_available) }
                     row { gap: 8; Button("Disable savings", 12, panel_open and sheet == 2 and power_available); Button("Windows", 13, panel_open and sheet == 2) }
                     row { gap: 8; Button("Next workspace", 14, panel_open and sheet == 2 and workspace_available); Button("Previous", 16, panel_open and sheet == 2 and workspace_available) }
                     for space in spaces {

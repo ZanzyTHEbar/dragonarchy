@@ -86,9 +86,8 @@
   "custom/session": {
     "format": "",
     "tooltip": true,
-    "tooltip-format": "Left: power menu | Middle: rerun autostart | Right: settings",
+    "tooltip-format": "Left: power menu | Right: settings",
     "on-click": "\"$HOME/.local/bin/power-menu\"",
-    "on-click-middle": "systemctl --user start --no-block dragon-desktop-restart.service",
     "on-click-right": "kitty --class=Dragon --title=Dragon -e dragon-cli"
   },
   "custom/keyboard": {

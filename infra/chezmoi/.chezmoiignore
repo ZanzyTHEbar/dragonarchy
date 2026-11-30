@@ -5,6 +5,7 @@ README.md
 .chezmoiignore
 .gitignore
 .chezmoitemplates/**
+app-state/**
 manifests/**
 scripts/**
 generated/**

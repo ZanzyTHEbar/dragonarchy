@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Checkout ACL normalization and incumbent-source safety, without live targets."""
-import hashlib
 import importlib.util
 import json
 import os
@@ -9,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,9 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('remote_sync', ROOT / 'scripts/lib/remote-sync.py')
 remote = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(remote)
-from source_render import materialize
-from review_bundle import evidence, verify_bundle
-from sync_manifest import plan
+from sync_manifest import bundle_paths, capture_bundle_inventory, plan
 
 
 def acl(group=7):
@@ -39,48 +37,53 @@ class CheckoutACLTest(unittest.TestCase):
         self.repo = self.root / 'repo'
         manifests = self.repo / 'infra/chezmoi/manifests'
         manifests.mkdir(parents=True)
-        (self.repo / 'scripts/lib').mkdir(parents=True)
-        shutil.copytree(ROOT / 'infra/chezmoi/bin', self.repo / 'infra/chezmoi/bin',
-                        copy_function=shutil.copy)
-        shutil.copy(ROOT / 'scripts/lib/target-tuple.py', self.repo / 'scripts/lib')
-        shutil.copytree(ROOT / 'infra/chezmoi/lib', self.repo / 'infra/chezmoi/lib',
-                        copy_function=shutil.copy, ignore=shutil.ignore_patterns('__pycache__'))
+        scripts = self.repo / 'scripts/lib'
+        scripts.mkdir(parents=True)
         self.payload = self.repo / 'packages/fixture/tree'
         self.payload.mkdir(parents=True)
+        # Leaf creation beneath default ACLs models a checkout on a shared tree.
+        for directory in (self.payload, manifests, scripts):
+            os.setxattr(directory, 'system.posix_acl_access', acl())
+            os.setxattr(directory, 'system.posix_acl_default', acl())
+        shutil.copytree(ROOT / 'infra/chezmoi/bin', self.repo / 'infra/chezmoi/bin',
+                        copy_function=shutil.copy)
+        shutil.copy(ROOT / 'scripts/lib/target-tuple.py', scripts)
+        shutil.copytree(ROOT / 'infra/chezmoi/lib', self.repo / 'infra/chezmoi/lib',
+                        copy_function=shutil.copy, ignore=shutil.ignore_patterns('__pycache__'))
         self.file = self.payload / 'settings'
         self.file.write_text('tracked checkout content\n')
         for name in ('git-ssh', 'session-zsh'):
             (manifests / (name + '.manifest')).touch()
+        shutil.copy2(ROOT / 'infra/chezmoi/manifests/app-opencode-disabled.manifest', manifests)
+        shutil.copytree(ROOT / 'infra/chezmoi/app-state', manifests.parent / 'app-state')
         (manifests / 'devtools-core.manifest').write_text(
             'required|packages/fixture/tree|dot_config/fixture\n')
         self.selection = {'inventory_hostname': 'fixture', 'host_desktop_stack': 'none',
-                          'host_capabilities': [], 'host_zoom_external': False}
-        (self.repo / remote.SNAPSHOT).write_text(json.dumps(self.selection))
-        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
-        tracked = ('packages/fixture/tree/settings', 'infra/chezmoi/manifests/devtools-core.manifest',
-                   'scripts/lib/target-tuple.py')
-        subprocess.run(['git', '-C', str(self.repo), 'add', *tracked],
-                       check=True)
-        for directory in (self.payload, manifests, self.repo / 'scripts/lib'):
-            os.setxattr(directory, 'system.posix_acl_access', acl())
-            os.setxattr(directory, 'system.posix_acl_default', acl())
-        for path in tracked:
-            (self.repo / path).unlink()
-        subprocess.run(['git', '-C', str(self.repo), 'checkout', '--', *tracked], check=True)
+                          'host_capabilities': [], 'host_zoom_external': False,
+                          'host_config_opt_ins': [], 'package_config_selection': []}
         self.assertIn('system.posix_acl_access', os.listxattr(self.file))
+        self.assertIn('system.posix_acl_access', os.listxattr(scripts / 'target-tuple.py'))
         self.assertIn('system.posix_acl_default', os.listxattr(self.payload))
 
     def sync(self, source):
         return subprocess.run(['bash', str(self.repo / 'infra/chezmoi/bin/chezmoi-sync'),
                                '--host', 'fixture', '--source-dir', str(source)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True,
+                              env={**os.environ, 'INVENTORY_JSON': json.dumps(self.selection)})
 
     def bundle(self, name):
         dest = self.root / name
-        remote.build_bundle(self.repo, dest, 'fixture', reviewed_selection=self.selection)
+        inventory = self.root / 'fixture.yml'
+        response = subprocess.CompletedProcess([], 0, stdout=json.dumps(self.selection))
+        with patch.object(remote.subprocess, 'run', return_value=response) as lookup:
+            remote.build_bundle(self.repo, dest, 'fixture', inventory)
+            lookup.assert_called_once()
+            self.assertEqual(lookup.call_args.args[0],
+                             ['ansible-inventory', '-i', str(inventory), '--host', 'fixture'])
+            self.assertNotIn('INVENTORY_JSON', lookup.call_args.kwargs['env'])
         return dest
 
-    def test_checkout_acl_normalized_in_sync_bundle_and_render(self):
+    def test_checkout_acl_normalized_in_sync_and_extracted_bundle(self):
         source = self.root / 'managed'
         for _ in range(2):
             result = self.sync(source)
@@ -94,20 +97,44 @@ class CheckoutACLTest(unittest.TestCase):
         self.assertEqual(os.listxattr(bundle / 'packages/fixture/tree'), [])
         self.assertEqual(os.listxattr(bundle / 'infra/chezmoi/manifests/devtools-core.manifest'), [])
         self.assertEqual(os.listxattr(bundle / 'scripts/lib/target-tuple.py'), [])
-        self.assertEqual(evidence(self.repo, 'fixture', self.selection, self.root / 'review-source'),
-                         evidence(bundle, 'fixture', self.selection, self.root / 'review-source'))
-        envelope = self.root / 'render'
-        envelope.mkdir()
-        entries, _ = plan(self.repo, [self.repo / 'infra/chezmoi/manifests/devtools-core.manifest'],
-                          'fixture', envelope / 'source')
-        fd = os.open(envelope, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            materialize(fd, entries)
-        finally:
-            os.close(fd)
-        rendered = envelope / 'source/dot_config/fixture/settings'
-        self.assertEqual(rendered.read_bytes(), self.file.read_bytes())
-        self.assertEqual(os.listxattr(rendered), [])
+        self.assertEqual(json.loads((bundle / remote.SNAPSHOT).read_text()), self.selection)
+        archive = self.root / 'payload.tar'
+        remote.create_archive(bundle, archive)
+        with tarfile.open(archive) as payload:
+            names = set(payload.getnames())
+            self.assertEqual({name for name in names if name.startswith(
+                ('infra/chezmoi/lib/', 'infra/chezmoi/bin/', 'scripts/lib/'))}, {
+                    'infra/chezmoi/bin/chezmoi-sync', 'infra/chezmoi/lib/guarded_apply.py',
+                    'infra/chezmoi/lib/fastfetch_publish.py',
+                    'infra/chezmoi/lib/host_selection.py', 'infra/chezmoi/lib/sync_engine.py',
+                    'infra/chezmoi/lib/sync_manifest.py', 'scripts/lib/target-tuple.py',
+                })
+            payload.extractall(self.root / 'extracted', filter='tar')
+        extracted = self.root / 'extracted'
+        transported = self.root / 'transported'
+        result = subprocess.run(['bash', str(extracted / 'infra/chezmoi/bin/chezmoi-sync'),
+                                 '--host', 'fixture', '--source-dir', str(transported),
+                                 '--print-apply-generation'],
+                                capture_output=True, text=True, env={**os.environ, 'INVENTORY_JSON': '{}'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r'\Av1:[0-9a-f]{64}\n\Z')
+        transported_output = transported / 'dot_config/fixture/settings'
+        self.assertEqual(transported_output.read_bytes(), output.read_bytes())
+        self.assertEqual(os.listxattr(transported_output), [])
+        result = subprocess.run([sys.executable, '-B', str(extracted / 'infra/chezmoi/lib/guarded_apply.py'),
+                                 '--help'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--source-generation', result.stdout)
+
+    def test_removed_review_receipt_is_an_unknown_bundle_artifact(self):
+        from host_selection import manifest_paths
+
+        bundle = self.bundle('bundle')
+        manifests = manifest_paths(self.repo, self.selection)
+        entries, _ = plan(self.repo, manifests, 'fixture', self.root / 'planned')
+        (bundle / 'infra/chezmoi/review-bundle.json').touch()
+        with self.assertRaisesRegex(ValueError, 'Unknown bundle artifact'):
+            capture_bundle_inventory(bundle, bundle_paths(self.repo, manifests, entries))
 
     def test_other_checkout_xattrs_refused_before_sync_staging_and_bundle(self):
         for index, path in enumerate((self.file, self.payload)):
@@ -120,16 +147,6 @@ class CheckoutACLTest(unittest.TestCase):
                 self.assertFalse(Path(str(source) + '.chezmoi-sync-state').exists())
                 with self.assertRaisesRegex(ValueError, 'Unsupported checkout ACL/xattrs'):
                     self.bundle(f'bad-bundle-{index}')
-                render = self.root / f'bad-render-{index}'
-                render.mkdir()
-                entries, _ = plan(self.repo, [self.repo / 'infra/chezmoi/manifests/devtools-core.manifest'],
-                                  'fixture', render / 'source')
-                fd = os.open(render, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    with self.assertRaisesRegex(ValueError, 'Unsupported checkout ACL/xattrs'):
-                        materialize(fd, entries)
-                finally:
-                    os.close(fd)
                 os.removexattr(path, 'user.unsupported')
 
     def test_incumbent_personal_acl_is_preserved_and_blocks_sync(self):
@@ -171,9 +188,7 @@ class CheckoutACLTest(unittest.TestCase):
 
 
 class CheckoutFleetACLTest(unittest.TestCase):
-    def test_four_inventory_selections_offline(self):
-        from host_selection import manifest_paths, selection_from_data
-
+    def test_inventory_selections_offline(self):
         inventory = ROOT / 'infra/ansible/inventory/hosts.yml'
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -193,7 +208,7 @@ class CheckoutFleetACLTest(unittest.TestCase):
                                                                 path.read_bytes())
                 return result
 
-            for host in ('firedragon', 'microdragon', 'opencode-runtime', 'ubuntu-mobile-dev'):
+            for host in ('firedragon', 'microdragon', 'ubuntu-mobile-dev', 'dev-vm'):
                 with self.subTest(host=host):
                     local = root / (host + '-local')
                     env = {key: value for key, value in os.environ.items() if key != 'INVENTORY_JSON'}
@@ -210,25 +225,8 @@ class CheckoutFleetACLTest(unittest.TestCase):
                                              '--host', host, '--source-dir', str(transported)],
                                             env=env, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    selection = selection_from_data(inventory_data['_meta']['hostvars'][host], host)
-                    render = root / (host + '-render')
-                    render.mkdir()
-                    entries, _ = plan(ROOT, manifest_paths(ROOT, selection), host, render / 'source')
-                    fd = os.open(render, os.O_RDONLY | os.O_DIRECTORY)
-                    try:
-                        materialize(fd, entries)
-                    finally:
-                        os.close(fd)
-                    expected = snapshot(local)
-                    self.assertEqual(expected, snapshot(transported))
-                    self.assertEqual(expected, snapshot(render / 'source'))
-                    reviewed = root / (host + '-reviewed')
-                    remote.build_review_bundle(ROOT, str(reviewed), host, full_inventory)
-                    self.assertTrue((reviewed / 'infra/chezmoi/review-bundle.json').is_file())
-                    verify_bundle(reviewed, host, selection, root / 'review-source',
-                                  hashlib.sha256(full_inventory.read_bytes()).hexdigest())
-                    print(f'{host}: local sync, bundle sync, render and reviewed bundle match',
-                          flush=True)
+                    self.assertEqual(snapshot(local), snapshot(transported))
+                    print(f'{host}: local sync and bundle sync match', flush=True)
 
 
 if __name__ == '__main__':

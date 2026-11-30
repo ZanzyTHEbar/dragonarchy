@@ -9,7 +9,7 @@ setup() {
   export WAYLAND_DISPLAY=fixture-wayland
   export MENU_CSS="$BATS_TEST_TMPDIR/menu.css"
   export PATH="$BATS_TEST_TMPDIR/bin"
-  unset DRAGON_TUI_ONLY
+  unset DRAGON_TUI_ONLY HYPRLAND_INSTANCE_SIGNATURE DRAGON_POWER_MENU_COMPOSITOR
   /bin/mkdir -p "$PATH" "$HOME"
   /bin/mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/wlogout"
   printf '[]\n' >"$XDG_CONFIG_HOME/wlogout/layout"
@@ -86,7 +86,6 @@ EOF
 
 @test "power actions dispatch session-safe commands and gate hibernation" {
   mock_menu systemctl
-  mock_menu uwsm
   /bin/cat >"$PATH/busctl" <<'EOF'
 #!/bin/bash
 printf '%s\n' "${HIBERNATE_SUPPORT:-s \"no\"}"
@@ -103,9 +102,8 @@ EOF
     fi
   done
   run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu" --action logout
-  [ "$status" -eq 0 ]
-  [ "${lines[0]}" = uwsm ]
-  [ "${lines[1]}" = stop ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'verified Hyprland session'* ]]
   run /usr/bin/python3 "$REPO_ROOT/scripts/theme-manager/power-menu" --action hibernate
   [ "$status" -eq 1 ]
   [[ "$output" == *'Hibernate unavailable'* ]]
@@ -153,7 +151,7 @@ EOF
   [ "$(/bin/cat "$HOME/personal-hypr/hyprlock.conf")" = 'source = ~/.config/current/theme/hyprlock.conf' ]
 }
 
-@test "shared manifests provision wlogout and retain session-safe actions" {
+@test "shared manifests provision wlogout only and retain session-safe actions" {
   run /usr/bin/python3 - "$REPO_ROOT" <<'PY'
 import json
 import sys
@@ -171,11 +169,16 @@ assert all(b["text"] for b in buttons)
 manifest = (root / "infra/chezmoi/manifests/session-core.manifest").read_text()
 for name in ("layout", "style.css", "icons"):
     assert f"required|packages/wlogout/.config/wlogout/{name}|dot_config/wlogout/{name}" in manifest.splitlines()
+shell_manifest = (root / "infra/chezmoi/manifests/session-shell.manifest").read_text()
+assert [entry for entry in shell_manifest.splitlines() if "wleave" in entry] == ["exclude||dot_config/wleave"]
 deps = tomllib.loads((root / "scripts/install/deps.manifest.toml").read_text())
 assert "wlogout" in deps["platforms"]["arch"]["script"]["hyprland_session"]["packages"]
 assert "wlogout" in deps["platforms"]["debian"]["apt"]["hyprland_session"]["packages"]
+assert "wlogout" in deps["platforms"]["arch"]["pacman"]["hyprland_base"]["packages"]
+assert "wleave-git" not in deps["platforms"]["arch"]["paru"]["hyprland_aur"]["packages"]
 keybinds = (root / "packages/hyprland/.config/hypr/lua/bindings.lua").read_text()
 assert 'hl.bind("CTRL ALT + DELETE", d.exec_cmd(\'"$HOME/.local/bin/power-menu"\'), { description = "Power menu" })' in keybinds.splitlines()
+assert 'hl.bind("SUPER CTRL ALT + M", d.exit(), { description = "Exit session" })' in keybinds.splitlines()
 PY
   [ "$status" -eq 0 ]
 }

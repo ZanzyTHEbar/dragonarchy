@@ -335,7 +335,7 @@ It performs none of these actions:
 
 These are explicit remaining adoption/backup/recovery requirements, not a claim
 of safe cutover or permission to perform them. Clean-home, Stow-seeded,
-repeat-convergence, recovery and final four-host native qualification remain
+repeat-convergence, recovery and final incumbent fleet native qualification remain
 open; legacy migrations and dispatch must not be removed on this report alone.
 
 ## Runtime-owned exclusions

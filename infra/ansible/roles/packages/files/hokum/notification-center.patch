@@ -616,7 +616,7 @@
                           saved to config.kdl like the settings window's switch
      --json               print {\"dnd\":true} instead
      --watch              keep printing it whenever it changes (for bars)
-+  hokum notifications status|watch|toggle|dnd [on|off|toggle]|reload
++  hokum notifications status|watch|toggle|dnd [on|off|toggle]
 +                         Dragonarchy notification integration; does not activate a daemon
    hokum update           check for a new build on this build's channel now
      --install            and install it, as clicking the update card does
@@ -1053,7 +1053,7 @@
  fn stamp(p: &PathBuf) -> Option<SystemTime> {
 --- /dev/null
 +++ b/src/notifications.rs
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,249 @@
 +//! Fixed Dragonarchy bar/control API. Only aggregate state crosses the bus.
 +//! Calls address the current unique notification owner without D-Bus activation.
 +
@@ -1122,12 +1122,7 @@
 +        let message = message?;
 +        let header = message.header();
 +        if header.message_type() != Type::Signal { continue; }
-+        if header.sender().is_some_and(|s| s.as_str() == "org.freedesktop.DBus")
-+            && header.interface().is_some_and(|i| i.as_str() == "org.freedesktop.DBus")
-+            && header.member().is_some_and(|m| m.as_str() == "NameOwnerChanged")
-+        {
-+            let (name, _, _): (String, String, String) = message.body().deserialize()?;
-+            if name != NAME { continue; }
++        if owner_change(&message)?.is_some() {
 +            // Resolve now, not from an obsolete queued owner-change payload.
 +            (unique, last) = sample()?;
 +            print(last)?;
@@ -1149,15 +1144,100 @@
 +    Err("session bus stream ended".into())
 +}
 +
++fn owner_change(message: &zbus::Message) -> zbus::Result<Option<(String, String)>> {
++    let header = message.header();
++    if header.message_type() != Type::Signal
++        || !header.sender().is_some_and(|s| s.as_str() == "org.freedesktop.DBus")
++        || !header.interface().is_some_and(|i| i.as_str() == "org.freedesktop.DBus")
++        || !header.member().is_some_and(|m| m.as_str() == "NameOwnerChanged")
++    {
++        return Ok(None);
++    }
++    let (name, old, new): (String, String, String) = message.body().deserialize()?;
++    Ok((name == NAME).then_some((old, new)))
++}
++
++fn owned_control(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
++    let [operation, pid, child_fd, compositor_fd] = args else {
++        return Err("expected PID and inherited child/compositor pidfds".into());
++    };
++    let pid: u32 = pid.parse()?;
++    let child_fd: libc::c_int = child_fd.parse()?;
++    let compositor_fd: libc::c_int = compositor_fd.parse()?;
++    if pid <= 1 || child_fd <= 2 || compositor_fd <= 2 || child_fd == compositor_fd {
++        return Err("invalid Hokum process binding".into());
++    }
++    let conn = Connection::session()?;
++    let dbus = DBusProxy::new(&conn)?;
++    let mut watch = None;
++    if operation == "watch-owned" {
++        watch = Some(MessageIterator::from(&conn));
++        dbus.add_match_rule(MatchRule::builder().msg_type(Type::Signal)
++            .sender("org.freedesktop.DBus")?.interface("org.freedesktop.DBus")?
++            .member("NameOwnerChanged")?.add_arg(NAME)?.build())?;
++    }
++    while !dbus.name_has_owner(BusName::try_from(NAME)?)? {
++        let Some(messages) = &mut watch else { return Ok(false) };
++        loop {
++            let message = messages.next().ok_or("Hokum session bus disconnected")??;
++            if owner_change(&message)?.is_some() { break; }
++        }
++    }
++    let unique = dbus.get_name_owner(BusName::try_from(NAME)?)?;
++    if dbus.get_connection_unix_process_id(BusName::try_from(unique.as_str())?)? != pid {
++        return Err("notification owner is not the admitted Hokum process".into());
++    }
++    let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{child_fd}"))?;
++    if !info.lines().any(|line| line.strip_prefix("Pid:").is_some_and(|value| value.trim().parse() == Ok(pid))) {
++        return Err("Hokum pidfd no longer names the admitted process".into());
++    }
++    let mut pins = [child_fd, compositor_fd].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
++    // SAFETY: `pins` is a writable array of two initialized pollfd records.
++    if unsafe { libc::poll(pins.as_mut_ptr(), pins.len() as libc::nfds_t, 0) } != 0 {
++        return Err("Hokum process or compositor liveness was lost".into());
++    }
++    if operation == "reload-owned" {
++        // One connection pins the bus generation, and the unique destination
++        // cannot activate or redirect Reload if the admitted daemon exits.
++        let _: () = conn.call_method(Some(unique.as_str()), PATH, Some(IFACE), "Reload", &())?
++            .body().deserialize()?;
++    }
++    if let Some(messages) = watch {
++        let mut out = std::io::stdout().lock();
++        out.write_all(b"ready\n")?;
++        out.flush()?;
++        for message in messages {
++            if owner_change(&message?)?.is_some_and(|(old, new)| old == unique.as_str() && old != new) {
++                return Err("Hokum lost the notification name".into());
++            }
++        }
++        return Err("Hokum session bus disconnected".into());
++    }
++    Ok(true)
++}
++
 +pub fn control(args: &[String]) -> i32 {
 +    let operation = args.first().map(String::as_str).unwrap_or("");
++    if matches!(operation, "check-owned" | "reload-owned" | "watch-owned") {
++        return match owned_control(args) {
++            Ok(true) => 0,
++            Ok(false) => 3,
++            Err(error) => {
++                eprintln!("dragon-notifications: {error}");
++                if operation == "reload-owned" {
++                    eprintln!("dragon-notifications: reload was not acknowledged; inspect state before retrying");
++                }
++                1
++            }
++        };
++    }
 +    let valid = match operation {
-+        "status" | "watch" | "toggle" | "reload" => args.len() == 1,
++        "status" | "watch" | "toggle" => args.len() == 1,
 +        "dnd" => args.len() == 1 || (args.len() == 2 && matches!(args[1].as_str(), "on" | "off" | "toggle")),
 +        _ => false,
 +    };
 +    if !valid {
-+        eprintln!("usage: dragon-notifications status|watch|toggle|dnd [on|off|toggle]|reload");
++        eprintln!("usage: hokum notifications status|watch|toggle|dnd [on|off|toggle]");
 +        return 2;
 +    }
 +    // Retry only failed subscriptions or snapshots; a healthy watch remains
@@ -1198,10 +1278,6 @@
 +                let _: bool = conn.call_method(Some(unique.as_str()), PATH, Some(IFACE), "ToggleCenter", &(token,))?
 +                    .body().deserialize()?;
 +            }
-+            "reload" => {
-+                let _: () = conn.call_method(Some(unique.as_str()), PATH, Some(IFACE), "Reload", &())?
-+                    .body().deserialize()?;
-+            }
 +            "dnd" => {
 +                if let Some(want) = args.get(1) {
 +                    let on = match want.as_str() { "on" => true, "off" => false, _ => !before.3 };
@@ -1220,6 +1296,9 @@
 +        Err(error) => {
 +            if matches!(operation, "status" | "watch" | "dnd") { let _ = print(None); }
 +            eprintln!("dragon-notifications: {error}");
++            if operation == "toggle" || (operation == "dnd" && args.len() == 2) {
++                eprintln!("dragon-notifications: a requested change may have taken effect; inspect state before retrying");
++            }
 +            1
 +        }
 +    }
@@ -1872,15 +1951,6 @@
 -            Err(error) => Err(self.edit_failure(format!("do-not-disturb saved, but apply failed: {error}"))),
 +            Err(error) => Err(self.edit_failure(format!("do-not-disturb saved, but apply was not acknowledged: {error}"))),
          }
---- a/src/notifications.rs
-+++ b/src/notifications.rs
-@@ -166,3 +166,6 @@
-             if matches!(operation, "status" | "watch" | "dnd") { let _ = print(None); }
-             eprintln!("dragon-notifications: {error}");
-+            if matches!(operation, "toggle" | "reload") || (operation == "dnd" && args.len() == 2) {
-+                eprintln!("dragon-notifications: a requested change may have taken effect; inspect state before retrying");
-+            }
-             1
 --- a/src/bus.rs
 +++ b/src/bus.rs
 @@ -480,3 +480,6 @@

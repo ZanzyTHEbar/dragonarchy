@@ -7,7 +7,6 @@ required|scripts/hardware/thermal-profile-cycle|dot_local/bin/thermal-profile-cy
 # Shared journal implementation; the battery policy itself remains capability-gated.
 required|scripts/hardware/power-saving-mode|dot_local/bin/power-saving-mode
 exclude||dot_config/kitty/font.conf
-exclude||dot_config/alacritty/font.toml
 required|scripts/utilities/web-apps|dot_local/bin/web-apps
 # Desktop-only static preferences and launchers; never copy the applications root
 # (it also contains mutable Zoom state and unrelated hidden launchers).
@@ -75,33 +74,32 @@ required|packages/hyprland/.config/elephant/clipboard.toml|dot_config/dragon/ele
 required|packages/hardware/.config/systemd/user/elephant.service|dot_config/systemd/user/elephant.service
 required|packages/hyprland/.config/systemd/user/walker.service|dot_config/systemd/user/walker.service
 required|packages/hyprland/.local/bin/dragon-desktop-session|dot_local/bin/dragon-desktop-session
-required|packages/hyprland/.config/systemd/user/dragon-desktop-restart.service|dot_config/systemd/user/dragon-desktop-restart.service
-required|packages/hyprland/.config/systemd/user/dragon-fcitx5.service|dot_config/systemd/user/dragon-fcitx5.service
-required|packages/hyprland/.config/systemd/user/dragon-swayosd.service|dot_config/systemd/user/dragon-swayosd.service
-required|packages/hyprland/.config/systemd/user/dragon-network-applet.service|dot_config/systemd/user/dragon-network-applet.service
-required|packages/hyprland/.config/systemd/user/dragon-udiskie.service|dot_config/systemd/user/dragon-udiskie.service
+required|packages/hyprland/.local/bin/dragon-session-outputs|dot_local/bin/dragon-session-outputs
+# Applets are compositor-bound. Do not deliver fixed units or take over existing targets.
+exclude||dot_config/systemd/user/dragon-fcitx5.service
+exclude||dot_config/systemd/user/dragon-swayosd.service
+exclude||dot_config/systemd/user/dragon-network-applet.service
+exclude||dot_config/systemd/user/dragon-udiskie.service
 required|packages/hyprland/.local/bin/dragon-wob|dot_local/bin/dragon-wob
-required|packages/hyprland/.config/systemd/user/dragon-wob.service|dot_config/systemd/user/dragon-wob.service
-required|packages/hyprland/.config/systemd/user/workspace-indicator.service|dot_config/systemd/user/workspace-indicator.service
+# Refuse rather than take over a pre-existing fixed owner.
+exclude||dot_config/systemd/user/dragon-wob.service
 required|scripts/utilities/moonlight-media|dot_local/bin/moonlight-media
-# Native WOB preferences remain personal; its FIFO lives only in XDG_RUNTIME_DIR.
+# Native WOB preferences remain personal; the compositor owner supplies stdin.
 exclude||dot_config/wob/wob.ini
 required|scripts/theme-manager/dynamic-monitors|dot_local/bin/dynamic-monitors
-required|packages/hardware/.config/systemd/user/dynamic-monitors.service|dot_config/systemd/user/dynamic-monitors.service
-optional|hosts/__HOST__/dotfiles/.config/systemd/user/dynamic-monitors.service.d/power.conf|dot_config/systemd/user/dynamic-monitors.service.d/power.conf
 optional|hosts/__HOST__/dotfiles/.config/hypr/hypridle.conf|dot_config/dragon/hypridle-host.conf
 exclude||dot_config/hypr/monitor-runtime.lua
 exclude||dot_config/dynamic-monitors/internal-refresh-rate
-required|packages/hyprland/.local/bin/dragon-clipboard-session|dot_local/bin/dragon-clipboard-session
-required|packages/hyprland/.config/systemd/user/clipse-text.service|dot_config/systemd/user/clipse-text.service
-required|packages/hyprland/.config/systemd/user/clipse-image.service|dot_config/systemd/user/clipse-image.service
-required|packages/hyprland/.config/systemd/user/wl-clip-persist.service|dot_config/systemd/user/wl-clip-persist.service
+# Managed clipboard is compositor-bound; fixed Stow units are not delivered or removed from the target.
+required|packages/hyprland/.local/libexec/dragon/clipboard-session|dot_local/bin/dragon-clipboard-session
+exclude||dot_config/systemd/user/clipse-text.service
+exclude||dot_config/systemd/user/clipse-image.service
+exclude||dot_config/systemd/user/wl-clip-persist.service
 required|scripts/utilities/launch-clipse.sh|dot_local/bin/launch-clipse.sh
-required|scripts/walker/restart-walker.sh|dot_local/bin/walker-restart
-required|scripts/theme-manager/restart-walker-elephant|dot_local/bin/restart-walker-elephant
 required|scripts/utilities/clipboard-menu|dot_local/bin/clipboard-menu
 exclude||dot_config/waybar-hosts
 # Static inputs only; generated snapshots and user preferences live elsewhere.
+# Keep palette assets used by existing external theme consumers.
 required|packages/themes/.config/themes|dot_config/dragon/theme-inputs
 required|packages/hyprland/.config/theme-manager/wallpaper.conf|dot_config/dragon/wallpaper.defaults.conf
 required|packages/hyprland/.config/btop/btop.conf|dot_config/dragon/btop.defaults.conf
@@ -121,10 +119,8 @@ required|packages/theme-runtime/.local/bin/theme-set|dot_local/bin/theme-set
 required|packages/theme-runtime/.local/bin/theme-undo|dot_local/bin/theme-undo
 required|scripts/theme-manager/lib/live.py|dot_local/libexec/dragon/theme-manager/lib/live.py
 required|scripts/theme-manager/lib/wallpaper-utils.sh|dot_local/libexec/dragon/theme-manager/lib/wallpaper-utils.sh
-required|scripts/theme-manager/wallpaper-run|dot_local/libexec/dragon/theme-manager/wallpaper-run
 required|scripts/theme-manager/wallpaper-apply|dot_local/libexec/dragon/theme-manager/wallpaper-apply
 required|scripts/theme-manager/wayle-theme-apply|dot_local/libexec/dragon/theme-manager/wayle-theme-apply
-required|packages/hyprland/.config/systemd/user/dragon-wallpaper.service|dot_config/systemd/user/dragon-wallpaper.service
 required|scripts/theme-manager/theme-apply|dot_local/bin/theme-apply
 required|scripts/theme-manager/theme-preview|dot_local/bin/theme-preview
 required|scripts/theme-manager/theme-preview-revert|dot_local/bin/theme-preview-revert
@@ -156,18 +152,19 @@ required|scripts/theme-manager/generate-pleamar-themes|dot_local/libexec/dragon/
 required|packages/quiet-orbit/.config/quiet-orbit/orbit.plm|dot_config/quiet-orbit/orbit.plm
 required|packages/quiet-orbit/.config/quiet-orbit/orbit.luau|dot_config/quiet-orbit/orbit.luau
 exclude||dot_config/quiet-orbit/palette.plm
-required|packages/quiet-orbit/.config/systemd/user/dragon-quiet-orbit.service|dot_config/systemd/user/dragon-quiet-orbit.service
-required|packages/quiet-orbit/.local/bin/dragon-orbit-session|dot_local/bin/dragon-orbit-session
 required|packages/quiet-orbit/.local/bin/dragon-orbit-action|dot_local/bin/dragon-orbit-action
 required|packages/quiet-orbit/.local/bin/dragon-orbit-status|dot_local/bin/dragon-orbit-status
 required|packages/quiet-orbit/.local/bin/dragon-orbit|dot_local/bin/dragon-orbit
 required|scripts/theme-manager/lib/theme-utils.sh|dot_local/libexec/dragon/theme-manager/lib/theme-utils.sh
 # Retained power/idle commands: installed payloads, not checkout links.
-required|scripts/theme-manager/toggle-idle|dot_local/bin/toggle-idle
-required|scripts/theme-manager/idle-status|dot_local/bin/idle-status
+required|packages/theme-runtime/.local/bin/toggle-idle|dot_local/bin/toggle-idle
+required|packages/theme-runtime/.local/bin/idle-status|dot_local/bin/idle-status
 required|scripts/theme-manager/power-menu|dot_local/bin/power-menu
-required|packages/hyprland/.config/systemd/user/hypridle.service|dot_config/systemd/user/hypridle.service
-required|packages/hyprland/.config/systemd/user/polkit-agent.service|dot_config/systemd/user/polkit-agent.service
+# A residual fixed idle unit is a cutover concern, not a managed worker.
+exclude||dot_config/systemd/user/hypridle.service
+# Legacy fixed agent/drop-ins are neither installed nor removed by managed sync.
+exclude||dot_config/systemd/user/polkit-agent.service
+exclude||dot_config/systemd/user/polkit-agent.service.d
 required|packages/wlogout/.config/wlogout/layout|dot_config/wlogout/layout
 required|packages/wlogout/.config/wlogout/style.css|dot_config/wlogout/style.css
 required|packages/wlogout/.config/wlogout/icons|dot_config/wlogout/icons

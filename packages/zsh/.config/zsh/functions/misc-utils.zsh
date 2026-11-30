@@ -57,7 +57,9 @@ showcalendarcw() {
     done
 }
 
+if (( $+functions[dragon_opencode_enabled] )) && dragon_opencode_enabled; then
 ops() {
+  dragon_opencode_enabled || return 1
   setopt localoptions pipefail
   if ! command -v opencode &> /dev/null; then
     print -u2 $'\e[31m✗ Error: opencode command not found\e[0m'
@@ -149,6 +151,7 @@ Request: $request"
     printf '%s' "$script"
   fi
 }
+fi
 
 dotview() {
   emulate -L zsh

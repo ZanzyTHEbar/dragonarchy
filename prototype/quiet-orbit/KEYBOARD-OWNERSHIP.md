@@ -2,8 +2,8 @@
 
 This is a **design and blocker**, not an implemented Pleamar API, patch, or
 native acceptance result. It concerns the unselected seven-patch Pleamar
-v0.4.31 source at upstream `f2689bb76906ba3e0b8f279fd196640a0cf9b600`, in
-`/mnt/common/quiet-orbit-build.smAv26Rk/popup-order.FSRd24Lu/fresh/pleamar-f2689bb76906ba3e0b8f279fd196640a0cf9b600`.
+v0.4.31 source at upstream `f2689bb76906ba3e0b8f279fd196640a0cf9b600` with
+the [seven repository patches](patches/) applied.
 Paths and line numbers below refer to that source. The retained outcomes are
 keyboard-accessible desktop actions and the Waybar session, idle, audio,
 keyboard and Bluetooth actions, not simply a new visible status. Quiet Orbit

@@ -23,18 +23,8 @@ Sets default audio devices:
 
 ## Installation
 
-These configs are automatically installed during dragon host setup:
-
-```bash
-cd ~/dotfiles
-./install.sh --host dragon
-```
-
-The setup script:
-1. Detects if Audient iD22 is connected
-2. Copies configs to `~/.config/pipewire/pipewire.conf.d/`
-3. Restarts PipeWire services
-4. Verifies proxy creation and routing
+These payloads are archived. Neither installer deploys them. For a different
+host, review the device names before adapting the files.
 
 ## Why Host-Specific?
 
@@ -51,21 +41,11 @@ Making this host-specific ensures:
 
 If you want to use the Audient iD22 on another host (e.g., firedragon laptop when docked):
 
-### Option 1: Manual Temporary Setup
+### Manual Temporary Setup
 ```bash
 # Copy configs when iD22 is connected
-cp ~/dotfiles/hosts/dragon/pipewire/*.conf ~/.config/pipewire/pipewire.conf.d/
+cp ~/dotfiles/hosts/legacy/dragon/pipewire/*.conf ~/.config/pipewire/pipewire.conf.d/
 systemctl --user restart pipewire
-```
-
-### Option 2: Create Conditional Setup
-Add to that host's `setup.sh`:
-```bash
-# Only setup if iD22 is connected
-if pactl list cards | grep -q "Audient_iD22"; then
-    log_info "Audient iD22 detected, configuring audio..."
-    # Copy configs
-fi
 ```
 
 ## Adapting for Different Interfaces
@@ -84,10 +64,7 @@ To use a different audio interface on this host:
 3. **Edit `90-audient-defaults.conf`**:
    - Update sink/source names
 
-4. **Re-run setup**:
-   ```bash
-   cd ~/dotfiles/hosts/dragon && ./setup.sh --reset
-   ```
+4. Apply the reviewed files through that host's user configuration owner.
 
 ## Technical Details
 
@@ -104,7 +81,4 @@ Applications → audient-stereo-proxy → Loopback Module → iD22 FL/FR → Spe
 
 ## Related Documentation
 
-- **Main Audio Guide**: [`../../docs/AUDIO_CONFIGURATION.md`](../../docs/AUDIO_CONFIGURATION.md)
-- **Dragon Setup Script**: [`../setup.sh`](../setup.sh)
-- **Audio Setup Utility**: [`../../scripts/utilities/audio-setup.sh`](../../scripts/utilities/audio-setup.sh)
-
+- **Main Audio Guide**: [Audio Configuration Guide](../../../../docs/AUDIO_CONFIGURATION.md)

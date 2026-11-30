@@ -1,0 +1,2 @@
+# mode|source|dest
+required|packages/typora/.config/themes/ia_typora.css|dot_config/Typora/themes/ia_typora.css

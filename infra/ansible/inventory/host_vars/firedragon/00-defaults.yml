@@ -28,9 +28,9 @@ host_capabilities:
   - acpi_call
   - amd_microcode
   - amd_gpu_tools
+  - plymouth
 host_profile_packages:
   - core_cli
-  - dev
   - hyprland_session
 legacy_host_directory: hosts/firedragon
 

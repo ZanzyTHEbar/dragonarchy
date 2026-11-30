@@ -1,6 +1,10 @@
 # Debian Parity Matrix
 
-This document tracks Debian parity work against the Arch-first bundle model in
+**Historical evidence only.** Do not use the older bundle or installer
+instructions. See the [managed package contract](../architecture/package-manifest-contract.md)
+and [closure ledger](../architecture/managed-lifecycle.md).
+
+This document tracked Debian parity work against the Arch-first bundle model in
 `scripts/install/deps.manifest.toml`.
 
 ## Goal
@@ -81,11 +85,15 @@ When exact Debian packages do not exist, parity should prefer:
 ### `nemo_share`
 
 - Debian repo parity is achieved through `apt` with Samba usershare support.
-- Setup now provisions:
+- On unmanaged desktops, the legacy post-Stow usershare step requires explicit
+  `DOTFILES_SYSTEM_OWNER=legacy` and both `samba` and `nemo-share` installed
+  (provided by the `desktop_smb` bundle). It provisions:
   - `/var/lib/samba/usershares`
   - `sambashare` group membership
   - `smb.conf` usershare settings
   - `smbd.service` enablement
+- Managed desktops use the Ansible `samba_usershare` role only when their
+  resolved package groups include `nemo_share`.
 
 ### `hyprland_core`
 

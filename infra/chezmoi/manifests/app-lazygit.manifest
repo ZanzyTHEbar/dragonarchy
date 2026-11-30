@@ -1,0 +1,2 @@
+# mode|source|dest
+required|packages/lazygit/.config/config.yml|dot_config/lazygit/config.yml

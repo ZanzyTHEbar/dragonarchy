@@ -7,6 +7,3 @@ base_firewall_enabled: false
 base_pacman_multilib_enabled: "{{ host_platform_family == 'arch' and host_desktop_stack | default('none') != 'none' }}"
 base_polkit_admin_identities:
   - unix-group:wheel
-
-base_bootloader_helper_src: "{{ playbook_dir }}/../../../scripts/lib/bootloader.sh"
-base_bootloader_helper_path: /usr/local/libexec/dotfiles/bootloader.sh

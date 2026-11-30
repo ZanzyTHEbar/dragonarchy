@@ -109,14 +109,13 @@
 
 - name: Check retained service owners before native package postinst activation
   ansible.builtin.import_role:
-    name: desktop_services
+    name: system_services
     tasks_from: preflight
   when: >-
     'cups' in (resolved_package_list_pacman + resolved_package_list_apt) or
     'bluez' in (resolved_package_list_pacman + resolved_package_list_apt) or
     'bluetooth' in (host_capabilities | default([])) or
-    'docker' in (host_capabilities | default([])) or
-    (resolved_package_list_pacman + resolved_package_list_apt) | intersect(['docker', 'docker.io', 'docker-ce']) | length > 0
+    'docker' in (host_capabilities | default([]))
 
 - name: Check selected Samba ownership before native package postinst activation
   ansible.builtin.import_role:
@@ -240,6 +239,13 @@
 - name: Install pinned developer commands without provisioning user manager state
   ansible.builtin.import_tasks: dev.yml
   when: "'node-lts' in packages_pending_script or 'fnm' in packages_pending_script or 'dua-cli' in packages_pending_script"
+
+- name: Install the admitted guest Bun and operator-run Android SDK installer
+  ansible.builtin.import_tasks: dev-vm.yml
+  when: "'dev_vm_toolchain' in packages_manifest_resolved_groups"
+
+- name: Reconcile the admitted pinned developer VM tools
+  ansible.builtin.import_tasks: dev-vm-pinned-tools.yml
 
 - name: Install selected pinned native capture providers
   ansible.builtin.import_tasks: capture.yml

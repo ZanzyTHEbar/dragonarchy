@@ -43,9 +43,8 @@ proven compatible distribution of the two binaries and their Go plugins.
   quick shortcuts are replaced: this release's indexed list cannot assign a
   second key to the same index. This expresses direct result shortcuts; whether
   holding Alt reveals legacy-style labels and whether the bindings interact
-  correctly with every provider still require a real session. The actual release
-  config merge and GDK key-name checks are recorded in
-  `/tmp/opencode/walker-quick.2isefCQl/result.md`.
+  correctly with every provider still require a real session. Offline checks
+  covered the release config merge and GDK key names.
 - Menu entries use the existing Elephant menu files, not copies in this
   prototype. Their actions keep their existing shortcuts. `from_clipboard` is
   additionally exposed as `ctrl shift v` for the install-URL entry. This is a
@@ -103,8 +102,7 @@ session's runtime directory. It remains unchanged.
 The official lightweight tag resolves to commit
 `a515085fd39fae80acc086c8fbfd9b7771a9a11d`; fetched source bytes match the
 reported Git tree blob. GitHub reports the commit signature as valid, but that
-is not an independently verified signature or a selected fleet pin. Exact
-source, commands and limits: `/mnt/common/walker-source.p9VsBmnk/result.md`.
+is not an independently verified signature or a selected fleet pin.
 Actual connection/activation, no-service behavior, session environment,
 failures and visual focus still require a separately approved real private
 service/session boundary. No fetched source was executed.
@@ -177,12 +175,11 @@ backend/plugin bundle, dependencies, menu trust, clipboard state policy and
 environment **before** activation, with an ownership-safe duplicate/recovery
 contract; then qualify real plugin loading and user-session behavior only under
 separate approval. Release metadata, loader source and static config are not
-proof of ABI, activation, clipboard privacy or fleet readiness. Exact evidence:
-`/mnt/common/launcher-provider.45i68ZOC/result.md`.
+proof of ABI, activation, clipboard privacy or fleet readiness.
 
-The source-level session-owner design and the reason no executable wrapper can
-meet the duplicate-instance requirement are in [session-lifecycle.md](session-lifecycle.md).
-It is a blocked design, not an activation plan approved for deployment.
+The [historical session-owner design](session-lifecycle.md) records why a
+wrapper alone could not meet the duplicate-instance requirement. It is not a
+description of the current runtime or an activation plan.
 
 1. The legacy `[keys]`, `[list]`, `[search]`, `[activation_mode]`, `[events]`
    and `[builtins.*]` are not blindly copied: many are not fields in this
@@ -205,11 +202,10 @@ It is a blocked design, not an activation plan approved for deployment.
    the current style or layout, nor create or convert an XML layout. Establish
    safe ownership and handling of referenced assets before retiring the legacy
    writers. Never make the static manifest own runtime `walker/themes/current/`.
-3. Menus for theme selection, installation, preview and backgrounds still call
-   the live checkout helper family; installed `theme-set`/`theme-undo` are
-   offline-only and are not substitutes. The main menu's next-background and
-   Walker-restart actions are PATH-dependent. Resolve helper and live-refresh
-   ownership, service lifecycle, config reads and cutover/recovery together.
+3. Earlier menu experiments called checkout helpers. The managed Dragon menu
+   now calls installed actions: next-background goes through `dragon-cli
+   theme-bg-next`, and `launcher-check` reports on the pair without restarting
+   it. Native theme refresh and pair recovery remain unqualified.
 4. Validate actual releases, package and Go-plugin compatibility, all required
    providers and action semantics, `elephant listproviders`, clipboard and
    Windows on both desktop distributions. Validate keyboard, mouse, menu
@@ -226,12 +222,11 @@ the UI error sink and omits GTK application code; it is not a Walker binary or
 an interactive test. All 74 prior action declarations and 12 prefixes were
 accounted for, with the intentional default-action changes above. A headless
 GTK4 CSS provider parsed 18 shipped Walker styles without diagnostics; no
-display or rendering was used. Exact commands, provenance, and an initial
-linker-path correction are in `/tmp/opencode/walker-profile.qNuUbn37/result.md`.
+display or rendering was used.
 
 The link/search candidates were additionally checked using the researched
 Elephant release's Go TOML types and its koanf default/user merge with locked
 dependency versions. A private network-unshared fixture checked the three link
 commands against a fake opener and left separate personal bookmark/config files
 unchanged. This did not run Elephant, import personal data, open a browser or
-exercise web-search activation. See `/tmp/opencode/launcher-search.ID3BGoQq/result.md`.
+exercise web-search activation.

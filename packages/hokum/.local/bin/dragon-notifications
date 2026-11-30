@@ -1,2 +1,5 @@
 #!/bin/sh
+if [ "$#" -eq 1 ] && [ "$1" = reload ]; then
+    exec "$HOME/.local/bin/dragon-session-outputs" hokum-reload
+fi
 exec /usr/local/lib/dragon-hokum/hokum notifications "$@"

@@ -2,7 +2,8 @@
 
 ## Source of truth
 
-The new architecture uses Ansible inventory plus host variables as the only runtime source of truth.
+Managed provisioning uses Ansible inventory plus host variables as its runtime
+source of truth.
 
 The rule is:
 
@@ -80,15 +81,6 @@ Every managed host must define:
 - gpu stack: none
 - capabilities: none
 
-### `opencode-runtime`
-
-- role: `server`
-- platform family: `debian`
-- desktop stack: `none`
-- gpu stack: none
-- capabilities: none
-- connection: local container/runtime profile
-
 ### `ubuntu-mobile-dev`
 
 - role: `desktop`
@@ -97,17 +89,53 @@ Every managed host must define:
 - gpu stack: none
 - capabilities: `power_profiles`, `bluetooth_ui`, `brightness_control`
 
+### `dev-vm`
+
+- role: `server`
+- platform family: `debian` (Ubuntu 26.04 Server amd64 target)
+- desktop stack, GPU stack, and optional capabilities: none
+- connection: SSH, with a private endpoint and managed account
+- package groups: `core_cli`, `dev`
+
+See the [developer VM runbook](../runbooks/dev-vm.md). This separate inventory
+profile does not change the three incumbent hosts' acceptance gates.
+
 `dragon` and `goldendragon` are archived under `hosts/legacy/`, not active
 inventory hosts. See [hosts/README.md](../../hosts/README.md) for opt-in
 contracts and the inventory host variables for the authoritative declarations.
 
-## Legacy data sources
+The `desktop` and `server` inventory groups describe roles, not fallback
+targets. Select an explicit inventory host and its declared managed user with
+`./install --host HOST --user USER`. An undeclared host is not installable.
+The retired fixture names `desktop` and `headless` remain reserved as host
+names, including case variants and DNS names with those short names. New
+inventory names must not reuse an incumbent's short name or alias its
+payload directory.
 
-These remain reference material only:
+## Local container opt-in
 
-- `hosts/<host>/.traits`
-- `hosts/<host>/setup.sh`
-- `hosts/<host>/etc/`
-- `hosts/<host>/dotfiles/`
+Container targeting is an inventory opt-in, not a hostname or a fallback.
+No container host is currently enrolled, and this contract does not establish
+container acceptance. A container target must declare the following tuple:
 
-They must not become the runtime source of truth in the new architecture.
+| Inventory field | Required value |
+| --- | --- |
+| `target_profile` | `container` |
+| `target_connection`, `platform_connection_mode`, `ansible_connection` | `local` |
+| `platform_local_connection_policy`, `platform_container_policy` | `required` |
+| `platform_remote_connection_policy` | `forbidden` |
+| `platform_container_identity` | `declared-local-container` |
+
+The selected managed account must be unique, and its home and chezmoi source
+must match the inventory target home and source. The home cannot be `/` or
+`/root`; the source must be `<target_home>/.local/share/chezmoi`. Controller-home
+use and generic platform fallback are forbidden, and unsupported combinations
+are rejected. Container updates require execution inside a detected container.
+A container declaration alone does not select boot, host time management or
+desktop activation.
+
+## Host payloads
+
+Only explicit consumers make files under `hosts/` active: Ansible roles
+select system payloads and chezmoi manifests select static user payloads.
+Archived directories and historical trait files are not inventory inputs.

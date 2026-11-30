@@ -1,0 +1,3 @@
+# mode|source|dest
+# Omit the Arch tray from Debian delivery; leave incumbent user files unmanaged.
+exclude||dot_config/autostart/arch-update-tray.desktop

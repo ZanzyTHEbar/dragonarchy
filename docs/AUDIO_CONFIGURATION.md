@@ -33,11 +33,8 @@ Audio configurations are stored per-host:
 
 ```
 hosts/
-├── dragon/                          # Desktop with Audient iD22
-│   └── pipewire/
-│       ├── 20-stereo-audient.conf   # Stereo proxy loopback
-│       ├── 90-audient-defaults.conf # Default sink/source
-│       └── README.md                 # Host-specific docs
+├── legacy/dragon/                   # Archived desktop with Audient iD22
+│   └── pipewire/                     # Stereo proxy and default sink/source
 ├── firedragon/                      # Laptop (no permanent interface)
 │   └── (no pipewire directory)      # Uses system defaults
 └── ...
@@ -52,33 +49,11 @@ hosts/
 
 **Note**: Other hosts without custom audio configs will use system defaults.
 
-## Installation
+## Managed scope
 
-### Automatic (Recommended)
-
-For the **dragon** host, audio is configured automatically during setup:
-
-```bash
-cd ~/dotfiles
-./install.sh --host dragon
-# or
-cd hosts/dragon && ./setup.sh
-```
-
-### Manual Installation
-
-```bash
-# 1. Run audio setup script (auto-detects host and configs)
-~/dotfiles/scripts/utilities/audio-setup.sh
-
-# 2. Verify configuration
-~/dotfiles/scripts/utilities/audio-setup.sh --status
-```
-
-**Note**: The script automatically detects:
-- Current hostname
-- Whether host has custom audio configs
-- What hardware is connected
+The Audient payload below belongs to archived `dragon` and is retained as an
+example only. `./install` does not deploy it. For current host declarations
+and ownership, see [Host-Specific Configurations](../hosts/README.md).
 
 ## Configuration Details
 
@@ -117,9 +92,6 @@ Sets system-wide audio defaults:
 ### Checking Audio Status
 
 ```bash
-# Quick status check
-~/dotfiles/scripts/utilities/audio-setup.sh --status
-
 # Current defaults
 pactl get-default-sink
 pactl get-default-source
@@ -236,16 +208,7 @@ cat ~/.config/pipewire/pipewire.conf.d/20-stereo-audient.conf
 ```
 
 **Solutions**:
-1. Re-apply configuration:
-   ```bash
-   cd ~/dotfiles/packages && stow -R pipewire
-   systemctl --user restart pipewire
-   ```
-2. Check Audient is connected *before* starting PipeWire
-3. Manually create proxy (temporary test):
-   ```bash
-   pw-loopback -n "test-proxy" --capture-props=media.class=Audio/Sink
-   ```
+These checks describe the archived stereo proxy; it is not a managed default.
 
 ### Wrong Channels Playing
 
@@ -319,71 +282,10 @@ Edit the new file:
 - Update `node.target` to your second interface
 - Restart PipeWire
 
-## Adding Audio Config to Other Hosts
+## Adding audio configuration to a managed host
 
-To configure audio for a different host:
-
-### 1. Create Host Audio Directory
-
-```bash
-mkdir -p ~/dotfiles/hosts/yourhost/pipewire
-```
-
-### 2. Create Configuration Files
-
-For a professional audio interface:
-
-```bash
-# Find your device name
-pactl list sinks short
-
-# Copy and adapt from dragon host as template
-cp ~/dotfiles/hosts/dragon/pipewire/20-stereo-audient.conf \
-   ~/dotfiles/hosts/yourhost/pipewire/20-stereo-yourdevice.conf
-
-# Edit the file:
-vim ~/dotfiles/hosts/yourhost/pipewire/20-stereo-yourdevice.conf
-# Update:
-#   - node.name (make unique)
-#   - node.target (your device name)
-#   - node.description (descriptive name)
-```
-
-### 3. Integrate into Host Setup
-
-Add to your host's `setup.sh`:
-
-```bash
-# In hosts/yourhost/setup.sh
-
-# Setup audio configuration
-if ! is_step_completed "yourhost-setup-audio"; then
-    log_step "Setting up audio configuration..."
-    if bash "$HOME/dotfiles/scripts/utilities/audio-setup.sh"; then
-        mark_step_completed "yourhost-setup-audio"
-    fi
-fi
-```
-
-### 4. Test
-
-```bash
-# Apply configuration
-cd ~/dotfiles/hosts/yourhost
-./setup.sh
-
-# Or run audio setup directly
-~/dotfiles/scripts/utilities/audio-setup.sh
-```
-
-## Hosts Without Custom Audio
-
-Hosts without a `hosts/<hostname>/pipewire/` directory will:
-- ✅ Use system default audio configuration
-- ✅ Work normally with built-in audio or any connected devices
-- ✅ Not require any special setup
-
-The audio-setup.sh script gracefully handles hosts without custom configs.
+Declare a system or static-user owner before adding a host payload; a file
+under `hosts/` does not activate it. See the [host model](architecture/host-model.md).
 
 ## Reference
 
@@ -422,9 +324,7 @@ aplay test.wav
 
 ### Related Documentation
 
-- **Dragon Audio Config**: [`hosts/dragon/pipewire/README.md`](../hosts/dragon/pipewire/README.md)
-- **Setup Script**: [`scripts/utilities/audio-setup.sh`](../scripts/utilities/audio-setup.sh)
-- **Dragon Host Setup**: [`hosts/dragon/setup.sh`](../hosts/dragon/setup.sh)
+- **Dragon Audio Config**: [`hosts/legacy/dragon/pipewire/README.md`](../hosts/legacy/dragon/pipewire/README.md)
 - **PipeWire Wiki**: https://gitlab.freedesktop.org/pipewire/pipewire/-/wikis/home
 - **Arch Wiki**: https://wiki.archlinux.org/title/PipeWire
 
@@ -437,4 +337,3 @@ aplay test.wav
 - Added graceful handling for hosts without custom configs
 - Documented host-specific approach
 - Ensures other hosts use system defaults appropriately
-

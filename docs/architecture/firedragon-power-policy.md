@@ -3,22 +3,16 @@
 **Repository implementation aligned to the applied laptop handoff, 2026-11-11.
 No remote deployment or native qualification.**
 
-- Remote session: `ses_e351b8629ffexmIWgsxtMcNQVE`.
-- Branch: `chore/reconcile-dotfiles`; HEAD:
-  `502c642ad0e99989a888d05bbaef1db9206c6366`. Unstaged, uncommitted changes;
-  unrelated dirty work preserved. No commit/push or additional agent.
-- Authoritative laptop session: `ses_e351c90c1ffemu5MrfUVB8pN6L`.
-  Read `MANIFEST.md`, `REPORT.md`, `01-firedragon.conf` and
-  `dynamic-monitors.local.patch` under
-  `/home/ubuntu/.local/state/dragonarchy/power-20261111-laptop-handoff/`.
-  Those artifacts report local implementation and authenticated privileged apply;
-  this worker did not execute or independently inspect the live laptop.
+The laptop handoff records local implementation and authenticated privileged
+apply in `MANIFEST.md`, `REPORT.md`, `01-firedragon.conf` and
+`dynamic-monitors.local.patch` under
+`/home/ubuntu/.local/state/dragonarchy/power-20261111-laptop-handoff/`.
+Repository checks did not independently verify the live laptop.
 
 ## Final policy and parity
 
-This final declaration supersedes this worker's uncommitted initial draft of
-TLP CPU ownership, a separate monitor helper, 35% brightness and 300/600 idle.
-The draft helper/unit/JSON were removed; no second display daemon remains.
+ASUS owns CPU platform and EPP policy. The existing monitor service handles
+display power; there is no second display daemon.
 
 | Concern | AC | Battery | Managed owner |
 | --- | --- | --- | --- |
@@ -97,12 +91,10 @@ brightness preference or refresh-override file is installed.
 
 ### Runtime and startup
 
-- `dragon-launcher-session` imports the actual graphical environment, requests
-  dynamic-monitors.service and the already-curated hypridle owner, and continues
-  independent startup if one owner fails. Managed Lua autostart already calls
-  that importer and does **not** call thermal-profile-init or fork hypridle.
-  Local enablement is represented by this established compositor-owned startup,
-  not a copied checkout unit/drop-in or a second wants-based activation path.
+- Managed Lua autostart calls installed `dragon-desktop-session start`, which
+  imports the graphical environment and delegates monitor and idle startup to
+  `dragon-session-outputs`. It does **not** call thermal-profile-init, fork
+  hypridle from Lua, or activate fixed monitor or idle units.
 - The existing dynamic-monitor algorithm remains the single output/layout owner:
   native modes, internal fractional scale and external displays appended right.
   It now applies **native Lua `hl.monitor` via `hyprctl eval`**, not obsolete
@@ -131,9 +123,9 @@ this change does not solve the repository's general target-ownership gate.
 
 ## Upstream comparison, exact revisions
 
-The handoff's current Omarchy HEAD is
+The laptop handoff used Omarchy revision
 [`5ea0c804674af19abc105c5d0c0d702f300e0e81`](https://github.com/basecamp/omarchy/tree/5ea0c804674af19abc105c5d0c0d702f300e0e81).
-This worker also fetched the following official raw sources at that revision:
+The repository comparison used the following sources at that revision:
 
 | Omarchy path | Decision |
 | --- | --- |
@@ -144,9 +136,8 @@ This worker also fetched the following official raw sources at that revision:
 | `etc/modprobe.d/omarchy-usb-autosuspend.conf` | Upstream globally disables autosuspend. Keep selective local TLP autosuspend with documented Bluetooth/audio exceptions instead. |
 | `bin/omarchy-kernel` | Explicit locked boot selection/recovery, not evidence for battery savings from a kernel switch. Retain CachyOS7.3.3 and existing compatibility flags; no force-ASPM/deep/hibernate fiction. |
 
-Earlier in this session, explicitly querying the upstream **master branch**
-returned `f4378f0de5b44d331ee943746a97872b718a6c18`; that older branch is not
-the final current-HEAD comparison. Its inspected
+The older upstream revision `f4378f0de5b44d331ee943746a97872b718a6c18`
+was inspected separately. Its
 `install/config/hardware/intel/{thermald,lpmd,ptl-kernel}.sh` gates those CPU/
 kernel practices to other hardware, while `install/config/plocate-ac-only.sh`
 and `install/config/fast-shutdown.sh` concern different workloads/lifecycles.
@@ -161,7 +152,11 @@ Only official HTTP source was read; no distro clone, firmware/package download
 or installation. The existing managed Hyprland >=0.57.2 gate still applies to
 the audited local 0.57.1 session's future cutover.
 
-## Changed paths
+## Historical checkpoint paths
+
+This list records the power-policy checkpoint, not today's runtime ownership.
+The fixed monitor unit and `dragon-launcher-session` were subsequently removed;
+see the [current desktop checkpoint](managed-lifecycle.md#desktop-capabilities-and-ownership).
 
 - `hosts/firedragon/etc/{tlp.d/01-firedragon.conf,modprobe.d/amdgpu.conf,systemd/sleep.conf.d/10-firedragon-sleep.conf}`
 - `hosts/firedragon/dotfiles/.config/{hypr/hypridle.conf,systemd/user/dynamic-monitors.service.d/power.conf}` (new)
@@ -196,7 +191,7 @@ Remote checks run after handoff alignment:
   No new unit suite was created. Initial draft f-string/YAML syntax errors
   were fixed; that draft Python monitor implementation was subsequently removed.
 
-The **laptop handoff**, not this worker's remote checks, reports successful
+The **laptop handoff**, not the repository checks, reports successful
 authenticated apply, asusd/TLP active, AC Performance profile, performance EPP
 on all16 CPU policies, boost1 and cap80; user idle/monitor services active,
 one hypridle, clean Lua config errors and native120.002Hz/scale1.5 on AC.
@@ -214,12 +209,12 @@ Still unqualified: explicit refresh override on battery,
 actual idle deadlines/authentication/suspend/resume and next login. Also open:
 managed native package/Lua compatibility, clean-home/Stow/unknown-owner cutover,
 external-display/layout integration, recovery, repeat convergence and final
-four-host qualification. Do not infer measured savings from static parity.
+incumbent fleet qualification. Do not infer measured savings from static parity.
 
 **AC return correction:** the owner subsequently reports verified platform
 performance, all EPPperformance, boost1, Wi-Fi powersaveoff, native120.002Hz,
 active services and clean compositor on replug. **Brightness restoration failed**
-on that local run: panel stayed40%, keyboard0. The local worker traced the
+on that local run: panel stayed40%, keyboard0. The handoff traced the failure to the
 space-separated snapshot read under global newline/tab IFS. The managed helper
 now explicitly uses `IFS=' ' read -r saved applied`; malformed state refuses
 without deleting its record. Re-read the refreshed handoff manifest/report/patch:
@@ -232,7 +227,7 @@ keyboard2 and monitor service active; private test state removed. This verifies
 the corrected production transition **function** on real hardware, not a physical
 source transition: hardware stayed on AC during that check. The initial failed
 physical cycle is resolved by the subsequent acceptance below, not erased from
-history. This worker ran no laptop/device/service action.
+history. The repository checks ran no laptop/device/service action.
 
 **Corrected full physical cycle — laptop PASS:** the user subsequently physically
 unplugged/replugged, and the coordinator freshly read actual state on both legs.
@@ -259,12 +254,10 @@ The supplied ASUS finding reports installed BIOS303 versus official BIOS307
 dated2025-12-02, including security fixes (CVE-2025-22830); BIOS306 includes
 earlier AMD/LogoFAIL fixes. See the
 [official M1505YA BIOS page](https://www.asus.com/laptops/for-home/vivobook/asus-vivobook-15-oled-m1505/helpdesk_bios?model2Name=M1505YA).
-This worker did not independently verify that dynamic page or download firmware.
+The repository checks did not independently verify that page or download firmware.
 Any update requires a **separate deliberate manual workflow**, vendor model/
 image verification, reliable power and recovery precautions. Never flash as
 part of this policy apply; no firmware task/provider is added.
 
-No remote deployment, SSH, native package/service/boot action, graphics-app
-work, staging, commit or push. No agents, worktrees, background jobs or temporary
-owned build/download resources were created; nothing requires retirement.
-The session remains available for follow-up. Native parity closure stays open.
+No remote deployment, SSH, or native package/service/boot action was performed.
+Native parity closure stays open.

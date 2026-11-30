@@ -1,5 +1,9 @@
 # Ansible + chezmoi Foundation
 
+> Historical foundation design, not operating instructions. The
+> [managed lifecycle contract](managed-lifecycle.md) supersedes its rollout
+> and migration assumptions.
+
 ## Purpose
 
 This document defines the foundation of the new control plane and how that foundation extends into the currently implemented hot-path migration work.
@@ -110,7 +114,7 @@ The current execution entrypoint remains intentionally simple:
   2. `sddm`, then `hyprland`
   3. `fingerprint`, `nvidia`, `intel_gpu`, `amd_gpu`
   4. `tlp`, `resolved`, `aio-cooler`
-  5. `keyboard`, `desktop_services`, `thermal_control`, `samba_usershare`, `nfs_client` when selected
+  5. `keyboard`, `system_services`, `thermal_control`, `samba_usershare`, `nfs_client` when selected
   6. Plays imported from `edge-cases.yml`
 
 `playbooks/bootvine.yml` is a separate opt-in entrypoint, not part of site

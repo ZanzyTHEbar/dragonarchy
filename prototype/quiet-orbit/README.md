@@ -167,8 +167,7 @@ press serial and selected seat are
 global rather than bound to the triggering surface and seat. A simple
 `SheetGone`/`PopupClosed` dispatch or clearing the cached parent does not close
 these races. Protocol-correct ordering and native behavior remain unqualified;
-no parent-loss patch is claimed. See the private investigation at
-`/mnt/common/quiet-orbit-build.smAv26Rk/popup-parent-investigation.md`.
+no parent-loss patch is claimed.
 
 The seven unselected patches are for
 upstream commit `f2689bb76906ba3e0b8f279fd196640a0cf9b600`. The first adds a
@@ -209,10 +208,7 @@ silently losing an unretryable bar. Existing scenes that do not use that
 interface retain upstream CLI and placement behavior. A later change of an
 already published connector name is not handled by this patch. More than eight
 outputs remain unsupported; automatic promotion after a slot opens is not guaranteed.
-These patches are not installed or runtime-qualified. Review follow-up and
-headless evidence: `/mnt/common/quiet-orbit-build.smAv26Rk/result.md`,
-`/mnt/common/quiet-orbit-build.smAv26Rk/followup-result.md` and
-`/mnt/common/quiet-orbit-build.smAv26Rk/diagnostics-result.md`.
+These patches are not installed or runtime-qualified.
 
 The sixth patch is a narrow popup lifecycle prerequisite, not the native popup
 replacement. If a popup open is attempted while sheets exist but the local
@@ -228,8 +224,7 @@ Quiet Orbit date card still uses its in-surface hold and does not use this
 popup API. A private software-Vulkan fixture ran the actual renderer loop with
 an in-memory sheet and unavailable popup backend: an `on change` rule released
 its hold without another external wake. The same fixture without the scheduling
-fix needed a wake. It is not a compositor or native popup test; see
-`/mnt/common/quiet-orbit-build.smAv26Rk/popup-wake.eSbN9Y5k/result.md`.
+fix needed a wake. It is not a compositor or native popup test.
 
 The seventh patch gives each locally created Wayland popup a checked,
 process-wide instance ID and sends qualified dismissals on the renderer's
@@ -245,8 +240,7 @@ dismissal did not close the replacement, and a matching one released a hold.
 It did not create a Wayland popup or exercise the registration race. This
 prerequisite does not qualify queued popup sheets, scene
 reload, parent removal, role destruction, seat/serial, popup stacking or native
-input; do not use it as a parent-loss safety or native-parity claim. Evidence:
-`/mnt/common/quiet-orbit-build.smAv26Rk/popup-order.FSRd24Lu/result.md`.
+input; do not use it as a parent-loss safety or native-parity claim.
 
 A later private renderer fixture observed that an index-only popup sheet arriving
 after replacement is retained, and another is retained after reloading to a
@@ -255,8 +249,7 @@ Rejecting those sheets by instance is not sufficient on its own: a queued GPU
 surface can still reference a role already destroyed by `popup(k, None)`.
 Safe retirement also needs a renderer acknowledgement after earlier queued
 surfaces are released, plus ordering against other live popup roles. No partial
-sheet/reload patch was added; see
-`/mnt/common/quiet-orbit-build.smAv26Rk/popup-sheet.q7NLyER3/result.md`.
+sheet/reload patch was added.
 
 For workspace focus, Pleamar's original Lua dispatch is rejected by the
 installed Hyprland 0.53.3's [dispatcher lookup](https://github.com/hyprwm/Hyprland/blob/dd220efe7b1e292415bd0ea7161f63df9c95bfd3/src/debug/HyprCtl.cpp#L1248-L1266).
@@ -269,8 +262,7 @@ values. It does not choose by assumed version or run a shell. The 0.53.3
 uses the focused monitor for a new workspace and follows an existing workspace's
 owner; it does not mean “switch on the clicked bar's monitor.” A private socket
 peer checked the real Pleamar command path and error handling, not real Hyprland
-or interactive focus. Further evidence and limitations are in
-`/mnt/common/quiet-orbit-build.smAv26Rk/workspace-result.md`.
+or interactive focus.
 
 The incumbent Waybar configuration displays persistent workspaces 1–5 on each
 bar; its upstream 0.15.0 click path and Wayle's Hyprland module dispatch by
@@ -284,12 +276,9 @@ across the inspected implementations. Reading focus/ownership and issuing a
 later command, or sending multiple focus commands, would race. Following the
 owner's clarification that selector-based activation is the retained outcome,
 the scene restores that action without pretending it targets the clicked
-connector; it does not add focus-monitor or move commands. Source analysis and
-compiled-boundary evidence: `/mnt/common/quiet-orbit-build.smAv26Rk/owner-result.md`
-(historical view-only candidate) and the later `restore-result.md`.
+connector; it does not add focus-monitor or move commands.
 
-The headless compiled-zone probe described in
-`/tmp/opencode/orbit-cursor.vntUNw5r/panel-result.md` evaluates actual Pleamar
+The headless compiled-zone probe evaluates actual Pleamar
 zone expressions and hit geometry for fixture states on two copies. It does
 not run the renderer, timers, input-region commits, Wayland focus or compositor.
 In v0.4.31 keyboard focus events carry only a boolean, not the sheet or monitor
@@ -307,8 +296,7 @@ cohesive replacement must bind the initiating seat/serial and live parent to
 the intended copy, release holds when creation fails or the parent disappears,
 and route focus/Escape/dismiss to that owner. Simply enabling scene-wide
 on-demand keyboard or wrapping the existing popup in another component does not
-provide those guarantees. The constraints and next qualification are recorded in
-`/tmp/opencode/orbit-cursor.vntUNw5r/ownership-result.md`.
+provide those guarantees.
 
 ### Required theme-engine integration (not implemented)
 
@@ -327,9 +315,9 @@ external writers: checks narrow, but cannot eliminate, races such as a change
 after the final check or an ABA change. Output is a snapshot, not an atomic
 selection/publication transaction. Do not redirect it over a live import.
 
-The actual managed-output fixture and seven-patch parser boundary are recorded
-in `/mnt/common/orbit-selected.56yPsSPP/result.md`. This bridge is uninstalled;
-it requires the checkout renderer and does not make bootstrap depend on it.
+A fixture checked actual managed output at the seven-patch parser boundary.
+This bridge is uninstalled; it requires the checkout renderer and does not
+make bootstrap depend on it.
 
 The existing `theme-bootstrap` resolves and validates selection, stages one
 theme, hashes renderer inputs, and publishes outputs with its own lock and
@@ -355,14 +343,13 @@ install it with the shared utility and incorporate it in the existing engine.
 
 ### Parser boundary
 
-No installed `pleamar` was found. The [v0.4.31 tag](https://github.com/k4ditano/pleamar/tree/f2689bb76906ba3e0b8f279fd196640a0cf9b600) resolves to commit `f2689bb76906ba3e0b8f279fd196640a0cf9b600`. A private locked offline default-feature build uses all seven patches. The source's [`--check` branch](https://github.com/k4ditano/pleamar/blob/v0.4.31/src/lib.rs) exits before runtime setup. The build accepted the current scene with both the illustrative and canonical-renderer Tokyo Night libraries. An instrumented CLI fixture checks numbered copies after `--screen all`, and the exact binary rejects named overrides; prior headless probes evaluated scene zones and ran the actual logic against a minimal private scene with injected monitor events. They did not run the desktop renderer or prove delayed-name placement, actual output allocation, service availability, live behavior, input handling or visual output. Original source provenance is in `/tmp/opencode/orbit-compiler.KnOXYw5X/result.md`.
+No installed `pleamar` was found. The [v0.4.31 tag](https://github.com/k4ditano/pleamar/tree/f2689bb76906ba3e0b8f279fd196640a0cf9b600) resolves to commit `f2689bb76906ba3e0b8f279fd196640a0cf9b600`. A private locked offline default-feature build uses all seven patches. The source's [`--check` branch](https://github.com/k4ditano/pleamar/blob/v0.4.31/src/lib.rs) exits before runtime setup. The build accepted the current scene with both the illustrative and canonical-renderer Tokyo Night libraries. An instrumented CLI fixture checks numbered copies after `--screen all`, and the exact binary rejects named overrides; prior headless probes evaluated scene zones and ran the actual logic against a minimal private scene with injected monitor events. They did not run the desktop renderer or prove delayed-name placement, actual output allocation, service availability, live behavior, input handling or visual output.
 
 After restoring selector-based clicks, a private fixture ran the actual Luau
 handler and patched Pleamar command against a controlled Unix-socket peer. It
 checked the unavailable-service guard and the legacy dispatch sequence, not
 actual Hyprland workspace changes. The final scene and compact date/audio hit
-guards were also compiled and checked without a renderer; details are in
-`/mnt/common/quiet-orbit-build.smAv26Rk/restore-result.md`.
+guards were also compiled and checked without a renderer.
 
 Narrow-monitor layout, readability, accessibility and the animation remain
 unverified; the illustrative labels can overlap at small widths.

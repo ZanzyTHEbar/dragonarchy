@@ -2,11 +2,7 @@
 
 ## Purpose
 
-This document defines the VM-template strategy for disposable branch-shift and chezmoi cutover validation on Proxmox.
-
-The goal is not to replace the current QEMU CI smoke lane.
-
-The goal is to add a stronger desktop-capable validation substrate before any real-host validation or bringup is considered for hosts such as `goldendragon` or `firedragon`.
+Use Proxmox disposable guests to validate managed `./install` on Debian and Arch, including a graphical Arch session. VM evidence does not qualify incumbent hosts or physical hardware.
 
 ## Decision
 
@@ -49,7 +45,8 @@ Use `proxmox-clone` for the validation-template layer because it is good at:
 For this repo, the validation layer should add:
 
 - `git`
-- `stow`
+- `ansible-core`
+- `jq`
 - `python`
 - `chezmoi`
 - `qemu-guest-agent`
@@ -72,9 +69,9 @@ The disposable VM is where the actual scenario runs:
 
 1. clone the validation template
 2. boot with cloud-init
-3. move repo state from `main` to `feat/ansible-chezmoi-foundation`
-4. hard-reset the worktree after checkout
-5. run the cutover workflow
+3. check out the exact candidate revision in a fresh clone
+4. declare and verify a guest-specific inventory host, user, home and source
+5. validate managed convergence, repeat and interrupted-source recovery without Stow
 
 This keeps the validation template immutable and the risky stateful work disposable.
 
@@ -94,7 +91,7 @@ This keeps the validation template immutable and the risky stateful work disposa
 ### Chezmoi owns
 
 - generated user-state rendering
-- cutover orchestration under `infra/chezmoi`
+- manifest-owned static user state and managed source reconciliation under `infra/chezmoi`
 
 ## Builder choice
 
@@ -115,29 +112,15 @@ Only use it when:
 - a distro does not publish a usable cloud image
 - a test requires installer-time behavior that a cloud image cannot represent
 
-## Dirty repo mitigation
+## Reproduce a candidate
 
-The disposable VM workflow must treat `main -> feature` branch shifts as a two-step operation:
-
-```bash
-git fetch origin feat/ansible-chezmoi-foundation
-git checkout -B feat/ansible-chezmoi-foundation FETCH_HEAD
-git reset --hard FETCH_HEAD
-```
-
-The hard reset is not a repo-design replacement for `install.sh --fresh`.
-
-It is a disposable-VM worktree normalization step after the branch shift.
+Record the exact revision, image, inventory tuple and package inputs. Use a fresh checkout and empty managed home in the disposable guest. Start a new guest rather than resetting or reusing an unrelated checkout. Supply mikefarah yq v4 separately before testing system package convergence.
 
 ## Recommended lanes
 
 ### Debian 14 lane
 
-Use first for:
-
-- branch-shift validation
-- Stow baseline creation from `main`
-- first chezmoi cutover execution path
+Use for clean-home managed installation and repeat convergence on an admitted Debian-family guest. A template boot does not establish that every selected provider admits the guest distribution.
 
 ### Arch lane
 
@@ -155,16 +138,8 @@ Its job is narrower:
 
 - prove a desktop-capable Arch validation substrate exists
 - give Hyprland and session tooling a real graphical VM surface
-- keep that proof isolated from the simpler cloud-image headless cutover lane
+- keep that proof isolated from the headless cloud-image lane
 
-## Acceptance rule
+## Evidence boundary
 
-Do not consider any real-host validation or bringup until all of the following are true:
-
-1. Debian disposable cutover remains clean and repeatable
-2. Arch disposable validation proves the session path is stable enough for host-local behavior checks
-3. Arch graphical validation proves Hyprland can hold a real tty-backed graphical session with sane compositor state
-
-After those are true, the next step is still not a real host.
-
-The next step is the first safe non-production execute cutover with an explicit rollback plan.
+Use the [disposable validation runbook](../runbooks/proxmox-validation-template-workflow.md) to record managed results. Keep template boot, guest convergence, graphical session behavior and native hardware evidence separate. Native qualification on the three incumbents requires separate authorization and the evidence in the [closure ledger](managed-lifecycle.md#qualification-and-operating-boundary).

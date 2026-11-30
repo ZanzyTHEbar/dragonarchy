@@ -1,34 +1,14 @@
 # Proxmox Validation Templates
 
-This directory documents the Proxmox-backed disposable validation lane.
+Use the [Packer templates](../../../infra/packer/README.md) and
+[disposable validation workflow](../../../docs/runbooks/proxmox-validation-template-workflow.md)
+to test the managed installer on an authorized guest. Debian and Arch guests
+can exercise clean-home installation without Stow, repeat convergence and
+interrupted managed source recovery. The graphical Arch lane can also exercise
+a tty-backed Hyprland session. These are validation scenarios, not completed
+runs or native acceptance.
 
-The implementation lives under:
-
-- `infra/packer/`
-- `docs/runbooks/proxmox-validation-template-workflow.md`
-
-What it verifies:
-
-- gold templates come from official Debian and Arch cloud images
-- validation templates bake repo prerequisites with Packer
-- Arch can also be baked into a desktop-class graphical validation template
-- disposable VMs can reproduce the `main -> feat/ansible-chezmoi-foundation` branch shift
-- disposable VMs normalize the worktree with `git reset --hard FETCH_HEAD`
-- Debian and Arch lanes can exercise the chezmoi cutover workflow without touching live hosts
-- the Arch graphical disposable lane can host a real tty-backed Hyprland session smoke
-- host-specific read-only probes such as `firedragon-suspend-verify.sh` can validate parity-sensitive system and session behavior after convergence
-
-What it does not yet prove:
-
-- live-host cutover on `goldendragon` or `firedragon`
-- hardware-specific behavior that cannot be represented in a virtualized lane
-- CachyOS-specific packaging or session quirks unless an explicit follow-on lane is added
-
-What still remains between this lane and a live host:
-
-- the explicit rollout gate and rollback checklist
-- the first real execute cutover on a safe non-production target
-
-Useful host-specific probes:
-
-- `tests/vm/proxmox-validation/firedragon-suspend-verify.sh`
+`firedragon-suspend-verify.sh` retains older hardware checks, including
+hibernation assumptions that do not match the current
+[FireDragon power policy](../../../docs/architecture/firedragon-power-policy.md).
+It is not a current guest or incumbent acceptance gate.

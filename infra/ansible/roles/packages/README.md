@@ -1,5 +1,36 @@
 # Managed desktop package providers
 
+## Default and opt-in package selection
+
+`firedragon` and `ubuntu-mobile-dev` select `core_cli` and `hyprland_session`,
+plus groups derived from their declared capabilities, graphics and display
+manager. The desktop and laptop inventory defaults select only `core_cli`; a
+declared desktop profile selects its session explicitly. The session still owns
+Kitty, Vivaldi, Yazi, Wlogout and the native build/runtime dependencies of its
+pinned providers, including capture's distro Rust/Cargo and C/FFmpeg inputs.
+
+- Add `dev` to a host's `host_profile_packages` list to provision the native and
+  pinned developer tools. No desktop selects it by default. `dev-vm` still
+  explicitly selects `core_cli`, `dev` and its host-scoped `dev_vm_toolchain`;
+  `microdragon` still selects only `core_cli`.
+- Add `docker` to `host_capabilities` on a supported Hyprland desktop/laptop
+  or headless Ubuntu 26.04 SSH server. Only `dev-vm` is currently opted in.
+  The role derives `native_docker`; do not put that group in
+  `host_profile_packages`. It selects the engine, Compose and buildx together
+  from the native repositories and enables the native service on managed site
+  apply. See [system services](../system_services/README.md#docker-approved-native-defaults)
+  for runtime policy and opt-out behavior. `dev` does not imply Docker, and
+  Docker does not imply `dev`.
+- Optional GUI, creative and font groups remain in the catalog, not selected by
+  default. A group without a complete supported provider fails closed when
+  selected; catalog presence is not a promise of installability.
+
+These are inventory selections, not installer flags. A full `./install` or
+`./install --system-only` runs managed system convergence. `--update` validates
+the selected package plan and upgrades installed packages; it does not
+converge newly selected desktop package groups or activate their services.
+`--user-only` does not run the system package or service roles.
+
 ## Retained Satty and recording commands (2026-11-09)
 
 `hyprland_session` now requires native Arch `satty` and the source provider
@@ -71,6 +102,35 @@ native packages **or** the vendor executable are installed. A partially provided
 desktop still cannot be installed. The plan exporter's `pending.script` means
 non-repo requirements, not necessarily unimplemented providers.
 
+## Desktop keyring and SSH agent
+
+The selected `hyprland_session` requires `gnome-keyring` and the native GCR SSH
+agent package: `gcr-4` under `platforms.arch.pacman` (`firedragon`), and the
+existing `gcr4` under `platforms.debian.apt` (`ubuntu-mobile-dev`). The
+[package resolver](tasks/resolve.yml) passes the exporter’s native lists to
+[the pacman task](tasks/arch-native.yml) or [the apt path](tasks/install.yml)
+(the guarded apt transaction when `git-credential-libsecret` is selected).
+Neither package is added to the `core_cli` plan for `microdragon`.
+
+Arch Extra's x86_64 file lists checked 2026-11-28 show that
+[`gcr-4`](https://archlinux.org/packages/extra/x86_64/gcr-4/files/) ships
+`/usr/lib/gcr-ssh-agent` and `gcr-ssh-agent.{socket,service}` in
+`/usr/lib/systemd/user/`. The separate
+[`gnome-keyring`](https://archlinux.org/packages/extra/x86_64/gnome-keyring/files/)
+package ships `gnome-keyring-daemon.{socket,service}` in that same unit directory,
+the Secrets and PKCS#11 XDG autostart entries, and the
+`org.freedesktop.secrets.service` D-Bus activation file.
+
+The managed Hyprland Lua config defaults an unset `SSH_AUTH_SOCK` to
+`$XDG_RUNTIME_DIR/gcr/ssh`, matching `ListenStream=%t/gcr/ssh` in the
+[upstream GCR 4.4.1 socket](https://github.com/GNOME/gcr/blob/4.4.1/gcr/gcr-ssh-agent.socket.in).
+`dragon-desktop-session` requests that socket only when the session selects that
+endpoint and excludes `SSH_AUTH_SOCK` from its own systemd and D-Bus environment
+imports. The upstream socket can itself set the systemd user-manager variable
+on startup; the managed importer’s behavior does not override that vendor behavior.
+This is package and caller source evidence, not native qualification of agent
+activation, PAM unlock, Secret Service, or Git credential routing.
+
 ## Desktop audio and local media ownership
 
 Only the selected `hyprland_session` plans admit the retained PipeWire server,
@@ -97,19 +157,28 @@ No package is removed automatically and there is no bypass flag. Preserve old
 configuration/state, obtain scoped approval, and perform the cutover separately.
 It does not identify arbitrary locally installed or racing unknown daemons.
 
-The installed `dragon-audio-session` is called from the real graphical entry
-point after environment import, never from
-Ansible/chezmoi or a shell profile. It requires a non-root owned Wayland socket
-in the compositor session, serializes its own starts, refuses active
-or enabled legacy user units/processes, and starts only distributor
-`pipewire.socket`, `pipewire-pulse.socket`, and `wireplumber.service`. WirePlumber
-pulls in PipeWire; Pulse compatibility is socket-activated. It never forks,
-kills, enables/presets, sets linger, writes audio configuration, or resets device
-choices/volume. Standard distributor user-manager lifetimes remain intact;
-there is no new logout kill policy or all-user audio enablement. Runtime records
-contain only owner unit names under private `$XDG_RUNTIME_DIR/dragon-audio-session`.
-The checks assume quiescence of independent writers during approved cutover,
-not containment of an uncooperative same-user process.
+The managed graphical entry point calls `dragon-audio-session` after environment
+import and manager reload. The legacy graphical launcher and autostart rerun
+also use this gate; Ansible/chezmoi and shell profiles do not. The gate requires
+a non-root user with a private runtime directory and an owned Wayland socket.
+It serializes its own requests with a lock on the private directory inode; it
+does not open old lock files or write an ownership receipt.
+
+Before requesting starts, the gate inspects the loaded distributor units and
+their effective activation and conflict dependencies, including the service
+behind the Pulse socket. It refuses queued jobs, active or independently
+activated legacy unit/process owners, local unit overrides, and unknown
+dependencies or stop propagation. It requests only inactive/failed members of
+`pipewire.socket`, `pipewire-pulse.socket`, and `wireplumber.service`, without
+replacing conflicting pending jobs. WirePlumber pulls in PipeWire; Pulse
+compatibility remains socket-activated. Successful requests do not certify
+audio readiness. The checks and start requests are not atomic with respect to
+independent user-manager clients or same-user processes; approved cutover still
+requires quiescence.
+
+Distributor user-manager lifetimes remain intact. The helper never sends a stop,
+adopts a running process, forks a fallback daemon, enables/presets a unit, sets
+linger, writes audio configuration, or resets device choices or volume.
 
 `dragon-media-local {volume-up|volume-down|mute|play-pause|next|previous}` is an
 installed **local-only** API, retaining the 5% volume step/100% cap, mute toggle,
@@ -418,22 +487,25 @@ unmanaged personal themes remain untouched. Removal refuses current/preview and
 wallpaper references and moves owned sources to `themes/.retired` for recovery.
 Theme updating is distinct from control-plane `install --update`.
 
-The curated `dragon-wallpaper.service` owns the configured swww or swaybg process;
-swaybg is a required native backend on both desktop plans. Unknown existing
-wallpaper processes require an explicit cutover, not a broad kill or silent
-fallback. GTK derived settings use personal base preferences; Plymouth/SDDM stay
+The managed Hyprland output controller owns swaybg, a required native backend
+in both `hyprland_session` plans. The only swww package mapping is in Arch's
+explicit `hyprland_base` bundle, which neither desktop selects. Package presence
+does not select a wallpaper renderer: `auto` uses owned swaybg, and explicit
+swww refuses because its IPC endpoint is unqualified. Managed payloads no
+longer deliver the fixed wallpaper unit or its launcher. Unknown existing
+wallpaper processes require an explicit cutover, not a broad kill or fallback.
+GTK derived settings use personal base preferences; Plymouth/SDDM stay
 Ansible-owned. No native clean-home menu, service, update or cutover acceptance
 has run; those checks remain required before parity closure.
 
 ### Single normal session owner, not a hostile-process or readiness claim
 
 Curated `elephant.service` and `walker.service` are the only managed server/UI
-owners. The compositor calls installed `dragon-launcher-session`, which imports
-its real environment, reloads units and starts Walker ordered after Elephant.
-Restart helpers, live theme refresh and rerun-autostart call those same units;
-there is no pgrep/kill/fork or socket-to-CLI retry fallback. The old setup helper
-no longer generates launcher units/config/themes or runs plugin/Lua discovery as
-an installer probe. Provisioning itself starts neither service.
+owners. The compositor calls installed `dragon-desktop-session start`, which
+imports its environment, reloads units and requests Elephant then Walker.
+The scoped `restart` command only restarts monitor/workspace helpers;
+it does not recover or replace the launcher pair. Provisioning itself starts
+neither service.
 
 The Elephant entry point's normal invocation delegates to systemd; only the
 managed server invocation holds a cooperative flock across exec. It refuses any
@@ -452,15 +524,15 @@ does; it is not used as an external side-effect-free acceptance probe.
 
 ### Selected development defaults (row 5, 2026-11-09)
 
-Only inventory-selected `dev` owns these defaults: currently `firedragon` and
-`ubuntu-mobile-dev`. The existing canonical `packages` role installs them before
+Only inventory-selected `dev` owns these defaults. The canonical `packages` role installs them before
 `users`; all inputs are system-owned, so no account/home bootstrap role is needed.
-**Owner disposition, 2026-11-09: both remain core-only.** `microdragon` and
-`opencode-runtime` retain only `core_cli`, with no headless `dev` selection. The
+**Owner disposition, 2026-11-09:** `microdragon` retains only `core_cli`,
+without `dev`. The
 unconditional legacy Go/Node/fnm/Python-tool/Ruby/Rust bootstrap outcome is
-explicitly retired on these two hosts only. Existing installed runtimes, personal
+explicitly retired there. Existing installed runtimes, personal
 managers, files and history remain untouched; this disposition grants no uninstall
-or cleanup authority. Selected desktop development outcomes remain required.
+or cleanup authority. Once explicitly selected on a host, these development
+providers remain required.
 
 - Go: native `go` / `golang-go`, including `go` and `gofmt`. Never remove a distro
   package, `/usr/local/go`, a personal GOPATH or a user-managed toolchain. Native
@@ -544,17 +616,17 @@ retaining its concrete distro rust owner. Capture still invokes absolute
 `/usr/bin/{cargo,rustc}` under its separate non-login identity/private Cargo home
 and restricted PATH; login-user defaults cannot redirect it. No root Cargo home.
 
-All seven legacy Cargo-installed outcomes remain required on desktops:
-Arch `core_cli` already supplies native `lsd`, `bat`, `ripgrep` (`rg`), `zoxide`,
-`eza`, `dua-cli` (`dua`), `git-delta` (`delta`). Debian core keeps its selected
-lsd/bat/ripgrep/zoxide; Debian **dev** adds native eza/git-delta and the concrete
-dua-cli provider below. Neither headless plan gains dev or new CLI packages.
-Actual consumers include Zsh lsd aliases/tree, zoxide init, bat pager/fzf
-subprocess previews, Neovim rg and legacy post-install eza validation. dua/delta
-are retained standalone commands; no new aliases or Git pager policy is invented.
-Desktop Debian dev publishes inspected `/usr/local/bin/bat -> /usr/bin/batcat`
-because both official Debian/Ubuntu file lists rename the binary; shell aliases
-alone cannot provide `bat` to fzf subprocesses. Unknown incumbents block first.
+Arch `core_cli` keeps its declared `lsd`, `bat`, `ripgrep` (`rg`), `zoxide`,
+`eza`, `lazygit`, `dua-cli` (`dua`) and `git-delta` (`delta`). Debian core
+keeps `lsd`, `bat` (the `batcat` command), `ripgrep` and `zoxide`. Debian `dev`
+still supplies native `eza`, `lazygit` and `git-delta` and the pinned `dua-cli`
+provider below. The managed Zsh `lg` alias is conditional on LazyGit; its
+configuration file does not require the binary. The shell uses lsd rather
+than eza, and managed Git does not select `delta` as a pager. Those commands
+remain available through `dev` without implicitly selecting the whole toolchain
+for the session. Zsh selects `batcat` for the pager and fzf previews without
+the optional `dev`-owned `/usr/local/bin/bat` link. Unknown incumbents block
+before publishing that link.
 No personal Cargo-installed tool is removed/reinstalled or continuously owned.
 
 Official Arch Extra `/json/` and `/files/json/` metadata, Debian trixie main and
@@ -607,7 +679,7 @@ package mutation. Host extras remain unselected and do not gain providers here.
 This closes the bounded package-provider/configuration admission gap, **not fleet
 parity**. Native plugin loading/availability, session activation, keyboard/mouse,
 theme/menu behavior, multiple-writer cutover/recovery, clean-home retained live
-helpers and final four-host qualification remain unproven/deferred.
+helpers and final incumbent fleet qualification remain unproven/deferred.
 
 ## Owner-selected Vivaldi standard packages (2026-11-09)
 
@@ -619,7 +691,7 @@ implementation, **not installation, browser launch or any live change**.
 
 `deps.manifest.toml` selects official Arch extra/x86_64 `vivaldi` and the concrete
 Debian script-tier provider `vivaldi-stable` only through `hyprland_session`.
-Headless `microdragon`/`opencode-runtime` remain core-only. The package role's
+Headless `microdragon` remains core-only. The package role's
 `tasks/vivaldi-preflight.yml` gates Linux x86_64, declared Arch family, Debian13
 or Ubuntu26.04 before any package mutation. The Debian bootstrap checksum is also
 verified before native package actions. Unknown facts, alternative Vivaldi

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Select installed terminal fonts without rewriting static configuration."""
-import json
+"""Select an installed Kitty font without rewriting static configuration."""
 import os
 from pathlib import Path
 import re
@@ -9,7 +8,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 
 def families():
@@ -37,20 +35,9 @@ def set_family(family):
     if not config.is_absolute() or '..' in config.parts:
         raise ValueError('XDG_CONFIG_HOME must be absolute without parent traversal')
     kitty = config / 'kitty/font.conf'
-    alacritty = config / 'alacritty/font.toml'
     # Initialization belongs to theme-bootstrap's initialize-absent transaction.
-    # Read/validate both personal inputs before writing either.
     kitty_text = personal_file(kitty)
-    parsed = tomllib.loads(personal_file(alacritty))
-    font = parsed.get('font', {})
-    if (set(parsed) != {'font'} or not isinstance(font, dict) or
-            set(font) - {'normal', 'bold', 'italic', 'bold_italic'} or
-            any(not isinstance(value, dict) or set(value) != {'family'} or
-                not isinstance(value['family'], str) for value in font.values())):
-        raise ValueError(f'{alacritty} is a family-only input; preserve unrelated '
-                         'settings elsewhere before selecting a font')
-    # Native Kitty key=value fields use shell quoting. JSON basic strings also
-    # supply TOML's quote/backslash escaping for these printable family names.
+    # Native Kitty key=value fields use shell quoting.
     declaration = 'font_family family=' + shlex.quote(family) + '\n'
     kitty_lines = []
     removing_family = False
@@ -66,29 +53,18 @@ def set_family(family):
     if kitty_new and not kitty_new.endswith('\n'):
         kitty_new += '\n'
     kitty_new += declaration
-    alacritty_new = ''.join(f'font.{face}.family = {json.dumps(family, ensure_ascii=False)}\n'
-                            for face in ('normal', 'bold', 'italic', 'bold_italic'))
-    staged = []
+    fd, temporary = tempfile.mkstemp(prefix='.font-', dir=kitty.parent)
     try:
-        for path, content in ((kitty, kitty_new), (alacritty, alacritty_new)):
-            fd, temporary = tempfile.mkstemp(prefix='.font-', dir=path.parent)
-            staged.append((path, Path(temporary)))
-            with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-                os.fchmod(stream.fileno(), 0o600)
-                stream.write(content)
-                stream.flush()
-                os.fsync(stream.fileno())
-        for path, temporary in staged:
-            os.replace(temporary, path)
-    except OSError:
-        print('Font publication failed; inspect both personal font inputs before retrying. '
-              'They may differ; no terminal reload was requested.', file=sys.stderr)
-        raise
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(kitty_new)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, kitty)
     finally:
-        for _, temporary in staged:
-            temporary.unlink(missing_ok=True)
-    print(f'Kitty and Alacritty font family: {family}\n'
-          'Saved personal font inputs. Reopen terminals or use their native config reload; '
+        Path(temporary).unlink(missing_ok=True)
+    print(f'Kitty font family: {family}\n'
+          'Saved personal font input. Reopen Kitty or use its native config reload; '
           'no live reload was requested.')
 
 
@@ -96,7 +72,7 @@ def main(args):
     if args in (['--help'], ['-h'], ['help']):
         print('Usage: font-menu [list | set FAMILY]\n'
               'No arguments: terminal picker (TTY required).\n'
-              'Selects an installed monospaced family for Kitty and Alacritty; no installation.')
+              'Selects an installed monospaced family for Kitty; no installation.')
         return 0
     if args and args != ['list'] and not (len(args) == 2 and args[0] == 'set'):
         raise ValueError('use font-menu list or font-menu set "Family Name"')
@@ -114,7 +90,7 @@ def main(args):
         for number, name in enumerate(names, 1):
             print(f'{number}. {name}')
         while True:
-            answer = input('Font number for both terminals (Enter/q cancels): ').strip()
+            answer = input('Kitty font number (Enter/q cancels): ').strip()
             if answer in ('', 'q'):
                 return 0
             if answer.isascii() and answer.isdecimal() and 1 <= int(answer) <= len(names):

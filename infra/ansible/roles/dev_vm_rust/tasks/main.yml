@@ -1,0 +1,79 @@
+---
+- name: Admit the isolated Rustup driver before any writes
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Stage and publish the pinned Rustup driver without running it
+  when:
+    - not dev_vm_rust_existing.stat.exists
+    - not ansible_check_mode
+  block:
+    - name: Create private staging on the publication filesystem
+      ansible.builtin.tempfile:
+        state: directory
+        path: /usr/local/lib
+        prefix: .dragonarchy-dev-vm-rust.
+      register: dev_vm_rust_stage
+
+    - name: Download the pinned official Rustup executable in CLI mode
+      ansible.builtin.get_url:
+        url: "https://static.rust-lang.org/rustup/archive/{{ dev_vm_rust_version }}/x86_64-unknown-linux-gnu/rustup-init"
+        checksum: "sha256:{{ dev_vm_rust_sha256 }}"
+        dest: "{{ dev_vm_rust_stage.path }}/rustup"
+        tmp_dest: "{{ dev_vm_rust_stage.path }}"
+        owner: root
+        group: root
+        mode: '0755'
+        validate_certs: true
+        use_netrc: false
+
+    - name: Stage the user-invoked Rust driver
+      ansible.builtin.copy:
+        src: dragonarchy-rust
+        dest: "{{ dev_vm_rust_stage.path }}/dragonarchy-rust"
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Record the staged namespace owner
+      ansible.builtin.copy:
+        content: "{{ dev_vm_rust_owner }}\n"
+        dest: "{{ dev_vm_rust_stage.path }}/.dragonarchy-owner"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Set final namespace ownership and access before publication
+      ansible.builtin.file:
+        path: "{{ dev_vm_rust_stage.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Publish the verified namespace without replacing an incumbent
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/mv
+          - --no-clobber
+          - --no-target-directory
+          - --
+          - "{{ dev_vm_rust_stage.path }}"
+          - "{{ dev_vm_rust_root }}"
+
+    - name: Check whether the move skipped a competing destination
+      ansible.builtin.stat:
+        path: "{{ dev_vm_rust_stage.path }}"
+        follow: false
+        get_checksum: false
+      register: dev_vm_rust_unpublished
+
+    - name: Refuse a namespace that appeared during publication
+      ansible.builtin.assert:
+        that: not dev_vm_rust_unpublished.stat.exists
+        fail_msg: "{{ dev_vm_rust_root }} appeared during publication; it was not replaced."
+  always:
+    - name: Remove this run's remaining staging directory
+      ansible.builtin.file:
+        path: "{{ dev_vm_rust_stage.path }}"
+        state: absent
+      when: dev_vm_rust_stage.path is defined

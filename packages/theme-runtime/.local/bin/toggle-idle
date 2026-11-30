@@ -1,0 +1,9 @@
+#!/bin/sh
+# Managed CLI. The legacy checkout helper is not a fallback.
+case "$#:${1-}" in
+    0:|1:--toggle) action=idle-toggle ;;
+    1:--start)     action=idle-start ;;
+    1:--status)    action=idle-status ;;
+    *) printf '%s\n' 'usage: toggle-idle [--toggle|--start|--status]' >&2; exit 1 ;;
+esac
+exec "$HOME/.local/bin/dragon-session-outputs" "$action"

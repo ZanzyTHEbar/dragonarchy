@@ -13,7 +13,7 @@ hl.bind("SUPER + B", d.exec_cmd(browser), { description = "Open browser" })
 hl.bind("SUPER + Q", d.window.close(), { description = "Close active window" })
 hl.bind("SUPER + C", d.window.close(), { description = "Close window" })
 hl.bind("SUPER + W", d.window.kill(), { description = "Force kill active window" })
-hl.bind("SUPER CTRL ALT + M", d.exec_cmd("uwsm stop"), { description = "Exit session" })
+hl.bind("SUPER CTRL ALT + M", d.exit(), { description = "Exit session" })
 hl.bind("CTRL ALT + DELETE", d.exec_cmd('"$HOME/.local/bin/power-menu"'), { description = "Power menu" })
 
 hl.bind("SUPER + V", d.exec_cmd('kitty --class clipse-enhanced "$HOME/.local/bin/clipse-wrapper"'), { description = "Quick clipboard" })
@@ -25,7 +25,7 @@ hl.bind("SUPER SHIFT + X", d.send_shortcut({ mods = "CTRL", key = "X" }), { desc
 hl.bind("SUPER + P", d.send_shortcut({ mods = "SHIFT", key = "Insert" }), { description = "Universal paste" })
 hl.bind("SUPER CTRL ALT + C", d.exec_cmd('"$HOME/.local/bin/clipboard-menu" --clear'), { description = "Confirm Clipse history and image clear" })
 hl.bind("SUPER ALT SHIFT + C", d.exec_cmd("hyprshot -m region -z --clipboard-only"), { description = "Screenshot to clipboard" })
-hl.bind("SUPER SHIFT CTRL ALT + C", d.exec_cmd('"$HOME/.local/bin/dragon-clipboard-session" --restart'), { description = "Restart clipboard owner" })
+hl.bind("SUPER SHIFT CTRL ALT + C", d.exec_cmd('"$HOME/.local/bin/dragon-session-outputs" clipboard-restart'), { description = "Restart clipboard owner" })
 
 hl.bind("SUPER + K", d.group.toggle(), { description = "Toggle window group" })
 hl.bind("SUPER CTRL + Tab", d.group.next(), { description = "Next grouped window" })

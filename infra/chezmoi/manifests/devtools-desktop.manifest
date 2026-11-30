@@ -3,9 +3,4 @@ required|packages/kitty/.config/kitty|dot_config/kitty
 exclude||dot_config/kitty/colors.conf
 exclude||dot_config/kitty/font.conf
 required|packages/kitty/.config/kitty/font.conf|dot_config/dragon/kitty-font.defaults.conf
-required|packages/zed/.config/zed|dot_config/zed
-required|packages/alacritty/.config/alacritty|dot_config/alacritty
-exclude||dot_config/alacritty/font.toml
-required|packages/alacritty/.config/alacritty/font.toml|dot_config/dragon/alacritty-font.defaults.toml
-exclude||dot_config/alacritty/alacritty.toml.backup
 required|packages/fcitx5/.config/fcitx5|dot_config/fcitx5

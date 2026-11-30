@@ -60,7 +60,19 @@ def keyboard():
 
 
 def idle():
-    update("idle", [str(BIN / "idle-status")], json_field="tooltip")
+    try:
+        result = subprocess.run([str(BIN / "dragon-session-outputs"), "idle-status"],
+                                capture_output=True, text=True, timeout=25)
+        value = json.loads(result.stdout)
+        if (result.returncode not in (0, 1) or not isinstance(value, dict)
+                or type(value.get("available")) is not bool
+                or not isinstance(value.get("tooltip"), str) or not value["tooltip"]):
+            raise ValueError("invalid idle status")
+        state["idle"] = value["tooltip"]
+        state["idle_available"] = result.returncode == 0 and value["available"]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        state["idle"] = "Idle unavailable"
+        state["idle_available"] = False
 
 
 def power():

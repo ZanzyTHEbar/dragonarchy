@@ -1,1 +1,1 @@
-required|packages/hyprland/platforms/debian/polkit-agent.conf|dot_config/systemd/user/polkit-agent.service.d/provider.conf
+required|packages/hyprland/platforms/debian/polkit-agent.conf|dot_config/dragon/polkit-agent

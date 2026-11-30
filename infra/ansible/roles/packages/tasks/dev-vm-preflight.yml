@@ -1,0 +1,136 @@
+---
+- name: Require complete developer guest selection and supported target facts
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'dev-vm'
+      - host_role == 'server'
+      - host_desktop_stack == 'none'
+      - host_platform_family == 'debian'
+      - target_profile | default('') == 'remote-host'
+      - target_connection | default('') == 'ssh'
+      - ansible_connection | default('') == 'ssh'
+      - ansible_facts.system == 'Linux'
+      - ansible_facts.os_family == 'Debian'
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version == '26.04'
+      - ansible_facts.architecture == 'x86_64'
+      - "['core_cli', 'dev', 'dev_vm_toolchain'] | difference(packages_manifest_resolved_groups) | length == 0"
+      - >-
+        packages_manifest_plan.groups | selectattr('group', 'equalto', 'dev_vm_toolchain')
+        | selectattr('manager', 'equalto', 'script') | map(attribute='packages') | flatten | unique | sort
+        == packages_dev_vm_script_tools | sort
+      - "['git', 'openjdk-17-jdk-headless', 'rustc', 'cargo', 'golang-go', 'ccache', 'curl'] | difference(resolved_package_list_apt) | length == 0"
+    fail_msg: "The complete dev_vm_toolchain selection requires the headless dev-vm profile over SSH on Ubuntu 26.04 amd64."
+
+- name: Admit definitive developer VM cache storage before package actions
+  ansible.builtin.import_role:
+    name: dev_vm_caches
+    tasks_from: preflight
+
+- name: Admit the pinned developer VM releases before package actions
+  ansible.builtin.import_role:
+    name: dev_vm_agent_tools
+    tasks_from: preflight
+
+- name: Admit the isolated Rustup driver before package actions
+  ansible.builtin.import_role:
+    name: dev_vm_rust
+    tasks_from: preflight
+
+- name: Check the Bun baseline instruction set
+  ansible.builtin.command:
+    argv: [/usr/bin/grep, -qw, sse4_2, /proc/cpuinfo]
+  register: packages_dev_vm_cpu
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+- name: Require SSE4.2 in the guest CPU model
+  ansible.builtin.assert:
+    that: packages_dev_vm_cpu.rc == 0
+    fail_msg: "Bun's Linux x64 baseline requires SSE4.2; review guest CPU settings before applying."
+
+- name: Load concrete developer guest release pins and paths
+  ansible.builtin.include_vars: "{{ role_path }}/vars/dev-vm.yml"
+
+- name: Inspect system publication directories without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: [/usr/local, /usr/local/bin, /usr/local/lib]
+  register: packages_dev_vm_system_dirs
+
+- name: Refuse redirected or writable system publication directories
+  ansible.builtin.assert:
+    that:
+      - item.stat.isdir | default(false)
+      - not (item.stat.islnk | default(false))
+      - item.stat.uid == 0
+      - not (item.stat.wgrp or item.stat.woth)
+    fail_msg: "{{ item.item }} is not a safe root-owned directory."
+  loop: "{{ packages_dev_vm_system_dirs.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Inspect the dedicated toolchain directory and its managed children
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    follow: false
+    get_checksum: false
+  loop:
+    - {path: "{{ packages_dev_vm_root }}", type: isdir}
+    - {path: "{{ packages_dev_vm_root }}/.dragonarchy-owner", type: isreg}
+    - {path: "{{ packages_dev_vm_root }}/dragonarchy-android-sdk", type: isreg}
+    - {path: "{{ packages_dev_vm_bun_root }}", type: isdir}
+    - {path: "{{ packages_dev_vm_bun_root }}/release.zip", type: isreg}
+    - {path: "{{ packages_dev_vm_bun_root }}/LICENSE", type: isreg}
+    - {path: "{{ packages_dev_vm_bun_archive_dir }}", type: isdir}
+    - {path: "{{ packages_dev_vm_bun_archive_dir }}/bun", type: isreg}
+  register: packages_dev_vm_paths
+
+- name: Refuse unsafe nodes inside the developer guest toolchain directory
+  ansible.builtin.assert:
+    that: >-
+      not item.stat.exists or
+      (item.stat[item.item.type] | default(false) and not (item.stat.islnk | default(false))
+       and item.stat.uid == 0 and not (item.stat.wgrp or item.stat.woth))
+    fail_msg: "{{ item.item.path }} has an unknown or unsafe owner; no adoption is authorized."
+  loop: "{{ packages_dev_vm_paths.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+
+- name: Require a managed owner marker in an existing toolchain directory
+  ansible.builtin.assert:
+    that: packages_dev_vm_paths.results[1].stat.isreg | default(false)
+    fail_msg: "{{ packages_dev_vm_root }} already exists without its managed owner marker."
+  when: packages_dev_vm_paths.results[0].stat.exists
+
+- name: Read the existing developer guest toolchain owner
+  ansible.builtin.slurp:
+    src: "{{ packages_dev_vm_root }}/.dragonarchy-owner"
+  register: packages_dev_vm_existing_owner
+  when: packages_dev_vm_paths.results[0].stat.exists
+
+- name: Refuse adopting a toolchain directory belonging to another owner
+  ansible.builtin.assert:
+    that: (packages_dev_vm_existing_owner.content | b64decode) == (packages_dev_vm_owner ~ '\n')
+    fail_msg: "{{ packages_dev_vm_root }} belongs to another owner; explicit cutover is required."
+  when: packages_dev_vm_paths.results[0].stat.exists
+
+- name: Inspect native command paths and managed publication links
+  ansible.builtin.stat:
+    path: "{{ item[0] }}/{{ item[1].name }}"
+    follow: false
+  loop: "{{ ['/usr/bin', '/usr/local/bin'] | product(packages_dev_vm_links) | list }}"
+  register: packages_dev_vm_commands
+
+- name: Preserve competing command owners
+  ansible.builtin.assert:
+    that: >-
+      not item.stat.exists or
+      (item.item[0] == '/usr/local/bin' and item.stat.islnk | default(false)
+       and item.stat.uid == 0 and item.stat.lnk_target == item.item[1].target)
+    fail_msg: "{{ item.item[0] }}/{{ item.item[1].name }} has another owner; explicit cutover is required."
+  loop: "{{ packages_dev_vm_commands.results }}"
+  loop_control:
+    label: "{{ item.item[0] }}/{{ item.item[1].name }}"

@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted design direction for implementation hand-off.
+Historical design record for the retired shell package path. It is not an
+implementation hand-off or an operating guide. See the
+[managed package contract](../../architecture/package-manifest-contract.md).
 
 ## Scope
 
@@ -18,7 +20,7 @@ Primary repo context:
 - `scripts/lib/manifest-toml.sh`
 - `README.md`
 - `tests/vm/debian-headless/README.md`
-- `docs/design/install-elevation.md`
+- Retired installer-elevation design (Git history).
 
 These define the current package intent model, bundle system, adapter-based install flow, and Debian validation scope.
 

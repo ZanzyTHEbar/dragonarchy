@@ -1,0 +1,15 @@
+---
+dev_vm_cache_wrapper: /usr/local/bin/dragonarchy-cache
+dev_vm_cache_corepack_version: 0.36.0
+dev_vm_cache_corepack_root: "/usr/local/lib/dragonarchy-dev-vm-corepack-{{ dev_vm_cache_corepack_version }}"
+dev_vm_cache_corepack_sha256: 9128cfe26aee0c99f4fc68c15c6b8b12309a68be0de2c012cdfea2a463cb722f
+dev_vm_cache_corepack_dirs: ["", /package, /package/dist, /package/dist/lib]
+dev_vm_cache_corepack_files:
+  - path: package/LICENSE.md
+    sha256: 30a7b8ba5c4483d97d6123f5634da2362d578fb81f42ed6e1dfbb84fb1cd8fe4
+  - path: package/package.json
+    sha256: 6f431b9a91afe6b4757f4b5a3855e2f79e2f366dd4242fd397713932aa3a2714
+  - path: package/dist/corepack.js
+    sha256: 3655bc798f300951f2070fee411b337d626b0c3ae80c2d24c46ccac4595d4bf9
+  - path: package/dist/lib/corepack.cjs
+    sha256: abd6f0e7b4e2af310243e202fd908ea64cda545786222f0a3d3f62426e8ad66e

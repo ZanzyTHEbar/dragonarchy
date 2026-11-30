@@ -15,8 +15,10 @@ packages_capability_groups:
   bluetooth: bluetooth_service
   bluetooth_ui: desktop_bluetooth_support
   brightness_control: desktop_brightness_support
+  docker: native_docker
   nfs_client: nfs_client
   libinput_gestures: hardware_libinput_gestures
+  plymouth: plymouth
 
 # Features passed to manifest resolution (requires_features), comma-separated.
 # Extended in resolve.yml from host_desktop_stack.
@@ -27,3 +29,6 @@ packages_dotfiles_repo_root: "{{ (role_path ~ '/../../../..') if role_path is de
 # Required unprovided tiers block completion. Legacy report overrides are refused.
 packages_pending_paru_policy: fail
 packages_pending_script_policy: fail
+
+# Dev guest providers are admitted as a complete, host-scoped set.
+packages_dev_vm_script_tools: [bun, cargo-gc, dragonarchy-android-sdk, dragonarchy-rust, git-twig, opencode, workmux]

@@ -23,6 +23,5 @@ base_polkit_admin_identities:
   - unix-group:sudo
 host_profile_packages:
   - core_cli
-  - dev
   - hyprland_session
 legacy_host_directory: hosts/ubuntu-mobile-dev

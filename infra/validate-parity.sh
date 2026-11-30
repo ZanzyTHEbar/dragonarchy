@@ -5,7 +5,7 @@
 # Usage: ./infra/validate-parity.sh --host <hostname>
 #
 # Checks static control-plane coverage for an active inventory host.
-# Read-only; success is not proof of behavioral parity or migration completion.
+# Read-only; success is not proof of behavioral parity.
 
 set -euo pipefail
 
@@ -35,8 +35,8 @@ if [[ -z "${HOST_NAME}" ]]; then
     usage
 fi
 
-INVENTORY="${REPO_ROOT}/infra/ansible/inventory/hosts.yml"
-HOST_VARS="${REPO_ROOT}/infra/ansible/inventory/host_vars/${HOST_NAME}.yml"
+ANSIBLE_DIR="${SCRIPT_DIR}/ansible"
+INVENTORY="${ANSIBLE_DIR}/inventory/hosts.yml"
 
 ERRORS=0
 WARNINGS=0
@@ -66,67 +66,63 @@ if ! command -v ansible-inventory >/dev/null 2>&1; then
     exit 1
 fi
 
-# --host can succeed with {} for an unknown host; require listed membership.
-if ! INVENTORY_JSON=$(ansible-inventory -i "${INVENTORY}" --list 2>/dev/null); then
+# Use one snapshot for exact group membership and effective variables. Ansible
+# handles both file- and directory-form host_vars and their precedence.
+if ! INVENTORY_JSON=$(ANSIBLE_CONFIG="${ANSIBLE_DIR}/ansible.cfg" \
+    ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=True \
+    ansible-inventory -i "${INVENTORY}" --playbook-dir "${ANSIBLE_DIR}/playbooks" --list); then
     error "Failed to list Ansible inventory: ${INVENTORY}"
     exit 1
 fi
 
-if ! printf '%s\n' "${INVENTORY_JSON}" | python3 -c '
-import json, sys
-data = json.load(sys.stdin)
-target = sys.argv[1]
-sys.exit(0 if any(target in (group.get("hosts") or [])
-                  for name, group in data.items()
-                  if name != "_meta" and isinstance(group, dict)) else 1)
-' "${HOST_NAME}"; then
-    error "Host '${HOST_NAME}' not found in inventory"
-    exit 1
-fi
+if ! inventory_fields=$(python3 -c '
+import json
+import sys
 
-ok "Host '${HOST_NAME}' exists in inventory"
 
-if [[ ! -f "${HOST_VARS}" ]]; then
-    warn "No host_vars file: ${HOST_VARS}"
-else
-    ok "host_vars file exists"
-fi
+def object_value(value, name):
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be an object")
+    return value
 
-# Parse host variables via ansible-inventory JSON
-HOST_JSON=$(ansible-inventory -i "${INVENTORY}" --host "${HOST_NAME}" 2>/dev/null)
 
-# Check capabilities declared
-declared_caps=$(printf '%s\n' "${HOST_JSON}" | python3 -c "import sys, json; d=json.load(sys.stdin); caps=d.get('host_capabilities',[]); print('\n'.join(caps))" || true)
+def names(value, name):
+    if not isinstance(value, list) or any(
+        not isinstance(item, str) or not item or any(c.isspace() for c in item)
+        for item in value
+    ):
+        raise ValueError(f"{name} must be a list of names")
+    return value
 
-if [[ -z "${declared_caps}" ]]; then
-    warn "No capabilities declared for host"
-else
-    ok "Capabilities declared: $(printf '%s\n' "${declared_caps}" | tr '\n' ' ')"
-fi
-
-# Check GPU stack
-gpu_stack=$(printf '%s\n' "${HOST_JSON}" | python3 -c "import sys, json; d=json.load(sys.stdin); gpus=d.get('host_gpu_stack',[]); print('\n'.join(gpus))" || true)
-
-if [[ -n "${gpu_stack}" ]]; then
-    ok "GPU stack: $(printf '%s\n' "${gpu_stack}" | tr '\n' ' ')"
-fi
-
-# Query inventory group membership so role coverage includes group-applied roles.
-inventory_groups=$(printf '%s\n' "${INVENTORY_JSON}" | python3 -c "
-import sys, json
 
 target = sys.argv[1]
-data = json.load(sys.stdin)
 parents = {}
 groups = set()
 
-for name, group in data.items():
-    if name == '_meta' or not isinstance(group, dict):
-        continue
-    if target in (group.get('hosts') or []):
-        groups.add(name)
-    for child in (group.get('children') or []):
-        parents.setdefault(child, set()).add(name)
+try:
+    data = object_value(json.load(sys.stdin), "inventory")
+    meta = object_value(data.get("_meta"), "_meta")
+    hostvars = object_value(meta.get("hostvars"), "_meta.hostvars")
+    for name, group in data.items():
+        if name == "_meta":
+            continue
+        group = object_value(group, name)
+        if target in names(group.get("hosts", []), f"{name}.hosts"):
+            groups.add(name)
+        for child in names(group.get("children", []), f"{name}.children"):
+            parents.setdefault(child, set()).add(name)
+
+    if not groups:
+        raise ValueError(f"Host {target!r} not found in inventory")
+
+    # Ansible omits hostvars entries for hosts with no effective variables.
+    variables = object_value(hostvars.get(target, {}), f"variables for {target}")
+    for key in ("host_capabilities", "host_gpu_stack"):
+        if key in variables:
+            values = " ".join(names(variables[key], key))
+            print(f"{key}={values}")
+except ValueError as exc:
+    sys.exit(str(exc))
 
 pending = list(groups)
 while pending:
@@ -136,11 +132,36 @@ while pending:
             groups.add(parent)
             pending.append(parent)
 
-print('\n'.join(sorted(groups)))
-" "${HOST_NAME}" || true)
+print("groups=" + " ".join(sorted(groups)))
+' "${HOST_NAME}" <<< "${INVENTORY_JSON}"); then
+    error "Failed to resolve Ansible inventory for '${HOST_NAME}'"
+    exit 1
+fi
 
-if [[ -n "${inventory_groups}" ]]; then
-    ok "Inventory groups: $(printf '%s\n' "${inventory_groups}" | tr '\n' ' ')"
+ok "Host '${HOST_NAME}' exists in inventory"
+declared_caps=()
+gpu_stack=()
+inventory_groups=()
+capabilities_declared=false
+while IFS='=' read -r field values; do
+    case "${field}" in
+        host_capabilities)
+            capabilities_declared=true
+            read -r -a declared_caps <<< "${values}"
+            ok "Capabilities declared: ${values:-none}"
+            ;;
+        host_gpu_stack)
+            read -r -a gpu_stack <<< "${values}"
+            ok "GPU stack: ${values:-none}"
+            ;;
+        groups)
+            read -r -a inventory_groups <<< "${values}"
+            ok "Inventory groups: ${values}"
+            ;;
+    esac
+done <<< "${inventory_fields}"
+if [[ "${capabilities_declared}" == false ]]; then
+    warn "No capabilities declared for host"
 fi
 
 # ---------------------------------------------------------------------------
@@ -176,8 +197,7 @@ add_expected_role() {
 }
 
 # Add GPU roles based on GPU stack
-while IFS= read -r gpu; do
-    [[ -n "${gpu}" ]] || continue
+for gpu in "${gpu_stack[@]}"; do
     gpu_normalized="${gpu,,}"
     gpu_normalized="${gpu_normalized//-/_}"
     case "${gpu_normalized}" in
@@ -185,11 +205,10 @@ while IFS= read -r gpu; do
         nvidia) add_expected_role nvidia ;;
         intel|intel_gpu) add_expected_role intel_gpu ;;
     esac
-done <<< "${gpu_stack:-}"
+done
 
 # Add capability-based roles
-while IFS= read -r cap; do
-    [[ -n "${cap}" ]] || continue
+for cap in "${declared_caps[@]}"; do
     case "${cap}" in
         tlp) add_expected_role tlp ;;
         fingerprint) add_expected_role fingerprint ;;
@@ -202,11 +221,10 @@ while IFS= read -r cap; do
         networkmanager) add_expected_role networkmanager ;;
         acpi_wakeup) add_expected_role acpi_wakeup ;;
     esac
-done <<< "${declared_caps:-}"
+done
 
 # Add roles applied by inventory group membership.
-while IFS= read -r group; do
-    [[ -n "${group}" ]] || continue
+for group in "${inventory_groups[@]}"; do
     case "${group}" in
         tlp) add_expected_role tlp ;;
         fingerprint) add_expected_role fingerprint ;;
@@ -225,7 +243,7 @@ while IFS= read -r group; do
         networkmanager) add_expected_role networkmanager ;;
         acpi_wakeup) add_expected_role acpi_wakeup ;;
     esac
-done <<< "${inventory_groups:-}"
+done
 
 for role in "${EXPECTED_ROLES[@]}"; do
     role_dir="${REPO_ROOT}/infra/ansible/roles/${role}"
@@ -286,31 +304,14 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Section 4: Legacy retirement check
+# Section 4: Managed entrypoint check
 # ---------------------------------------------------------------------------
 
 echo ""
-echo "==> Legacy retirement check"
-
-# Check that host setup.sh has deprecation notice
-SETUP_SCRIPT="${REPO_ROOT}/hosts/${HOST_NAME}/setup.sh"
-if [[ -f "${SETUP_SCRIPT}" ]]; then
-    if grep -q "DEPRECATED" "${SETUP_SCRIPT}"; then
-        ok "setup.sh has deprecation notice"
-    else
-        warn "setup.sh missing deprecation notice"
-    fi
-else
-    ok "No legacy setup.sh (already removed)"
-fi
-
-# Check that install.sh is NOT the recommended entrypoint
-if [[ -f "${REPO_ROOT}/install.sh" ]]; then
-    warn "Legacy install.sh still exists (should be deprecated)"
-fi
+echo "==> Managed entrypoint check"
 
 if [[ -f "${REPO_ROOT}/install" ]]; then
-    ok "New ./install entrypoint exists"
+    ok "./install entrypoint exists"
 else
     error "Missing ./install entrypoint"
 fi

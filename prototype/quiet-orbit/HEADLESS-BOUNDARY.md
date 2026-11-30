@@ -28,13 +28,12 @@ The existing native, non-polling interaction design remains the target.
   `bd0a019f1c4ed911eeb974f6e396d1eae9777ebac19a773361c1291a90addc5c`.
   `/usr/bin/grim`: `1.4.0+ds-2build3`, SHA-256
   `405f50c562ec2dc4329cf633f5a45190d3c49b0ec473df1a8e9f3618a596bf23`.
-- The exact seven-patch Pleamar v0.4.31 binary is privately retained at
-  `/mnt/common/quiet-orbit-build.smAv26Rk/popup-order.FSRd24Lu/pleamar`, SHA-256
+- The previously built seven-patch Pleamar v0.4.31 binary had SHA-256
   `e59150438febf1f00df03c31df93ffb1f18850b02c9c1d79e2c66bdb0237191d`.
-  Its source and locked offline build provenance are in `popup-order.FSRd24Lu/result.md`
-  in that private directory. Its Linux dependencies include Wayland client,
-  wgpu/Vulkan, fontconfig, D-Bus and audio integrations; declared services can
-  attempt connections and must never see host sockets.
+  The binary is not available at its former scratch location. Its Linux
+  dependencies include Wayland client, wgpu/Vulkan, fontconfig, D-Bus and audio
+  integrations; declared services can attempt connections and must never see
+  host sockets.
 - `/usr/share/vulkan/icd.d/lvp_icd.json` points to `libvulkan_lvp.so`. An
   isolated `vulkaninfo --summary` with only this ICD, a private `/dev` without
   DRM, network unshared and two llvmpipe threads reported a CPU llvmpipe device
@@ -55,13 +54,12 @@ The existing native, non-polling interaction design remains the target.
   private `/dev` without `/dev/dri`, no `/run/user`, no display or session bus
   variables, and no host socket binds. This is a surfaceless software context
   enumeration, **not** GBM allocation, a compositor, a Wayland surface or
-  presentation. The exact command, binary provenance and output are in the
-  private receipt `/mnt/common/orbit-egl-preflight.BRa89FR9/result.md`.
+  presentation.
 - Cached protocol source exists despite the absent system XML: `wayland-protocols-wlr-0.3.12/wlr-protocols/unstable/wlr-virtual-pointer-unstable-v1.xml`
   specifies relative/absolute motion, button and frame requests, plus a v2
   optional output hint; `wayland-protocols-misc-0.3.12/protocols/virtual-keyboard-unstable-v1.xml`
-  requires a seat and keymap before key events. Both are in the private cargo
-  registry named in the receipt. Installed Hyprland binary strings include both
+  requires a seat and keymap before key events. Installed Hyprland binary
+  strings include both
   manager names, but neither those strings nor client protocol definitions prove
   registry exposure, authorization, event delivery, or that the exact installed
   compositor implements the expected version. No audited private injector or
@@ -109,15 +107,12 @@ connection. A future client must accept only that explicitly supplied socket,
 never discover a display, and validate the directory and peer, registry
 versions, seat/output and event ordering; it needs bounded press/release and
 keymap/error cleanup. Those contracts are not established by generated protocol
-bindings. No compositor, socket or input client was run. Exact source hashes,
-commands, limits and proposed follow-up:
-`/mnt/common/orbit-input.Gwr8haVI/result.md`.
+bindings. No compositor, socket or input client was run.
 
 ## Candidate isolation and procedure, after approval only
 
-1. Create a new mode-0700 fixture under the owned
-   `/mnt/common/quiet-orbit-build.smAv26Rk` directory. Put a minimal explicit
-   Hyprland config, scene/palette copies, HOME, XDG config/cache/data/state,
+1. Create a new mode-0700 fixture in approved private scratch. Put a minimal
+   explicit Hyprland config, scene/palette copies, HOME, XDG config/cache/data/state,
    TMPDIR and mode-0700 runtime directory there. The Hyprland config must disable
    Xwayland and contain no `exec`, `exec-once`, `source`, autostart, portal or
    host configuration imports. Do not use the host config or session.
@@ -254,9 +249,8 @@ insufficient ancestor headroom, failed configuration/readback/migration, any
 unexpected task, timeout or cleanup error. Never adjust a parent or sibling,
 and never deliberately exhaust host memory. Values are conservative proposals,
 not measured service requirements; swap denial or a 128 MiB cap could still
-kill the owned test if assumptions fail. Exact read-only inventory, source and
-limitations are in `/mnt/common/orbit-cgroup.4uHQfjaG/result.md`. A successful
-preflight would not authorize or qualify a compositor.
+kill the owned test if assumptions fail. A successful preflight would not
+authorize or qualify a compositor.
 
 Smallest later requested authorization for the next step: **one disposable, bounded
 private Hyprland/D-Bus/Pleamar headless smoke attempt under the isolation above,
