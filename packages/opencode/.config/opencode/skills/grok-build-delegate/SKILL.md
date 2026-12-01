@@ -1,6 +1,6 @@
 ---
 name: grok-build-delegate
-description: Delegate tasks to local Grok Build via the `grok` CLI. Use when the user explicitly asks for Grok, Grok Build, grok-build, a Grok second opinion, Grok implementation/review, or Grok-specific features like best-of-n, self-check, worktrees, model selection, effort tuning, sandboxing, or permission-mode control.
+description: Use the local Grok Build CLI when the user asks for Grok delegation, implementation, or a second opinion.
 ---
 
 # Grok Build Delegate
@@ -23,7 +23,7 @@ Do not use this just because a task is a coding task. Use native OpenCode tools 
 3. If the CLI reports unauthenticated, stop before delegation and tell the user to run `grok login` or configure `XAI_API_KEY`.
 4. Identify the correct working directory. Prefer the repository root or the smallest relevant project directory.
 5. Decide whether Grok is read-only, allowed to edit, or isolated in a worktree. Default to read-only.
-6. Put the prompt in a temp file under `/tmp/opencode` rather than passing a long inline prompt.
+6. For a long prompt, use a file in a private job directory created under the global `AGENTS.md` scratch policy.
 
 ## Default Read-Only Delegation
 
@@ -122,11 +122,11 @@ After every delegated run:
 4. Run targeted validation yourself when behavior changed.
 5. Report Grok's session ID when useful for follow-up.
 
-Useful audit commands:
+For an explicitly requested export or trace, set `SCRATCH_JOB` to the verified private job directory first:
 
 ```bash
-grok export <SESSION_ID> /tmp/opencode/grok-<task-slug>.md
-grok trace <SESSION_ID> --local --json -o /tmp/opencode/grok-<task-slug>.tar.gz
+grok export <SESSION_ID> "${SCRATCH_JOB:?set the verified scratch job}/grok-session.md"
+grok trace <SESSION_ID> --local --json -o "${SCRATCH_JOB:?set the verified scratch job}/grok-trace.tar.gz"
 grok sessions list
 ```
 

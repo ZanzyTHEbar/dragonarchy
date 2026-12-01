@@ -15,8 +15,7 @@ Branch or PR CI is failing and needs a fast, iterative path to green checks.
 2. Inspect failed jobs and extract the first actionable error. Use GitHub Actions logs when available; otherwise use the check link to identify the failing command or service.
 3. Apply the smallest safe fix for one failure cause.
 4. Re-run the relevant local validation.
-5. Push and re-check the PR check set only when the user explicitly asked for CI repair on a PR or approved pushing.
-6. Repeat until green or blocked.
+5. Push and recheck only when pushing is authorized. If iterative monitoring was requested, use `loop-on-ci`; otherwise report the result and any remaining failures.
 
 ## Guardrails
 

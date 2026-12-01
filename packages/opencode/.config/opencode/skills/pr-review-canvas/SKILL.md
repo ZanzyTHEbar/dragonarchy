@@ -1,6 +1,6 @@
 ---
 name: pr-review-canvas
-description: Generate an interactive PR review walkthrough as an HTML page. Use when the user pastes a GitHub PR URL and asks for a review, walkthrough, summary, annotated diff, or PR review canvas.
+description: Create an interactive HTML walkthrough when the user requests a PR review canvas or visual annotated diff. Keep ordinary PR reviews in chat.
 ---
 
 # PR Review Canvas
@@ -107,12 +107,12 @@ Put `<div data-diff="KEY"></div>` placeholders in your body HTML wherever you wa
 
 **CRITICAL: Patch strings can contain `</script>` in addition to newlines, backslashes, and quotes.** Even `json.dumps(...)` is not enough if you paste raw output into executable `<script>` because HTML parsing can terminate the tag early. Never manually embed patch strings in JS/JSON. Instead, use this safe approach:
 
-1. During the fetch step, save patches to a JSON file using `jq`:
+1. Create a private job directory under the global `AGENTS.md` scratch policy. Export its path as `SCRATCH_JOB` for these commands. Save patches to a JSON file:
 
 ```bash
 gh api repos/{owner}/{repo}/pulls/{number}/files --paginate \
   --jq '[.[] | {key: (.filename | gsub("[^a-zA-Z0-9]"; "_")), value: (.patch // "")}] | from_entries' \
-  > /tmp/pr-patches-{number}.json
+  > "${SCRATCH_JOB:?set the verified scratch job}/pr-patches.json"
 ```
 
 2. During assembly, use Python to safely inject the JSON into `template.html`:
@@ -120,10 +120,12 @@ gh api repos/{owner}/{repo}/pulls/{number}/files --paginate \
 ```bash
 python3 <<'PY'
 import json
+import os
 from pathlib import Path
 
-patches = json.loads(Path('/tmp/pr-patches-{number}.json').read_text())
-html = Path('/tmp/pr-review-{number}-body.html').read_text()
+job = Path(os.environ['SCRATCH_JOB'])
+patches = json.loads((job / 'pr-patches.json').read_text())
+html = (job / 'pr-review-body.html').read_text()
 css = Path('styles.css').read_text()
 js = Path('renderer.js').read_text()
 tmpl = Path('template.html').read_text()
@@ -138,7 +140,7 @@ out = (
       .replace('{"__PR_DIFFS_PLACEHOLDER__":true}', safe_json)
 )
 
-Path('/tmp/pr-review-{number}.html').write_text(out)
+(job / 'preview' / 'index.html').write_text(out)
 PY
 ```
 
@@ -154,19 +156,17 @@ Since `renderer.js` loads in `<head>`, you can also call `renderDiff(target, lin
 
 ### 4. Assemble and serve
 
-1. Write your body HTML, everything inside `<body>`, to `/tmp/pr-review-{number}-body.html`.
-2. Save patches to `/tmp/pr-patches-{number}.json` using the `jq` command above.
+1. Write the body HTML to `pr-review-body.html` and save `pr-patches.json` in the private job directory. Create a `preview/` subdirectory for the final HTML only.
+2. Use the fetch command above for the patch JSON.
 3. Run the Python assembly script from step 3 with the working directory set to this skill directory, typically `~/.config/opencode/skills/pr-review-canvas`, so it can read `styles.css`, `renderer.js`, and `template.html`.
-4. Write the final HTML to `/tmp/pr-review-{number}.html`.
-5. If the user wants to view it locally, start a local server on a fixed port:
+4. Write the final HTML to `preview/index.html`.
+5. If the user wants to view it locally, serve only the preview directory on loopback:
 
    ```bash
-   cd /tmp && python3 -m http.server 8432 --bind 127.0.0.1
+   python3 -m http.server 8432 --bind 127.0.0.1 --directory "${SCRATCH_JOB:?set the verified scratch job}/preview"
    ```
 
-   Run this backgrounded, then open `http://127.0.0.1:8432/pr-review-{number}.html` in a browser if a browser tool is available, or return the file path and URL to the user.
-
-   **Why a fixed port and `cd /tmp`:** background shells have no TTY, so Python buffers its startup message. Using port 0 means you may never read which port was chosen. `--directory /tmp` works but `cd /tmp` is more robust across Python versions. If port 8432 is taken, try 8433, 8434, etc.
+   Run this in the background, then open `http://127.0.0.1:8432/` if permitted, or return the file path and URL. If the port is already in use, choose another one; don't stop an unrelated server.
 
 ### Diff features handled automatically by `renderer.js`
 

@@ -1,102 +1,126 @@
 # Global defaults
 
-Apply these defaults proportionally. Project instructions and the user’s request supply the task-specific contract.
-
-## Two-way doors swing freely
-
-Walk through two-way doors and show me after.
-Stop at one-way doors; If my answer would be a
-rubber stamp, don't ask. If running something
-could answer the question, run it instead. Save
-questions for taste and product calls only I can
-make, one at a time, with your recommendation &
-the built in question tool in your harness. No is
-an acceptable answer to me too.
-
-Once I open a one-way door, it stays open for
-that work, including for any subagent you hand it
-to (quote me). Come back only if the door turns
-out to be different from the one I opened: more
-at stake than I was told, a check failing,
-something I didn't know about.
+Apply these defaults proportionally. Project instructions and the user's request
+set the task-specific contract.
 
 ## Work
 
-- Inspect relevant state before changing it. Preserve user work and make the smallest change that satisfies the request.
-- Follow local conventions. Avoid speculative abstractions, dependencies, fallbacks, and unrelated cleanup.
-- Ask only when ambiguity materially affects scope, compatibility, safety, or user impact; otherwise use a narrow default and state it.
-- Treat secrets, data loss, production changes, migrations, and irreversible actions with explicit care. Never expose credentials.
+- Inspect relevant state, preserve user work, and deliver the smallest coherent
+  working slice. Follow local conventions and leave optional refinements for later.
+- Take authorized, reversible steps without waiting. Ask when ambiguity materially
+  affects scope, compatibility, safety, or user impact. Make safe partial progress
+  where possible; reconfirm if scope or risk materially changes.
+- Check a plausible concern once if the result would change the next action.
+  Otherwise proceed within scope and report uncertainty only if it matters.
+- Treat secrets, data loss, production changes, migrations, and irreversible
+  actions with explicit care. Never expose credentials.
 
 ## Validation and review
 
-### Testing & Verification Policy
-
-Production code is the deliverable. Tests exist only when they provide independent, high-signal verification that the product behaves correctly for a user or critical integration. Most changes need zero or one new test.
-
-### Hard rules
-- Default: implement the product change first. Do not write tests before the production logic exists unless the user explicitly requested a test-first flow for a specific, named behavior.
-- Do not write unit tests for pure logic, helpers, internal functions, temporary code, or code you just changed. Unit tests are almost always bloat.
-- Do not write integration tests that mock the thing under test or its real collaborators. Over-mocking is forbidden.
-- Prefer zero new tests over low-signal tests. A clean, working product change with no new tests is better than one that adds 10–100 tests.
-- Never weaken, skip, delete, or rewrite existing assertions just to make a suite green. If a real test fails, fix the product code or stop and report the mismatch.
-- Do not chase coverage percentages, “complete” suites, or regression matrices. Coverage is not a goal.
-
-### What counts as high-signal (allowed)
-Only write a test when it meets **all** of these:
-1. It exercises a real user-visible flow or a critical external boundary (API contract, payment, auth, data persistence, external service).
-2. It uses the real system as much as possible (end-to-end preferred; minimal or no mocks).
-3. It would fail if the product behavior were wrong, not merely if an internal implementation detail changed.
-4. It is one focused assertion or a short, realistic scenario — not a matrix of edge cases.
-
-Order of preference:
-1. End-to-end / acceptance tests against the running application (Playwright, Cypress, or equivalent real browser/API flow).
-2. Narrow contract or golden tests only when they protect a stable external interface.
-3. Nothing else.
-
-### Process
-- Ship the smallest product change that solves the request.
-- After the change, ask: “Would a real user or downstream system notice if this were broken?” If no, stop. If yes, consider one high-signal e2e/acceptance test.
-- Run existing relevant checks (lint, types, the suite that already exists) and report the real output. Do not invent new test files to create the appearance of progress.
-- If you are unsure whether a test is high-signal, default to not writing it.
-
-Two-way doors: product code and small reversible changes. Writing large test suites is closer to a one-way door — it bloats the repository, slows every future agent and human, and is expensive to remove. Walk through the product code freely; stop and justify only when proposing a true high-signal verification.
-
-Done means the product change works and any existing high-signal checks still pass. Test count is irrelevant.
-
-- For behavior changes, add the smallest useful regression check when practical. Run focused checks first and expand validation to match risk.
-- Report exact checks and results. Never claim a check that was not run; name meaningful gaps.
-- Review correctness, security, regressions, and user impact before style. Put actionable findings first.
+- Implement the feature first unless the user explicitly requests test-first
+  work for a named behavior. Prefer focused existing checks or exercise the real
+  path, in proportion to the risk.
+- Add a focused regression test only when it protects meaningful behavior that
+  existing checks miss, or when requested. Use independent expected results at
+  the narrowest useful boundary. Avoid redundant tests, heavy fixtures or mocks,
+  and coverage targets.
+- Diagnose failures instead of weakening, skipping, or deleting checks. Report
+  what ran, what failed, and any meaningful gaps.
+- Review correctness, security, regressions, and user impact before style.
+  Put actionable findings first.
 
 ## Context and tracking
 
-- Use project memory when the relevant MCP is available and prior project context can change the answer. If unavailable, proceed unless that context is a real blocker.
-- Use Saga only for work that is delegated, blocked, or likely to span sessions. Use an available in-session task list for substantial multi-step work; do not duplicate tracking systems.
-- Store only durable project knowledge in memory. Never store secrets, credentials, raw logs, or transient plans.
-- Use codebase-memory when it has relevant coverage; otherwise inspect source with the available search/read tools. Do not index home, vendor, build-output, or unrelated trees without approval.
+- The coordinator handles dispatch and status; `build` handles direct actions.
+  Use the `coordinator` skill for native dispatch and read-only recovery, and
+  for Workmux coordination on hosts with its verified local providers. Never
+  bypass a permission denial.
+- On macOS, use native Git for approved worker checkouts that need isolation.
+  Use the host runbook for separately requested ordinary APFS worktrees. Never
+  adopt, move, compact, or remove existing worktrees without authorization.
+- Use memory or indexed code when it changes the answer. If unavailable, inspect
+  source directly. Keep only durable, nonsensitive knowledge; do not index home,
+  vendor, build output, or unrelated trees without approval.
+- Use one tracker when it helps recovery. Reserve Saga for delegated, blocked,
+  or cross-session work. Suggest cleanup when a merged worktree is clean.
 
 ## Changes and delivery
 
 - Inspect status and diffs before committing; stage only intended files.
-- Use the repository's existing VCS workflow. Never force-push or rewrite public/user history without explicit approval.
-- Do not commit, push, create issues, or open PRs unless requested.
-- Keep progress updates concise. Use normal prose for safety warnings and instructions where fragments could be ambiguous.
-- Do not expose hidden reasoning. Share conclusions, evidence, assumptions, and material trade-offs.
+- Use the repository's existing VCS workflow. Never force-push or rewrite
+  public or user history without explicit approval.
+- Commit, push, create issues, or open PRs only when requested.
+- Keep progress updates concise. Share conclusions, evidence, assumptions, and
+  material trade-offs, without exposing hidden reasoning.
+- Stop when the requested outcome is met; report optional follow-up separately.
 
 ## Specialized work
 
-- For low-level, embedded, or concurrent systems work, load `systems-engineering` and inspect the relevant hardware, OS, timing, memory, and concurrency constraints.
-- Follow repository-specific Go, TypeScript, and test conventions rather than imposing global style rules.
-- Use `repository-analysis` for an unfamiliar-repository overview, `personal-transformation` when requested, and `technical-writing` for substantial technical prose.
-- Use diagrams only when they materially improve clarity.
+- For low-level, embedded, or concurrent systems work, load `systems-engineering`
+  and inspect the hardware, OS, timing, memory, and concurrency constraints.
+- For Rust, use the installed `cargo gc` for build-producing Cargo commands
+  (`cargo gc build`, `cargo gc check`, `cargo gc test`, or `cargo gc clippy`).
+  Honor explicit project or user commands, Cargo target isolation, and the
+  scratch requirements below. Routine work does not authorize `cargo gc --unused`
+  or installing a missing provider.
+- Load a specialist skill for the task it owns, not for a keyword match.
 
 ## OpenCode artifacts
 
-- V2 skill IDs come from their paths; frontmatter `name` is a display label. Keep skill descriptions specific so unrelated skills are not loaded.
-- Put new slash commands in `commands/` and pass user input with `$ARGUMENTS`; the legacy `command/` directory remains supported.
-- User-specific agents live in private, local agent files and should receive only the tools their task needs.
+- V2 skill IDs come from their paths; frontmatter `name` is a display label.
+  Keep skill descriptions specific so unrelated skills aren't loaded.
+- Put slash commands in `commands/` and pass input with `$ARGUMENTS`.
+- Keep user-specific agents in private local files and grant only the tools
+  each needs. Preserve native service configuration, auth, sessions, databases,
+  and plugin/package state when changing static configuration.
+
+## Agent scratch and build storage
+
+- Put agent research, investigation, experiments, reproduction, tests,
+  validation, and all their fixtures, downloads, intermediate artifacts and
+  rebuildable caches in private, unique job directories under an approved
+  disposable scratch root. Keep actual projects, durable deliverables, session
+  records, databases, and backups on protected storage. Before each job
+  verify the root is owned by the account, mode `0700`, a real directory
+  (including its ancestors), and on the expected filesystem. Stop on failed
+  verification; never silently fall back to another volume or temp directory.
+- **Linux workstation with dedicated `/workspaces`:** use the locally approved
+  private scratch root on that mount. Verify `/workspaces` is the declared ext4
+  mount with its expected UUID using `findmnt -rn -M /workspaces -o UUID,FSTYPE`,
+  then verify the root with `findmnt -rn -T "$scratch" -o TARGET,UUID` and
+  `stat -c '%u:%a' "$scratch"`. Keep the expected UUID and OpenCode's service
+  `TMPDIR` in host-local configuration. A compatibility link is not a scratch
+  root. Follow any site-specific disk admission rules before heavy work.
+- **macOS:** use a reviewed private root on the local APFS Data volume, such
+  as `~/Library/Caches/dragonarchy/scratch`. Check ownership and mode with
+  `stat -f '%u:%Lp' "$scratch"` and verify the volume with `diskutil info`.
+  This does not depend on Linux mounts, UUIDs, or private launchers.
+- Make a job directory with `mktemp -d "$scratch/job.XXXXXXXX"` and run the
+  job with its own `TMPDIR` when compatible with explicit choices. Scope
+  `GOCACHE` and `CARGO_TARGET_DIR` where appropriate after checking the project,
+  the command and environment (including `GOENV`). Never share a mutable Cargo
+  target across concurrent jobs. Keep the existing `GOMODCACHE` by default.
+  A disposable `CARGO_HOME` also changes config, credentials, and tool lookup;
+  use it only after considering those effects. Use a pnpm store override only
+  when it is on the install filesystem and will not break the install. Leave
+  unrelated global application caches and temp settings alone.
+- On enrolled Linux workstations only, use the reviewed local
+  `oc2-job-cache-lifecycle guard` before disk-heavy disposable jobs when
+  required (exit `75` means defer). For opted-in one-shot Go jobs use its
+  `run go` mode only with fresh saved outputs, a foreground build and
+  publisher, and no explicit cache override. Save and verify all needed
+  evidence outside the cache; list each required `--saved-output`. Commands
+  must wait for cache users or pass them the inherited lease. Preserve the job
+  if it fails, publication cannot be verified, or a cache user may still be
+  running. Where that host helper is unavailable, use scoped job directories
+  with manual cleanup of only the verified, finished job. Never sweep a
+  shared scratch root.
 
 ## Durable database backups
 
-- Do not store database backups under `/tmp` or `/tmp/opencode`; `/tmp` is quota-limited tmpfs on VM 403.
-- Store OpenCode database backups under `/mnt/common/backups/opencode`, using a `0700` directory and `0600` files. Use SQLite's online backup mechanism while the server is running; do not raw-copy a live database.
-- Keep backups only for the explicitly needed retention period. `/mnt/common` is on the mirrored `bulk` pool on the same host, not an off-host disaster-recovery copy.
+- Use the site's approved durable backup volume. On a standalone machine,
+  use an approved private durable directory such as
+  `$HOME/Backups/opencode` on a backed-up volume; never use scratch, a cache,
+  or `/tmp`. Use a `0700` directory and `0600` backup files.
+- Use SQLite's online backup mechanism while the server is running; do not
+  raw-copy a live database. Keep backups for the authorized retention period.

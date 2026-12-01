@@ -1,6 +1,6 @@
 ---
 name: verify-this
-description: Verify a claim with fresh local evidence. Use when the user says verify this, prove it works, did this fix it, show me evidence, or a behavior/performance claim needs baseline and treatment comparison.
+description: Verify a specific behavior or performance claim with fresh evidence.
 ---
 
 # Verify This
@@ -14,16 +14,15 @@ Verification is not a recap. It proves or disproves a specific claim with repeat
 - A UI, CLI, API, performance, or memory claim needs measurement.
 - A test passes but the user-visible behavior still needs confirmation.
 
-Do not use this for vague claims like "the code is cleaner". Ask for a measurable claim first.
+If the request is vague, test the most useful observable claim you can infer and state it. Ask only if the choice would materially change the result.
 
 ## Workflow
 
 1. Restate the claim in falsifiable form: condition, metric, and threshold.
 2. Pick the smallest local surface that can disprove it.
-3. Capture a baseline from the old state: merge base, parent commit, failing branch, or current broken repro.
-4. Capture treatment from the changed state with the same command, data, warmup, and environment.
-5. Compare raw artifacts: numbers, screenshots, terminal transcripts, HTTP responses, profiles, heap snapshots, or test output.
-6. Return exactly one verdict: `VERIFIED`, `NOT VERIFIED`, or `INCONCLUSIVE`.
+3. For a current-state claim, exercise the current behavior directly. For a claim about improvement or causation, capture a baseline and treatment with matching commands, data, and environment.
+4. Keep only the evidence required to decide the claim.
+5. Return exactly one verdict: `VERIFIED`, `NOT VERIFIED`, or `INCONCLUSIVE`.
 
 ## Local Surfaces
 
@@ -36,10 +35,10 @@ Do not use this for vague claims like "the code is cleaner". Ask for a measurabl
 
 ## Artifact Layout
 
-When safe to write artifacts:
+When safe and useful to write artifacts, use a private job directory from the global `AGENTS.md` scratch policy. Create only the files needed for the claim:
 
 ```text
-/tmp/verify-this/<claim-slug>/
+<verified-scratch-job>/
 ├── claim.md
 ├── timeline.md
 ├── baseline/
@@ -52,7 +51,7 @@ If artifacts may contain sensitive code, prompts, screenshots, HTTP bodies, or h
 
 ## Verdict Rules
 
-- `VERIFIED`: baseline and treatment differ in the predicted direction, by the claimed threshold, with no obvious confound.
+- `VERIFIED`: current-state evidence demonstrates the claim, or a comparable baseline and treatment show the claimed difference without an obvious confound.
 - `NOT VERIFIED`: the behavior is unchanged, moves the wrong way, or misses the threshold.
 - `INCONCLUSIVE`: no valid baseline, noisy signal, failed measurement, or an environment difference invalidates the comparison.
 

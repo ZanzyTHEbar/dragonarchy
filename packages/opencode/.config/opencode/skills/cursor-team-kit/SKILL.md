@@ -1,6 +1,6 @@
 ---
 name: cursor-team-kit
-description: Index the imported Cursor Team Kit workflows for OpenCode. Use when the user asks about cursor-team-kit, the team kit plugin, imported CI/review/shipping skills, or which Team Kit workflow to invoke.
+description: Find the OpenCode equivalent of a named Cursor Team Kit workflow.
 license: MIT
 metadata:
   upstream: cursor-team-kit@1.1.0
@@ -12,8 +12,7 @@ metadata:
 This directory preserves the Cursor Team Kit plugin metadata as an OpenCode skill index. The original Cursor plugin bundles skills, agents, a README, a license, and a logo. OpenCode loads the actionable parts from their native locations:
 
 - Skills: `skills/<name>/SKILL.md`
-- Agents: `agent/<name>.md`
-- Contextual TypeScript policies: covered by the global `AGENTS.md` guidance after OpenCode restart
+- Agents: `agents/<name>.md`
 
 ## Source
 
@@ -45,7 +44,7 @@ This directory preserves the Cursor Team Kit plugin metadata as an OpenCode skil
 | `weekly-review` | Generate a weekly recap of shipped work with bugfix/tech-debt/net-new highlights. |
 | `fix-merge-conflicts` | Resolve merge conflicts, validate build/tests, and summarize decisions. |
 | `deslop` | Remove AI-generated code slop and clean up code style. |
-| `workflow-from-chats` | Extract durable working preferences from opencode sessions into skills, rules, or docs. |
+| `workflow-from-chats` | Extract durable working preferences from chats into skills, rules, or docs. |
 | `thermo-nuclear-code-quality-review` | Run an unusually strict maintainability review. |
 
 ### Agents
@@ -62,4 +61,4 @@ This directory preserves the Cursor Team Kit plugin metadata as an OpenCode skil
 | `typescript-exhaustive-switch` | Require exhaustive switch handling for unions/enums. |
 | `no-inline-imports` | Keep imports at module top-level for readability and consistency. |
 
-Because OpenCode `AGENTS.md` guidance is global rather than Cursor-contextual, these policies are intentionally phrased as defaults with explicit exceptions instead of absolute bans.
+These are upstream policies, not ambient OpenCode rules. Follow the current project's TypeScript conventions.

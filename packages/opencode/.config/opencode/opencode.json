@@ -1,175 +1,62 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "openai/gpt-6-luna#xhigh",
-  "default_agent": "plan",
-  "provider": {
-    "github-copilot": {
-      "options": {
-        "baseURL": "http://127.0.0.1:17322/v1",
-        "headers": {
-          "sleeve-harness": "opencode",
-          "sleeve-provider": "copilot"
-        }
-      }
-    },
-    "google": {
-      "options": {
-        "baseURL": "http://127.0.0.1:17322",
-        "headers": {
-          "sleeve-harness": "opencode",
-          "sleeve-provider": "google"
-        }
-      }
-    },
-    //"openai": {
-    //  "options": {
-    //    "baseURL": "http://127.0.0.1:17322/v1",
-    //    "headers": {
-    //      "sleeve-harness": "opencode",
-    //      "sleeve-provider": "openai"
-    //    }
-    //  }
-    //},
-    "openrouter": {
-      "options": {
-        "baseURL": "http://127.0.0.1:17322/v1",
-        "headers": {
-          "sleeve-harness": "opencode",
-          "sleeve-provider": "openrouter"
-        }
-      }
-    },
-    //"opencode": {
-    //  "options": {
-    //    "baseURL": "http://127.0.0.1:17322/v1",
-    //    "headers": {
-    //      "sleeve-harness": "opencode",
-    //      "sleeve-provider": "opencode"
-    //    }
-    //  }
-    //},
-    //"opencode-go": {
-    //  "options": {
-    //    "baseURL": "http://127.0.0.1:17322/v1",
-    //    "headers": {
-    //      "sleeve-harness": "opencode",
-    //      "sleeve-provider": "opencode-go"
-    //    }
-    //  }
-    //},
-    "xai": {
-      "options": {
-        "baseURL": "http://127.0.0.1:17322/v1",
-        "headers": {
-          "sleeve-harness": "opencode",
-          "sleeve-provider": "xai"
-        }
-      }
-    }
-  },
-  // Performance & UX
+  "model": "openai/gpt-6.2-sol",
+  "default_agent": "coordinator",
   "compaction": {
-    "auto": true,
-    "prune": true,
-    "reserved": 40000
+    "auto": true
   },
   "watcher": {
     "ignore": ["node_modules/**", "dist/**", ".git/**", "build/**"]
   },
-  "lsp": true,
-  "autoupdate": true,
+  "update": "notify",
   "experimental": {
-    "disable_paste_summary": true
+    "location_idle_timeout": "15 minutes",
+    "disable_paste_summary": true,
+    "background_compaction": true
   },
-  "instructions": [
-    "./AGENTS.md"
-  ],
   "mcp": {
-    //dev"actualbudget": {
-    //  "type": "remote",
-    //  "url": "https://mcp.zacariahheim.com/actualbudget/mcp",
-    //  "oauth": {
-    //    "scope": "mcp:actualbudget"
-    //  }
-    //},
-    //"mealie": {
-    //  "type": "remote",
-    //  "url": "https://mcp.zacariahheim.com/mealie/mcp",
-    //  "oauth": {
-    //    "scope": "mcp:mealie"
-    //  }
-    //},
-    //"memory-kg": {
-    //  "type": "remote",
-    //  "url": "https://mcp.zacariahheim.com/memory/mcp",
-    //  "oauth": {
-    //    "scope": "mcp:memory"
-    //  },
-    //  "timeout": 20000
-    //},
-    "allpepper-memory-bank": {
-      "type": "remote",
-      "url": "https://mcp.zacariahheim.com/allpepper-memory-bank/mcp",
-      "oauth": {
-        "scope": "mcp:allpepper-memory-bank"
+    "servers": {
+      "allpepper-memory-bank": {
+        "type": "remote",
+        "url": "https://mcp.zacariahheim.com/allpepper-memory-bank/mcp",
+        "disabled": true,
+        "pool": true,
+        "oauth": false,
+        "headers": {"Authorization": "Bearer {env:OPENCODE_MEMORY_BANK_TOKEN}"},
+        "timeout": {"catalog": 20000, "execution": 20000}
       },
-      "timeout": 20000
-    },
-    "saga": {
-      "type": "remote",
-      "url": "https://mcp.zacariahheim.com/saga/mcp",
-      "oauth": {
-        "scope": "mcp:saga"
+      "saga": {
+        "type": "remote",
+        "url": "https://mcp.zacariahheim.com/saga/mcp",
+        "disabled": true,
+        "pool": true,
+        "oauth": false,
+        "headers": {"Authorization": "Bearer {env:OPENCODE_SAGA_TOKEN}"},
+        "timeout": {"catalog": 20000, "execution": 20000}
       },
-      "timeout": 20000
-    },
-    "penpot": {
-      "type": "remote",
-      "url": "https://mcp.zacariahheim.com/penpot/mcp",
-      "oauth": {
-        "scope": "mcp:penpot"
+      "penpot": {
+        "type": "remote",
+        "url": "https://mcp.zacariahheim.com/penpot/mcp",
+        "disabled": true,
+        "pool": true,
+        "oauth": false,
+        "headers": {"Authorization": "Bearer {env:OPENCODE_PENPOT_TOKEN}"},
+        "timeout": {"catalog": 20000, "execution": 20000}
       },
-      "timeout": 20000
-    },
-    "codebase-memory": {
-      "type": "local",
-      "command": ["sh", "-c", "exec \"$HOME/.local/bin/codebase-memory-mcp\""],
-      "enabled": true,
-      "timeout": 300000
-    },
-    "playwright": {
-      "type": "local",
-      "command": ["npx", "-y", "@playwright/mcp@0.0.75"],
-      "enabled": true,
-      "timeout": 20000
-    },
-    "browser-use": {
-      "type": "local",
-      "enabled": true,
-      "command": ["uvx", "--from", "browser-use[cli]", "browser-use", "--mcp"],
-      "timeout": 60000
-    },
-    "dreamwork": {
-      "type": "local",
-      "command": [
-        "sh",
-        "-c",
-        "key=$(secret-tool lookup service dreamwork account default) && [ -n \"$key\" ] && DREAMWORK_API_KEY=\"$key\" exec npx -y @dreamworkhq/mcp"
-      ],
-      "enabled": true
+      "codebase-memory": {
+        "type": "local",
+        "command": ["{env:HOME}/.local/bin/codebase-memory-mcp"],
+        "disabled": true,
+        "timeout": {"catalog": 300000, "execution": 300000}
+      },
+      "browse": {
+        "type": "local",
+        "command": ["{env:HOME}/.local/bin/browse", "mcp"],
+        "cwd": "{env:HOME}",
+        "disabled": true,
+        "pool": true
+      }
     }
   },
-  "plugins": [
-    "{env:HOME}/.local/share/opencode/ponytail/.opencode/plugins/ponytail"
-  ],
-  "skills": {
-    "paths": [
-      "{env:HOME}/.local/share/opencode/ponytail/skills",
-      "{env:HOME}/.opencode/personal",
-      "{env:HOME}/.config/opencode/skills"
-    ]
-  },
-  "permission": {
-   "lsp": "allow"
-  }
+  "plugins": ["-opencode-idle-compaction"]
 }

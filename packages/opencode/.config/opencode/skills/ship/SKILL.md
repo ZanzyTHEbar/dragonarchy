@@ -1,15 +1,15 @@
 ---
 name: ship
-description: Use when the user explicitly wants to commit, push, and open a pull request for current changes. Enforces atomic staging, Conventional Commits, validation, safe push, PR deduplication, and opencode review trigger.
+description: Commit, push, and open or reuse a pull request when the user explicitly requests those steps.
 ---
 
 # Ship
 
-Commit the intended changes, push the branch, open or reuse a PR, and trigger an opencode review. Use only on an explicit user request such as "ship it", "commit push pr", "create a PR", or "commit and ship".
+Commit the intended changes, push the branch, and open or reuse a PR when authorized. A request to create a PR for an already-pushed branch does not authorize committing unrelated work. Post a review-triggering comment only if the user separately requests it.
 
 ## Workflow
 
-Stop and report immediately on any blocker, failed validation, auth problem, conflict, or unexpected unrelated staged change.
+Run only the steps the user authorized. For a PR on an already-pushed branch, skip staging, committing, and pushing. Stop before an affected write on a relevant failed check, auth problem, unresolved conflict, or unexpected unrelated staged change.
 
 ### 1. Inspect State
 
@@ -138,22 +138,13 @@ gh pr create --repo "$SLUG" --base "$BASE" --head "$BRANCH" --title "<title>" -F
 
 The PR body must include a short summary and validation commands/results.
 
-### 7. Trigger Review
-
-Post a review request without asking for automatic approval:
-
-```bash
-gh pr comment <PR number-or-url> --body "/oc please review this PR"
-```
-
-### 8. Report Back
+### 7. Report Back
 
 Report:
 
 - commit hash and message
 - PR URL
 - validation commands and PASS/FAIL status
-- whether opencode review was triggered
 
 ## Safety Rules
 

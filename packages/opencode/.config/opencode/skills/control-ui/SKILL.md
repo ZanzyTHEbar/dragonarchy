@@ -26,7 +26,9 @@ Use local browser automation to verify UI behavior with evidence. First reuse th
 
 ## Generic Web Harness
 
-Use the repo's installed browser tooling when possible. If the repo already has Playwright, a minimal one-off probe looks like:
+Use the repo's installed browser tooling when possible. For the examples below, set `SCRATCH_JOB` to an existing private job directory created under the global `AGENTS.md` scratch policy before running the probe.
+
+If the repo already has Playwright, a minimal one-off probe looks like:
 
 ```javascript
 import { chromium } from "playwright";
@@ -35,7 +37,7 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 await page.goto("http://127.0.0.1:<port>");
 await page.getByRole("button", { name: /submit/i }).click();
-await page.screenshot({ path: "/tmp/ui-harness-after.png", fullPage: true });
+await page.screenshot({ path: `${process.env.SCRATCH_JOB}/ui-harness-after.png`, fullPage: true });
 await browser.close();
 ```
 
@@ -66,7 +68,7 @@ if (!page) {
   throw new Error("No matching app page found");
 }
 
-await page.screenshot({ path: "/tmp/ui-harness-cdp.png", fullPage: true });
+await page.screenshot({ path: `${process.env.SCRATCH_JOB}/ui-harness-cdp.png`, fullPage: true });
 await browser.close();
 ```
 

@@ -1,6 +1,6 @@
 ---
 name: tlaplus-systems-engineer
-description: Specify and verify concurrent, distributed, and agentic systems with TLA+, PlusCal, TLC, Apalache, and TLAPS. Covers state-machine modeling, invariants, fairness, counterexample analysis, refinement, and state-space explosion control. Use when the user mentions TLA+, TLA, TLC, PlusCal, Apalache, formal verification, model checking, concurrency, distributed protocols, nondeterminism, invariants, liveness, fairness, or wants to verify a design before writing code.
+description: Formally model or verify a design with TLA+, PlusCal, TLC, Apalache, or TLAPS. Use for explicit specification, model checking, or proof work, not routine concurrency code.
 ---
 
 # TLA+ Systems Engineering

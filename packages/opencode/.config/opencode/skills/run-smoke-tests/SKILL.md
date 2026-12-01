@@ -1,6 +1,6 @@
 ---
 name: run-smoke-tests
-description: Run Playwright smoke tests, debug failures, and verify fixes. Use when end-to-end smoke verification is needed before or after changes.
+description: Run and diagnose an existing Playwright or repo-native smoke suite.
 ---
 
 # Run smoke tests
@@ -14,7 +14,7 @@ Need end-to-end smoke verification before or after changes.
 1. Build prerequisites for the target app.
 2. Run the relevant smoke suite or a focused test file.
 3. If failing, inspect traces/logs and isolate the root cause.
-4. Apply a minimal fix and rerun until stable.
+4. If fixes are in scope, apply the smallest relevant fix and rerun the affected check; otherwise report the cause.
 
 ## Example Commands
 

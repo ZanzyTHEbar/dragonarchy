@@ -1,6 +1,6 @@
 ---
 name: open-slide
-description: Create, edit, validate, theme, and export Open Slide decks. Use when the user mentions open-slide, Open Slide, slide decks, React slides, presentation authoring, speaker notes, slide themes, current slide, inspector comments, PDF/HTML export, or files under slides/<id>/index.tsx.
+description: Create, edit, validate, or export Open Slide decks, including themes, speaker notes, and inspector comments.
 ---
 
 # Open Slide

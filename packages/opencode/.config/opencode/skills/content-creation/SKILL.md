@@ -1,6 +1,6 @@
 ---
 name: content-creation
-description: Plan, write, design, and package content using Open Slide and Penpot MCP. Use when the user asks for content creation, presentations, slide decks, visual storytelling, social assets, landing-page mockups, campaign creative, brand/content systems, Penpot designs, or Open Slide deliverables.
+description: Produce campaign, brand, or visual content artifacts. Route deck-only Open Slide work to open-slide and ordinary technical prose to technical-writing.
 ---
 
 # Content Creation

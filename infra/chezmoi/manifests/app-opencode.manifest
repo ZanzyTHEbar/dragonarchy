@@ -5,6 +5,8 @@ exclude||dot_config/opencode/node_modules
 exclude||dot_config/opencode/skills/dreamwork-qc/__pycache__
 exclude||dot_config/opencode/skills/unlazy/README.md
 exclude||dot_config/opencode/skills/cursor-team-kit/README.md
+exclude||dot_config/opencode/skills/kernel-calculus/README.md
 exclude||dot_config/opencode/skills/tldraw-offline/README.md
 exclude||dot_config/opencode/skills/caveman-compress/README.md
 required|packages/opencode/dragon-integration|dot_config/dragon/opencode
+exclude||dot_config/dragon/opencode/darwin

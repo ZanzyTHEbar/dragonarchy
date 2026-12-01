@@ -11,12 +11,9 @@ Reviewing changes before shipping. Close key issues, verify behavior, and open o
 
 ## Workflow
 
-1. Gather context: diff against base branch, uncommitted changes, recent commits, changed files, and user intent from the current opencode session. If intent is unclear, list prior sessions in the same project directory (`opencode session list -n 10 --format json`) and export the relevant one (`opencode export <sessionID> --sanitize`).
-2. Run targeted tests for changed behavior. If no focused tests exist, decide whether to add them or document the gap.
-3. Review for correctness, regressions, security, and intent fit. Use parallel subagents for larger diffs.
-4. Fix critical issues before finalizing and re-run affected tests.
-5. Commit selective files with a concise Conventional Commit message only when the user requested commit/shipping.
-6. Push branch and open or update a PR only when the user requested it or approved it.
+1. Review the intended diff for correctness, regressions, security, and fit. Run a focused check when it can change the decision. Delegate only when authorized and materially useful.
+2. Fix blockers if fixes are in scope and recheck the affected behavior.
+3. If publishing is authorized, use `ship` for the requested commit, push, or PR steps. Reuse checks already run when they cover the current diff.
 
 ## Suggested Checks
 
@@ -36,7 +33,7 @@ gh pr checks --json name,bucket,state,workflow,link
 - If pre-commit checks fail, fix the issues rather than bypassing hooks.
 - Use `gh pr checks` instead of GitHub Actions-only commands when judging PR readiness.
 - Deduplicate by branch before creating a PR and use body files for newline-safe issue/PR content.
-- Respect the global OpenCode workflow, including `jj` preference where available and no commit/push/PR without explicit approval.
+- Follow the repository's VCS workflow. Do not commit, push, or open a PR without authorization.
 
 ## Output
 

@@ -1,38 +1,26 @@
 ---
 name: visual-development-loop
-description: Use when visual development, browser QA, frontend preview verification, screenshots, accessibility snapshots, Playwright MCP, browser-use MCP, CDP, smoke tests, or proof that a UI works are needed.
+description: Exercise a rendered UI when its layout, interaction, or accessibility needs browser evidence.
 ---
 
 # Visual Development Loop
 
-Use this skill to make browser and visual verification repeatable inside OpenCode. It composes `control-ui`, `run-smoke-tests`, and `verify-this`.
-
-## When To Use
-
-- The user asks to inspect, build, verify, or improve a UI visually.
-- A frontend change needs browser evidence before delivery.
-- A UI bug depends on real rendering, focus, keyboard input, scroll, layout, viewport, console, or network behavior.
-- The task mentions screenshots, accessibility snapshots, Playwright MCP, browser-use, CDP, smoke tests, or proving the UI works.
+Use this for evidence a code read or existing check cannot provide. Load a companion skill only if needed for the chosen method.
 
 ## Workflow
 
 1. Identify the app surface: repo, start command, local URL, target page, auth needs, and privacy risk.
 2. Discover existing tooling: Playwright, Cypress, Storybook, dev server scripts, Electron launchers, or CDP debug ports.
 3. Start or reuse the local app using the repo's documented command.
-4. Use Playwright MCP first for browser navigation, snapshots, interactions, and screenshots.
-5. Use browser-use MCP only if it is enabled and provider credentials are available in the environment.
-6. Use `control-ui` CDP harnesses for Chromium/Electron debug-port work or low-level runtime signals.
-7. Capture the initial page state with screenshot and/or accessibility snapshot before changing behavior.
-8. Make exactly one meaningful interaction or visual change at a time.
-9. Capture the after-state with the same viewport, route, data, and artifact style.
-10. Check console errors, failed network requests, accessibility regressions, layout breakage, and responsive behavior.
-11. Run the narrowest repo-native smoke test when one exists.
-12. For proof requests, use `verify-this`: falsifiable claim, evidence, reasoning, and `VERIFIED`, `NOT VERIFIED`, or `INCONCLUSIVE`.
+4. Use a permitted browser surface already available in this role: the repo's harness for repeatable local checks, or Browse for interactive browser work when exposed. Use `control-ui` for CDP or app-specific harness work. Do not install another integration or route around a tool denial.
+5. Inspect the initial state, perform the scoped interaction or change, and verify the result. Match viewport and data when making a comparison.
+6. Check the relevant failure modes. Use a focused existing smoke check when it provides evidence the browser interaction didn't.
+7. For an explicit proof request, use `verify-this` if the evidence needs a formal verdict.
 
 ## Artifact Policy
 
 - Prefer inline summaries when screenshots, traces, network bodies, or heap data may contain private content.
-- Save artifacts under `/tmp/verify-this/<claim-slug>/` only when they are safe and useful.
+- Save artifacts only when safe and useful, in a private job directory created under the global `AGENTS.md` scratch policy.
 - Name artifacts by phase and viewport, for example `baseline-desktop.png`, `treatment-mobile.png`, or `after-accessibility.json`.
 - Remove temporary browser profiles and dev servers after the check.
 
@@ -42,7 +30,7 @@ Use this skill to make browser and visual verification repeatable inside OpenCod
 - Avoid coordinate clicks unless a fresh screenshot proves the target and no semantic selector exists.
 - Do not add project dependencies for one-off visual probing unless explicitly requested.
 - Do not invent MCP servers, plugin packages, credentials, routes, or auth flows.
-- Keep MCP Edge browser service registration out of this loop unless a separate DragonServer change has been approved.
+- Keep shared MCP browser service registration out of this loop unless a separate infrastructure change has been approved.
 
 ## Output
 

@@ -5,7 +5,7 @@ OpenCode-normalized import of Cursor Team Kit. Internal-style workflows for CI, 
 ## OpenCode layout
 
 - Skills live under `skills/<name>/SKILL.md`.
-- Agents live under `agent/<name>.md`; imported Team Kit agents use `mode: all` so they are selectable and available as Task subagents.
+- Agents live under `agents/<name>.md`; imported Team Kit agents use `mode: all` so they are selectable and available as subagents.
 - Contextual TypeScript policies live in the global `AGENTS.md` guidance after OpenCode restart.
 - PR Review Canvas static resources live next to `skills/pr-review-canvas/SKILL.md`.
 
