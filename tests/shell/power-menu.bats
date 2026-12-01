@@ -177,8 +177,8 @@ assert "wlogout" in deps["platforms"]["debian"]["apt"]["hyprland_session"]["pack
 assert "wlogout" in deps["platforms"]["arch"]["pacman"]["hyprland_base"]["packages"]
 assert "wleave-git" not in deps["platforms"]["arch"]["paru"]["hyprland_aur"]["packages"]
 keybinds = (root / "packages/hyprland/.config/hypr/lua/bindings.lua").read_text()
-assert 'hl.bind("CTRL ALT + DELETE", d.exec_cmd(\'"$HOME/.local/bin/power-menu"\'), { description = "Power menu" })' in keybinds.splitlines()
-assert 'hl.bind("SUPER CTRL ALT + M", d.exit(), { description = "Exit session" })' in keybinds.splitlines()
+assert 'hl.bind("CTRL + ALT + DELETE", d.exec_cmd(\'"$HOME/.local/bin/power-menu"\'), { description = "Power menu" })' in keybinds.splitlines()
+assert 'hl.bind("SUPER + CTRL + ALT + M", d.exit(), { description = "Exit session" })' in keybinds.splitlines()
 PY
   [ "$status" -eq 0 ]
 }
