@@ -1,0 +1,5 @@
+-- Ansible-owned system input. Personal hypr/local/keyboard.lua runs later.
+hl.config({ input = {
+    kb_layout = "{{ keyboard_xkb_layout }}",
+    kb_variant = "{{ keyboard_xkb_variant }}",
+} })

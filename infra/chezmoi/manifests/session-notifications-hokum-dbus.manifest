@@ -1,0 +1,2 @@
+# Optional session activation for Hyprland inventory hosts.
+required|packages/hokum/.local/share/dbus-1/services/org.freedesktop.Notifications.service|dot_local/share/dbus-1/services/org.freedesktop.Notifications.service

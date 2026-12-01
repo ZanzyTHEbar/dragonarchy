@@ -1,0 +1,37 @@
+---
+- name: Enroll the headless developer VM for manual Quiet Orbit
+  hosts: dev-vm
+  gather_facts: false
+  any_errors_fatal: true
+  become: true
+  become_user: root
+
+  pre_tasks:
+    - name: Require the explicit passive dev-vm selection and managed account
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'dev-vm'
+          - ansible_play_hosts_all == ['dev-vm']
+          - host_desktop_stack | default('') == 'none'
+          - host_platform_family | default('') == 'debian'
+          - host_role | default('') == 'server'
+          - display_manager | default('') == 'none'
+          - target_profile | default('') == 'remote-host'
+          - target_connection | default('') == 'ssh'
+          - ansible_connection | default('') == 'ssh'
+          - host_config_opt_ins is defined
+          - host_config_opt_ins is sequence and host_config_opt_ins is not string and host_config_opt_ins is not mapping
+          - host_config_opt_ins | sort == ['opencode-v2', 'quiet-orbit']
+          - target_home | default('') == '/home/ubuntu'
+          - quiet_orbit_managed_account | length == 1
+          - quiet_orbit_managed_account[0].home | default('') == '/home/ubuntu'
+          - quiet_orbit_expected_machine_id is defined and quiet_orbit_expected_machine_id is string
+        fail_msg: Quiet Orbit enrollment requires the headless Debian dev-vm, its private opt-in, ubuntu account and expected machine ID.
+      vars:
+        quiet_orbit_managed_account: "{{ managed_users | default([]) | selectattr('name', 'equalto', 'ubuntu') | list }}"
+
+  tasks:
+    - name: Stage only the native Lua keyboard input and machine enrollment
+      ansible.builtin.import_role:
+        name: keyboard
+        tasks_from: quiet-orbit-enrollment

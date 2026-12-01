@@ -106,6 +106,84 @@ and mikefarah yq v4, and review incumbent package and home ownership.
 Inventory and plan checks do not qualify install, repeat convergence,
 recovery, or working tools on the guest.
 
+## Optional manual Quiet Orbit on VM103
+
+Use the approved revision on clean `main` and obtain authorization for the VM
+before connecting or applying. Keep `host_desktop_stack: none`, `host_role: server`,
+`host_platform_family: debian`, and `display_manager: none`. Extend the same
+ignored `90-local.yml` used above:
+
+```yaml
+host_config_opt_ins: [opencode-v2, quiet-orbit]
+quiet_orbit_expected_machine_id: "<VM103 machine ID verified independently of this Ansible connection>"
+keyboard_layouts:
+  - layout: "<explicit layout from VM103's installed XKB symbols>"
+    variant: ""
+```
+
+Quote the 32 lowercase hexadecimal digits, and declare one to four actual
+layout/variant pairs. Use an empty variant for a group's default. The role
+checks the target's `/usr/share/X11/xkb/symbols`; it never derives a group from
+the controller or the guest's console keymap.
+
+1. After verifying the guest's SSH identity and installed XKB symbols, run the
+   dedicated root stage on the controller. Check mode contacts the guest and
+   validates the same inputs. A clean stage plans a change; a matching protected
+   pair reports no change.
+
+   ```bash
+   infra/ansible/run-playbook.sh playbooks/quiet-orbit-enrollment.yml --limit dev-vm --check
+   infra/ansible/run-playbook.sh playbooks/quiet-orbit-enrollment.yml --limit dev-vm
+   ./install --host dev-vm --user ubuntu --user-only
+   ```
+
+   The root stage verifies the native Ubuntu 26.04 Resolute amd64 guest, the
+   `ubuntu` account (UID 1000, `/home/ubuntu`), and the independently supplied
+   machine ID. It creates root:root `0644` `keyboard.lua` and then
+   `quiet-orbit-machine-id` under `/etc/dragonarchy`. It refuses an incomplete,
+   differing, or unsafe existing pair. An exact pair permits a no-op only.
+   Preserve both paths and any `.quiet-orbit-*` staging directory for review
+   after a failed or interrupted apply. A failed marker publication rolls back
+   the newly linked keyboard only while its staged inode, permissions and
+   bytes still match.
+2. Before rendering, verify the approved
+   [Walker provider's structural CSS](../../infra/ansible/roles/packages/tasks/launcher.yml)
+   is installed at `/usr/local/share/dragon-launcher/walker-2.17.2.css` as a
+   readable, nonempty regular file. The user stage supplies `~/.config/dragon/`
+   theme inputs, `~/.config/hypr/defaults/*.lua`, and the helpers under
+   `~/.local/libexec/dragon/theme-manager/`. As `ubuntu` on VM103, run the
+   installed offline generator with no arguments:
+
+   ```bash
+   env -i HOME=/home/ubuntu USER=ubuntu LOGNAME=ubuntu LANG=C.UTF-8 \
+     PATH=/usr/bin:/bin XDG_CONFIG_HOME=/home/ubuntu/.config \
+     /home/ubuntu/.local/bin/theme-bootstrap
+   ```
+
+   Exit 0 prepares `~/.config/hypr/colors-theme.lua`, initializes missing
+   `hypr/local/{monitor,keyboard,cursor,user,host}.lua`, and publishes
+   `quiet-orbit/palette.plm` and Walker's generated CSS within `~/.config`.
+   The no-argument command runs without a display or user bus; the headless
+   user apply skips desktop post-hooks. On exit 1, keep any reported recovery
+   state and resolve the input or ownership conflict before launching.
+3. Before console testing, verify the separately approved native providers
+   are ready: package-owned Hyprland (at least 0.57.2), Ubuntu UWSM
+   `0.25.2+ds-1`, and the selected desktop runtimes including
+   [Walker/Elephant, Hokum and Pleamar](../../infra/ansible/roles/packages/README.md).
+   The root and user stages above install no packages and keep the normal
+   headless boot. The existing provider tasks are tied to the desktop package
+   selection; missing providers require a separately reviewed step.
+4. Open VM103's Proxmox graphical console and authenticate manually as `ubuntu`
+   on the active `seat0` login VT. Run `~/.local/bin/dragonarchy-desktop status`
+   for the inactive baseline, then `~/.local/bin/dragonarchy-desktop enable`
+   in the foreground. Confirm `owned` and real display and input. For teardown,
+   use `~/.local/bin/dragonarchy-desktop disable` from a separately authorized,
+   authenticated `ubuntu` SSH login on the same VM, or exit the owned display
+   with **Super+Ctrl+Alt+M**. Verify the console returns, `status` reports
+   `inactive`, and SSH and unrelated services remain available. Record command
+   exits and observations. If ownership is ambiguous, preserve the runtime
+   record and stop; a source or fixture check cannot confirm the console.
+
 ## How install and update handle pinned tools
 
 A full install checks the complete `dev_vm_toolchain` selection and provider

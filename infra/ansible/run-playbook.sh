@@ -60,7 +60,10 @@ canonicalize_playbook_path() {
     fi
 
     case "${resolved}" in
-        "${SCRIPT_DIR}/playbooks/foundation.yml"|"${SCRIPT_DIR}/playbooks/site.yml"|"${SCRIPT_DIR}/playbooks/update.yml")
+        "${SCRIPT_DIR}/playbooks/foundation.yml"|\
+        "${SCRIPT_DIR}/playbooks/site.yml"|\
+        "${SCRIPT_DIR}/playbooks/update.yml"|\
+        "${SCRIPT_DIR}/playbooks/quiet-orbit-enrollment.yml")
             printf '%s' "${resolved}"
             ;;
         *)
@@ -321,6 +324,10 @@ fi
 if [[ "${PLAYBOOK}" == "${SCRIPT_DIR}/playbooks/update.yml" ]]; then
     [[ "${LIMIT}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || \
         log_fatal "update.yml requires a literal safe inventory host name."
+fi
+
+if [[ "${PLAYBOOK}" == "${SCRIPT_DIR}/playbooks/quiet-orbit-enrollment.yml" && "${LIMIT}" != dev-vm ]]; then
+    log_fatal "quiet-orbit-enrollment.yml requires --limit dev-vm."
 fi
 
 if [[ "${PLAYBOOK}" == "${SCRIPT_DIR}/playbooks/site.yml" || "${PLAYBOOK}" == "${SCRIPT_DIR}/playbooks/update.yml" ]]; then

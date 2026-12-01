@@ -42,6 +42,8 @@ Manifests live in `manifests/` and are permanent. The current set:
 | `session-shell.manifest` | Autostart, Clipse, SwayOSD and audio helpers |
 | `session-autostart-debian.manifest` | Leaves the Arch tray entry out of Debian Hyprland sources |
 | `session-notifications-hokum.manifest` | Hokum defaults, service and aggregate notification API |
+| `session-notifications-hokum-dbus.manifest` | Hokum D-Bus activation for Hyprland inventory hosts |
+| `session-quiet-orbit.manifest` | Manual console toggle for opted-in headless dev-vm |
 | `session-battery.manifest` | Battery-capability controls and timer |
 | `session-polkit-{arch,debian}.manifest` | Platform-specific polkit agent command |
 | `session-zoom.manifest` | Opt-in external Zoom client defaults |
@@ -139,6 +141,17 @@ host_config_opt_ins: [opencode, zed, typora, xournalpp]
 | `zed-ai` | Switches the managed Zed settings to the AI variant. Requires explicit `zed`; does not select standalone OpenCode configuration. |
 | `typora` | The self-contained light CSS theme under `~/.config/Typora/themes`; the night theme references missing assets and is not selected. Hyprland only. |
 | `xournalpp` | A reference XML under `~/.config/dragon/defaults/xournalpp`; it is not loaded or copied into live preferences by Dragonarchy. Hyprland only. |
+
+A private `dev-vm` inventory overlay can set
+`host_config_opt_ins: [opencode-v2, quiet-orbit]`. Quiet Orbit requires the
+headless Debian server profile with `display_manager: none`. It selects the
+shared Hyprland and Quiet Orbit user files and `~/.local/bin/dragonarchy-desktop`
+at `0755`. The headless apply skips desktop post-hooks and omits the Hokum
+D-Bus activation entry; `dragon-desktop-session` requests Hokum from the
+graphical session. The console toggle still requires the separate package
+providers, root enrollment, system keyboard input, and the palette and personal
+Lua inputs prepared by `theme-bootstrap`. Follow the
+[VM103 enrollment and offline bootstrap sequence](../../docs/runbooks/dev-vm.md#optional-manual-quiet-orbit-on-vm103).
 
 These options select configuration, not package providers. The empty LazyGit
 default follows Arch `core_cli` or Debian `dev`; an existing nonempty home

@@ -1106,7 +1106,8 @@ sys.settrace(trace)
                         expected.add('app-lazygit')
                     if desktop:
                         expected |= {'devtools-desktop', 'session-core', 'session-shell',
-                                     'session-notifications-hokum', 'session-hyprlock-password',
+                                     'session-notifications-hokum', 'session-notifications-hokum-dbus',
+                                     'session-hyprlock-password',
                                      'app-fastfetch', 'app-yazi',
                                      'session-polkit-arch' if host == 'firedragon' else 'session-polkit-debian'}
                         if host == 'firedragon':

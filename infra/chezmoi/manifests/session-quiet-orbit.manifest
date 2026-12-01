@@ -1,0 +1,2 @@
+# mode|source|dest
+required|packages/quiet-orbit/.local/bin/dragonarchy-desktop|dot_local/bin/dragonarchy-desktop

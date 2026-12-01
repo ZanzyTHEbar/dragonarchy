@@ -1,0 +1,13 @@
+---
+- name: Require a graphical keyboard declaration only
+  ansible.builtin.assert:
+    that: keyboard_console_keymap is none
+    fail_msg: Quiet Orbit enrollment does not configure a console keymap.
+
+- name: Resolve the opted-in session's explicit XKB groups
+  ansible.builtin.import_tasks: xkb.yml
+
+- name: Verify the native guest and publish the root enrollment without replacement
+  quiet_orbit_enrollment:
+    expected_machine_id: "{{ quiet_orbit_expected_machine_id }}"
+    keyboard_lua: "{{ lookup('ansible.builtin.template', 'keyboard.lua.j2') }}"

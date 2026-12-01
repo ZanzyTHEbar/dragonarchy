@@ -18,7 +18,7 @@ hl.config({
         accel_profile = "flat", force_no_accel = false,
         touchpad = {
             natural_scroll = true, clickfinger_behavior = true,
-            ["tap-to-click"] = true, ["tap-and-drag"] = true,
+            tap_to_click = true, tap_and_drag = true,
             drag_lock = 0, scroll_factor = 0.5,
             disable_while_typing = true, middle_button_emulation = true,
         },
