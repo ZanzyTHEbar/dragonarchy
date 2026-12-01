@@ -1,0 +1,646 @@
+#!/usr/bin/python3 -I
+"""Manually run the managed Quiet Orbit session on the enrolled dev-vm console."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import pwd
+import re
+import secrets
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+
+
+UID = 1000
+USER = "ubuntu"
+HOME = Path("/home/ubuntu")
+CONFIG = HOME / ".config"
+HYPR_CONFIG = CONFIG / "hypr/hyprland.lua"
+OUTPUTS = HOME / ".local/bin/dragon-session-outputs"
+PROFILE = Path("/etc/dragonarchy/quiet-orbit-machine-id")
+RUNTIME = Path(f"/run/user/{UID}")
+STATE = RUNTIME / "dragonarchy-desktop"
+RECORD = STATE / "owner.json"
+PROC = Path("/proc")
+BOOT_ID = PROC / "sys/kernel/random/boot_id"
+ACTIVE_VT = Path("/sys/class/tty/tty0/active")
+X11 = Path("/tmp")
+SYSTEMD_USER = Path("/usr/lib/systemd/user")
+UWSM = "/usr/bin/uwsm"
+UWSM_VERSION = "0.25.2+ds-1"
+HYPRLAND = Path("/usr/bin/Hyprland")
+WATCHDOG = Path("/usr/bin/start-hyprland")
+DESKTOP = Path("/usr/share/wayland-sessions/hyprland.desktop")
+INSTANCE = "hyprland.desktop"
+WM = f"wayland-wm@{INSTANCE}.service"
+SHUTDOWN = "wayland-session-shutdown.target"
+GRAPHICAL = "graphical-session.target"
+OWNED_UNITS = {
+    WM, GRAPHICAL, "graphical-session-pre.target", "xdg-desktop-autostart.target",
+    f"wayland-session@{INSTANCE}.target", f"wayland-session-pre@{INSTANCE}.target",
+    f"wayland-session-xdg-autostart@{INSTANCE}.target", f"wayland-wm-env@{INSTANCE}.service",
+    "wayland-session-waitenv.service", "wayland-wm-app-daemon.service",
+    "app-graphical.slice", "background-graphical.slice", "session-graphical.slice",
+}
+UNIT_PATTERNS = (
+    "wayland-wm@*", "wayland-wm-env@*", "wayland-wm-app-daemon.service",
+    "wayland-session@*", "wayland-session-*",
+    "graphical-session*.target", "xdg-desktop-autostart.target", "hyprland-session.target",
+    "*-graphical.slice",
+)
+SESSION_FIELDS = (
+    "Id", "User", "Name", "Class", "Type", "Remote", "Service", "Seat", "TTY", "VTNr",
+    "Active", "State", "Display", "Leader", "Scope",
+)
+UNIT_FIELDS = (
+    "Id", "LoadState", "ActiveState", "SubState", "Job", "InvocationID", "MainPID",
+    "ControlGroup", "FragmentPath", "DropInPaths", "Transient", "NeedDaemonReload",
+)
+PROCESS = r"[1-9][0-9]*:[0-9]+"
+HEX = r"[0-9a-f]{32}"
+SESSION_ID = r"[a-zA-Z0-9]+"
+VT = r"[1-9]|[1-5][0-9]|6[0-3]"
+DISPLAY = r"wayland-[0-9]+"
+SIGNATURE = r"[a-zA-Z0-9_-]{1,96}"
+STOP_RELATIONS = ("RequiredBy", "RequisiteOf", "BoundBy", "ConsistsOf", "PropagatesStopTo")
+DISPLAY_ENV = ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "HYPRLAND_INSTANCE_SIGNATURE")
+
+
+class NotReady(RuntimeError):
+    """The recorded launch has not reached a verifiable running state."""
+
+
+def environment():
+    return {
+        "HOME": str(HOME), "USER": USER, "LOGNAME": USER, "LANG": "C.UTF-8",
+        "PATH": f"/usr/bin:/bin:/usr/local/bin:{HOME}/.local/bin",
+        "XDG_CONFIG_HOME": str(CONFIG), "XDG_RUNTIME_DIR": str(RUNTIME),
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path={RUNTIME}/bus",
+    }
+
+
+def read_command(program, *args, env=None):
+    return subprocess.run(
+        [program, *args], env=environment() if env is None else env, cwd=HOME,
+        check=True, capture_output=True, text=True, timeout=8,
+    ).stdout
+
+
+def properties(program, args, fields, name):
+    result = {}
+    output = read_command(program, *args, "--all", *(f"--property={key}" for key in fields), "--", name)
+    for line in output.splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or key not in fields or key in result:
+            raise RuntimeError(f"{name}: unexpected properties")
+        result[key] = value
+    if result.keys() != set(fields):
+        raise RuntimeError(f"{name}: incomplete properties")
+    return result
+
+
+def login_session(name="self"):
+    found = properties("/usr/bin/loginctl", ("--no-pager", "show-session"), SESSION_FIELDS, name)
+    if not re.fullmatch(SESSION_ID, found["Id"]) or (name != "self" and found["Id"] != name):
+        raise RuntimeError("no matching logind session")
+    return found
+
+
+def console(session):
+    vt = session["VTNr"]
+    return (re.fullmatch(VT, vt) and session["Seat"] == "seat0"
+            and session["TTY"] == f"tty{vt}" and session["Remote"] == "no"
+            and session["Service"] == "login" and session["Type"] == "tty")
+
+
+def authenticated(session):
+    if (session["User"], session["Name"], session["Class"], session["Display"]) != (
+            str(UID), USER, "user", "") or session["State"] not in ("active", "online"):
+        raise RuntimeError("the calling or recorded logind session is not an authenticated ubuntu login")
+
+
+def console_tty(session):
+    if not console(session) or (session["Active"], session["State"]) != ("yes", "active"):
+        raise RuntimeError("enable requires the caller's active local seat0 console login")
+    tty = session["TTY"]
+    expected_device = os.makedev(4, int(session["VTNr"]))
+    tty_fd = os.open("/dev/tty", os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        info = os.fstat(0)
+        # TIOCGDEV resolves /dev/tty to its underlying controlling device.
+        actual_device, = struct.unpack("I", fcntl.ioctl(tty_fd, 0x80045432, struct.pack("I", 0)))
+        if (not stat.S_ISCHR(info.st_mode) or info.st_rdev != expected_device
+                or actual_device != expected_device or os.tcgetpgrp(tty_fd) != os.getpgrp()
+                or ACTIVE_VT.read_text().strip() != tty):
+            raise RuntimeError("the caller's foreground controlling tty is not the active console VT")
+    finally:
+        os.close(tty_fd)
+    seat = properties("/usr/bin/loginctl", ("--no-pager", "show-seat"), ("ActiveSession",), "seat0")
+    if seat["ActiveSession"] != session["Id"]:
+        raise RuntimeError("the caller's logind session does not own the active seat0 VT")
+
+
+def caller(enable):
+    session = login_session()
+    authenticated(session)
+    if not enable and (session["Remote"], session["Service"], session["Seat"], session["VTNr"]) == (
+            "yes", "sshd", "", "0") and session["Type"] in ("tty", "unspecified"):
+        return session
+    if enable and (any(os.environ.get(key) for key in (*DISPLAY_ENV, "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"))
+                   or os.environ.get("XDG_SESSION_TYPE", "tty") != "tty"):
+        raise RuntimeError("enable requires a plain local console, without SSH or a display")
+    console_tty(session)
+    return session
+
+
+def trusted_file(path, uid=0, execute=False):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_mode & 0o022
+            or not os.access(path, os.X_OK if execute else os.R_OK)):
+        raise RuntimeError(f"untrusted or unreadable prerequisite: {path}")
+    return info
+
+
+def trusted_dir(info, path, uid=0, mode=None):
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o022
+            or (mode is not None and stat.S_IMODE(info.st_mode) != mode)):
+        raise RuntimeError(f"unsafe directory: {path}")
+
+
+def verify_profile():
+    account = pwd.getpwuid(UID)
+    if (os.getuid(), os.geteuid(), account.pw_name, account.pw_dir) != (UID, UID, USER, str(HOME)):
+        raise RuntimeError("only the ubuntu account (UID 1000) may use this command")
+    release = platform.freedesktop_os_release()
+    if (release.get("ID"), release.get("VERSION_ID"), os.uname().machine) != ("ubuntu", "26.04", "x86_64"):
+        raise RuntimeError("Quiet Orbit is restricted to the enrolled Ubuntu 26.04 amd64 dev-vm")
+    machine = Path("/etc/machine-id")
+    trusted_dir(PROFILE.parent.lstat(), PROFILE.parent)
+    trusted_file(machine)
+    trusted_file(PROFILE)
+    machine_id = machine.read_text().strip()
+    if not re.fullmatch(HEX, machine_id) or PROFILE.read_text().split() != ["dev-vm", machine_id]:
+        raise RuntimeError("the root-owned dev-vm machine enrollment does not match this host")
+
+
+def user_bus():
+    for parent in (RUNTIME.parent.parent, RUNTIME.parent):
+        trusted_dir(parent.lstat(), parent)
+    try:
+        info = RUNTIME.lstat()
+    except FileNotFoundError:
+        return False
+    trusted_dir(info, RUNTIME, UID, 0o700)
+    bus = (RUNTIME / "bus").lstat()
+    if not stat.S_ISSOCK(bus.st_mode) or bus.st_uid != UID:
+        raise RuntimeError("unverified local user bus")
+    return True
+
+
+@contextmanager
+def locked_state(action, *, wait=False):
+    if action == "enable":
+        STATE.mkdir(mode=0o700, exist_ok=True)
+    try:
+        fd = os.open(STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        if action == "enable":
+            raise
+        yield False
+        return
+    try:
+        trusted_dir(os.fstat(fd), STATE, UID, 0o700)
+        mode = fcntl.LOCK_SH if action == "status" else fcntl.LOCK_EX
+        fcntl.flock(fd, mode if wait else mode | fcntl.LOCK_NB)
+        yield True
+    finally:
+        os.close(fd)
+
+
+def valid(value, pattern):
+    return isinstance(value, str) and re.fullmatch(pattern, value)
+
+
+def load_record():
+    try:
+        fd = os.open(RECORD, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as file:
+        info = os.fstat(file.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != UID or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 2048):
+            raise RuntimeError("unsafe runtime ownership record")
+        record = json.loads(file.read(2049))
+    schema = {"nonce": HEX, "session": SESSION_ID, "vt": VT, "leader": PROCESS}
+    if (not isinstance(record, dict) or set(record) != {*schema, "boot", "launcher", "owner"}
+            or any(not valid(record[key], pattern) for key, pattern in schema.items())
+            or record["boot"] != BOOT_ID.read_text().strip()
+            or (record["launcher"] is not None and not valid(record["launcher"], PROCESS))):
+        raise RuntimeError("invalid or stale runtime ownership record")
+    return record
+
+
+def save_record(record):
+    with tempfile.NamedTemporaryFile(mode="w", dir=STATE, delete=False) as file:
+        try:
+            json.dump(record, file)
+            file.flush()
+            os.replace(file.name, RECORD)
+        finally:
+            Path(file.name).unlink(missing_ok=True)
+
+
+def unit_command(*args):
+    return read_command("/usr/bin/systemctl", "--user", "--no-pager", *args)
+
+
+def desktop_units():
+    units = set()
+    for line in unit_command("--plain", "--no-legend", "list-units", "--all", *UNIT_PATTERNS).splitlines():
+        unit, _, state, *_ = line.split()
+        if state != "inactive":
+            units.add(unit)
+    return units
+
+
+def desktop_jobs():
+    jobs = set()
+    for line in unit_command("--no-legend", "list-jobs", *UNIT_PATTERNS).splitlines():
+        number, unit, *_ = line.split()
+        if not number.isdecimal():
+            raise RuntimeError("unexpected systemd job list")
+        jobs.add(unit)
+    return jobs
+
+
+def no_graphical_login(allowed=None):
+    for line in read_command("/usr/bin/loginctl", "--no-pager", "--no-legend", "list-sessions").splitlines():
+        name = line.split()[0]
+        if not re.fullmatch(SESSION_ID, name):
+            raise RuntimeError("unexpected logind session list")
+        if name != allowed:
+            session = login_session(name)
+            if session["Type"] in ("wayland", "x11", "mir") or session["Display"]:
+                raise RuntimeError(f"another graphical logind session exists: {name}")
+
+
+def display_locks():
+    root = RUNTIME / "hypr"
+    if os.path.lexists(root):
+        trusted_dir(root.lstat(), root, UID, 0o700)
+    return list(root.glob("*/hyprland.lock"))
+
+
+def check_x11(compositor=None):
+    for endpoint in (X11 / ".X11-unix").glob("X[0-9]*"):
+        server = re.fullmatch(r"X([0-9]+)", endpoint.name)
+        if compositor is None or server is None:
+            raise RuntimeError("another X display exists")
+        lock = X11 / f".X{server[1]}-lock"
+        trusted_file(lock, UID)
+        pid = lock.read_text().strip()
+        if not pid.isdecimal() or int(pid) != int(compositor):
+            raise RuntimeError("another X display exists")
+
+
+def no_desktop():
+    if desktop_units() or desktop_jobs() or list(RUNTIME.glob("wayland-*")) or display_locks():
+        raise RuntimeError("a graphical owner or transition already exists")
+    check_x11()
+    no_graphical_login()
+    manager_env = (line.partition("=") for line in unit_command("show-environment").splitlines())
+    if any(key in DISPLAY_ENV and value for key, _, value in manager_env):
+        raise RuntimeError("the user manager already has a display environment")
+
+
+def package_version(package, *paths):
+    result = read_command("/usr/bin/dpkg-query", "-W", "-f=${Status}\t${Version}", package).split("\t")
+    if len(result) != 2 or result[0] != "install ok installed":
+        raise RuntimeError(f"{package} is not installed")
+    installed = read_command("/usr/bin/dpkg-query", "-L", package).splitlines()
+    if any(str(path) not in installed for path in paths):
+        raise RuntimeError(f"{package} does not own the expected system paths")
+    return result[1]
+
+
+def prerequisites():
+    uwsm_units = tuple(SYSTEMD_USER / name for name in (
+        "wayland-session-bindpid@.service", "wayland-wm@.service", SHUTDOWN,
+    ))
+    if package_version("uwsm", UWSM, *uwsm_units) != UWSM_VERSION:
+        raise RuntimeError(f"expected the reviewed Ubuntu UWSM {UWSM_VERSION}")
+    version = package_version("hyprland", HYPRLAND, WATCHDOG, DESKTOP)
+    try:
+        read_command("/usr/bin/dpkg", "--compare-versions", version, "ge", "0.57.2")
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError("the installed Hyprland package must be at least v0.57.2") from error
+    for executable in (Path(UWSM), WATCHDOG, HYPRLAND):
+        trusted_file(executable, execute=True)
+    for path in uwsm_units:
+        trusted_file(path)
+    trusted_file(DESKTOP)
+    if [line for line in DESKTOP.read_text().splitlines() if line.startswith("Exec=")] != [
+            "Exec=/usr/bin/start-hyprland"]:
+        raise RuntimeError("the vendor Hyprland desktop entry has an unexpected command")
+    actual = json.loads(read_command(str(HYPRLAND), "--version-json"))["version"]
+    if not valid(actual, r"[0-9]+\.[0-9]+\.[0-9]+") or tuple(map(int, actual.split("."))) < (0, 57, 2):
+        raise RuntimeError("Hyprland runtime must be at least v0.57.2")
+    trusted_file(Path("/etc/dragonarchy/keyboard.lua"))
+    for name in ("hyprland.lua", "colors-theme.lua", "lua/autostart.lua",
+                 "local/monitor.lua", "local/keyboard.lua", "local/cursor.lua", "local/user.lua",
+                 "local/host.lua"):
+        trusted_file(HYPR_CONFIG.parent / name, UID)
+    trusted_file(CONFIG / "quiet-orbit/orbit.plm", UID)
+    for binary in (OUTPUTS, OUTPUTS.with_name("dragon-desktop-session")):
+        trusted_file(binary, UID, execute=True)
+    # UWSM -U run removes its old home-rung files. Refuse that migration.
+    for path in (CONFIG / "systemd/user").rglob("*"):
+        if path.is_file() and b"X-UWSMMark=" in path.read_bytes():
+            raise RuntimeError(f"persistent UWSM files require review: {path}")
+
+
+def process(pid):
+    fields = (PROC / str(pid) / "stat").read_text().rpartition(") ")[2].split()
+    if len(fields) <= 19 or fields[0] in ("Z", "X"):
+        raise ProcessLookupError(f"process {pid} is gone")
+    return f"{pid}:{fields[19]}", int(fields[1])
+
+
+def proc_cgroup(pid):
+    cgroup = (PROC / str(pid) / "cgroup").read_text().strip()
+    if not cgroup.startswith("0::/") or "\n" in cgroup:
+        raise RuntimeError("a unified systemd cgroup hierarchy is required")
+    return cgroup[3:]
+
+
+def origin(session):
+    if not valid(session["Leader"], r"[1-9][0-9]*") or session["Scope"] != f'session-{session["Id"]}.scope':
+        raise RuntimeError("unverified logind leader or scope")
+    return {"session": session["Id"], "vt": session["VTNr"], "leader": process(int(session["Leader"]))[0]}
+
+
+def config_alias(record):
+    return STATE / f'{record["nonce"]}.lua'
+
+
+def pin_unit(name, template, drop_ins=""):
+    result = properties("/usr/bin/systemctl", ("--user", "--no-pager", "show"), UNIT_FIELDS, name)
+    if (result["Id"], result["LoadState"], result["Transient"], result["NeedDaemonReload"],
+            result["FragmentPath"], result["DropInPaths"]) != (
+            name, "loaded", "no", "no", str(SYSTEMD_USER / template), drop_ins):
+        raise RuntimeError(f"{name}: unexpected loaded unit definition")
+    if (result["ActiveState"], result["SubState"]) != ("active", "running") or result["Job"] not in ("", "0"):
+        raise NotReady(f"{name} has not settled")
+    if (not valid(result["InvocationID"], HEX) or result["InvocationID"] == "0" * 32
+            or not valid(result["MainPID"], r"[1-9][0-9]*")):
+        raise RuntimeError(f"{name}: missing invocation identity")
+    return result
+
+
+def live_owner(record):
+    if record["launcher"] is None:
+        raise RuntimeError("launch outcome was not recorded")
+    session = login_session(record["session"])
+    authenticated(session)
+    if not console(session) or any(record[key] != value for key, value in origin(session).items()):
+        raise RuntimeError("the recorded console session no longer matches")
+    launcher = int(record["launcher"].split(":")[0])
+    if (process(launcher)[0] != record["launcher"]
+            or not proc_cgroup(launcher).endswith("/" + session["Scope"])):
+        raise RuntimeError("the recorded UWSM launcher no longer matches")
+    binder = f"wayland-session-bindpid@{launcher}.service"
+    units = desktop_units()
+    jobs = desktop_jobs()
+    if (units | jobs) - OWNED_UNITS - {binder}:
+        raise RuntimeError("another graphical/UWSM owner or transition exists")
+    if jobs or not {binder, WM, GRAPHICAL} <= units:
+        raise NotReady("the UWSM console binding and graphical units have not settled")
+    no_graphical_login(record["session"])
+    bound = pin_unit(binder, "wayland-session-bindpid@.service")
+    drop_in = RUNTIME / f"systemd/user/{WM}.d/50_custom.conf"
+    wm = pin_unit(WM, "wayland-wm@.service", str(drop_in))
+    watchdog = int(wm["MainPID"])
+    alias = config_alias(record)
+    command = [str(WATCHDOG), "--path", str(HYPRLAND), "--", "--config", str(alias)]
+    if (not os.path.samestat((PROC / str(watchdog) / "exe").stat(), WATCHDOG.stat())
+            or (PROC / str(watchdog) / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+            != [os.fsencode(arg) for arg in command]):
+        raise RuntimeError("the UWSM compositor command does not belong to this launch")
+    if alias.readlink() != HYPR_CONFIG:
+        raise RuntimeError("the launch config path no longer matches the managed Lua entry")
+    locks = display_locks()
+    if not locks:
+        raise NotReady("the compositor has not published its display")
+    if len(locks) != 1:
+        raise RuntimeError("multiple Hyprland display owners")
+    lock, = locks
+    signature = lock.parent.name
+    trusted_dir(lock.parent.lstat(), lock.parent, UID, 0o700)
+    trusted_file(lock, UID)
+    pid, display = lock.read_text().splitlines()
+    if not valid(pid, r"[1-9][0-9]*") or not valid(display, DISPLAY) or not valid(signature, SIGNATURE):
+        raise RuntimeError("invalid Hyprland display identity")
+    found = {path.name for path in RUNTIME.glob("wayland-*")}
+    if found - {display, f"{display}.lock"} or display not in found:
+        raise RuntimeError("the Wayland endpoint is missing or another display exists")
+    check_x11(pid)
+    compositor, parent = process(int(pid))
+    command = (PROC / pid / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+    env = (PROC / pid / "environ").read_bytes().split(b"\0")
+    required_env = {
+        os.fsencode("INVOCATION_ID=" + wm["InvocationID"]), b"HYPRLAND_NO_SD_TARGET=1",
+        os.fsencode("XDG_SESSION_ID=" + record["session"]),
+    }
+    if (parent != watchdog or not wm["ControlGroup"].endswith("/" + WM)
+            or proc_cgroup(watchdog) != wm["ControlGroup"] or proc_cgroup(int(pid)) != wm["ControlGroup"]
+            or not os.path.samestat((PROC / pid / "exe").stat(), HYPRLAND.stat())
+            or not required_env.issubset(env)
+            or command[-2:] != [b"--config", os.fsencode(alias)] or b"--safe-mode" in command):
+        raise RuntimeError("the display is not the child of this UWSM invocation")
+    return {
+        "bind": bound["InvocationID"], "unit": wm["InvocationID"], "watchdog": process(watchdog)[0],
+        "compositor": compositor, "signature": signature, "display": display,
+    }
+
+
+def output_command(record, action):
+    owner = record["owner"]
+    env = environment() | {
+        "XDG_SESSION_ID": record["session"], "WAYLAND_DISPLAY": owner["display"],
+        "HYPRLAND_INSTANCE_SIGNATURE": owner["signature"],
+    }
+    return read_command(str(OUTPUTS), action, owner["compositor"], env=env)
+
+
+def guard_shared_teardown(record):
+    # The reviewed UWSM templates drain their graphical group on compositor exit.
+    # Don't proceed if an already-running protected service depends on that group.
+    roots = OWNED_UNITS | {SHUTDOWN, f'wayland-session-bindpid@{record["launcher"].split(":")[0]}.service'}
+    pending = set(roots)
+    seen = set()
+    active = {line.split()[0] for line in unit_command(
+        "--plain", "--no-legend", "list-units", "--state=active,activating,deactivating,reloading,refreshing"
+    ).splitlines()}
+    while pending:
+        unit = pending.pop()
+        seen.add(unit)
+        fields = (*STOP_RELATIONS, "Conflicts") if unit == SHUTDOWN else STOP_RELATIONS
+        edges = properties("/usr/bin/systemctl", ("--user", "--no-pager", "show"), fields, unit)
+        affected = {target for names in edges.values() for target in names.split()} & active
+        for target in affected - roots:
+            desktop_app = (target.startswith(("app-", "dragon-output-", "xdg-desktop-portal"))
+                           or target in ("walker.service", "elephant.service", "dragon-hokum.service"))
+            protected = re.search(r"pipewire|wireplumber|pulseaudio|keyring|ssh-agent|opencode", target, re.I)
+            if not desktop_app or protected:
+                raise RuntimeError(f"UWSM teardown could stop an unrelated unit: {target}")
+        pending.update(affected - seen)
+
+
+def clear_record(record):
+    config_alias(record).unlink()
+    RECORD.unlink()
+
+
+def await_drain(record, child=None):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if child is not None:
+            child.poll()
+        try:
+            launcher = process(int(record["launcher"].split(":")[0]))[0]
+        except (FileNotFoundError, ProcessLookupError):
+            launcher = None
+        if launcher != record["launcher"]:
+            try:
+                no_desktop()
+            except RuntimeError:
+                pass
+            else:
+                clear_record(record)
+                return
+        time.sleep(0.25)
+    raise RuntimeError("the UWSM session did not drain; ownership record retained")
+
+
+def enable(session):
+    with locked_state("enable"):
+        if load_record() is not None:
+            raise RuntimeError("a desktop launch is already recorded; check status")
+        prerequisites()
+        no_desktop()
+        if caller(enable=True) != session:
+            raise RuntimeError("the calling logind session changed during preflight")
+        record = origin(session) | {
+            "boot": BOOT_ID.read_text().strip(), "nonce": secrets.token_hex(16),
+            "launcher": None, "owner": None,
+        }
+        # Record intent before UWSM can submit a job. A lost reply is not a
+        # license to start again or stop whichever unit happens to be running.
+        save_record(record)
+        alias = config_alias(record)
+        alias.symlink_to(HYPR_CONFIG)
+        argv = [UWSM, "start", "-U", "run", "-t", "-g", "-1", "-e", "-D", "Hyprland", "--",
+                str(DESKTOP), "--path", str(HYPRLAND), "--", "--config", str(alias)]
+        env = environment() | {
+            "XDG_SEAT": "seat0", "XDG_SESSION_ID": record["session"], "XDG_VTNR": record["vt"],
+            # UWSM owns the target lifecycle; upstream Hyprland still sends READY.
+            "HYPRLAND_NO_SD_TARGET": "1",
+        }
+        child = subprocess.Popen(argv, env=env, cwd=HOME)
+        record["launcher"] = process(child.pid)[0]
+        save_record(record)
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline and child.poll() is None:
+            try:
+                record["owner"] = live_owner(record)
+            except (NotReady, FileNotFoundError, ProcessLookupError):
+                time.sleep(0.25)
+                continue
+            if output_command(record, "identify").strip() != record["owner"]["compositor"]:
+                raise RuntimeError("the managed display sockets did not confirm the launch")
+            save_record(record)
+            break
+        else:
+            raise RuntimeError("launch not confirmed; ownership record retained")
+    print("owned: Quiet Orbit started; waiting for the console session to exit", flush=True)
+    result = child.wait()
+    with locked_state("disable", wait=True) as locked:
+        if locked and load_record() == record:
+            await_drain(record, child)
+    return 1 if result else 0
+
+
+def inspect_or_disable(action):
+    with locked_state(action) as locked:
+        record = load_record() if locked else None
+        if record is None:
+            no_desktop()
+            if not locked and os.path.lexists(RECORD):
+                raise RuntimeError("a desktop launch began during the check")
+            print("inactive: no desktop invocation")
+            return
+        if record["owner"] is None:
+            raise RuntimeError("the previous launch was interrupted or has not been confirmed")
+        if live_owner(record) != record["owner"]:
+            raise RuntimeError("the recorded compositor or UWSM invocation was replaced")
+        if action == "status":
+            print(f'owned: Quiet Orbit, seat0 tty{record["vt"]}, logind session {record["session"]}')
+            return
+        trusted_file(OUTPUTS, UID, execute=True)
+        guard_shared_teardown(record)
+        if live_owner(record) != record["owner"]:
+            raise RuntimeError("ownership changed before logout")
+        # The existing helper signals only the confirmed compositor's pidfd,
+        # even if a PID, socket, or unit name is reused during the request.
+        output_command(record, "logout")
+        await_drain(record)
+        print("inactive: owned desktop invocation ended")
+
+
+def main(args):
+    if args == ["--help"]:
+        print("usage: dragonarchy-desktop enable|disable|status")
+        return 0
+    if len(args) != 1 or args[0] not in ("enable", "disable", "status"):
+        print("usage: dragonarchy-desktop enable|disable|status", file=sys.stderr)
+        return 2
+    action = args[0]
+    try:
+        verify_profile()
+        session = None if action == "status" else caller(enable=action == "enable")
+        if not user_bus():
+            if action == "enable":
+                raise RuntimeError("logind has not established the private user runtime")
+            print("inactive: no logind user runtime")
+            return 0
+        if action == "enable":
+            return enable(session)
+        inspect_or_disable(action)
+        return 0
+    except KeyboardInterrupt:
+        print("dragonarchy-desktop: interrupted; check status for recorded ownership", file=sys.stderr)
+        return 130
+    except subprocess.CalledProcessError as error:
+        detail = error.stderr.strip() if error.stderr else f"exit {error.returncode}"
+        message = f"{error.cmd[0]}: {detail}"
+    except BlockingIOError:
+        message = "another desktop lifecycle operation is in progress"
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        message = str(error)
+    if action == "status":
+        print(f"ambiguous: {message}")
+    else:
+        print(f"dragonarchy-desktop: {message}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

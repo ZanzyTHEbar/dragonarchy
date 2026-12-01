@@ -116,6 +116,19 @@ The current [inventory](../../infra/ansible/inventory/hosts.yml) also lists
 `dev-vm` under `debian` and `server`. Its separate headless source check
 does not make it an incumbent acceptance target.
 
+**Rows 8 and 10, optional dev-vm (2026-12-01):** The
+[Quiet Orbit enrollment play](../../infra/ansible/playbooks/quiet-orbit-enrollment.yml)
+uses the keyboard role's shared XKB checks and Lua template. Its dedicated
+role entry stages the root marker and Lua only for the privately enrolled,
+passive VM. An isolated Ansible fixture verified exact selection, target ID,
+unknown-file refusal, `0644` creation, repeat and marker-collision rollback.
+A frozen headless source and guarded user apply followed by the installed
+offline generator verified theme output with a structural CSS fixture.
+The inventory and native package plan are unchanged. The
+[VM103 runbook](../runbooks/dev-vm.md#optional-manual-quiet-orbit-on-vm103) records
+the separately required providers, real Walker CSS and authenticated seat0
+qualification; this fixture does not establish native readiness.
+
 ### Row 9: Headless Docker
 
 `infra/ansible/inventory/host_vars/dev-vm/00-defaults.yml` is the only checked-in

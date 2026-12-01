@@ -1106,7 +1106,8 @@ sys.settrace(trace)
                         expected.add('app-lazygit')
                     if desktop:
                         expected |= {'devtools-desktop', 'session-core', 'session-shell',
-                                     'session-notifications-hokum', 'session-hyprlock-password',
+                                     'session-notifications-hokum', 'session-notifications-hokum-dbus',
+                                     'session-hyprlock-password',
                                      'app-fastfetch', 'app-yazi',
                                      'session-polkit-arch' if host == 'firedragon' else 'session-polkit-debian'}
                         if host == 'firedragon':
@@ -1267,7 +1268,8 @@ sys.settrace(trace)
                          'host_capabilities': []}
             inventory = fixture_inventory(root, selection)
             for name in ('devtools-core', 'devtools-desktop', 'git-ssh', 'session-shell',
-                         'session-notifications-hokum', 'session-polkit-arch', 'session-hyprlock-password'):
+                         'session-notifications-hokum', 'session-notifications-hokum-dbus',
+                         'session-polkit-arch', 'session-hyprlock-password'):
                 (manifests / (name + '.manifest')).touch()
             shutil.copytree(ROOT / 'infra/chezmoi/bin', repo / 'infra/chezmoi/bin')
             shutil.copytree(ROOT / 'infra/chezmoi/lib', repo / 'infra/chezmoi/lib',

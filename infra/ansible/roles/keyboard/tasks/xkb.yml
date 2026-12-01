@@ -1,0 +1,40 @@
+---
+- name: Require one to four explicitly declared XKB groups
+  ansible.builtin.assert:
+    that:
+      - keyboard_layouts is sequence and keyboard_layouts is not string and keyboard_layouts is not mapping
+      - 1 <= (keyboard_layouts | length) <= 4
+    fail_msg: Declare one to four XKB layout/variant pairs explicitly.
+
+- name: Validate safe XKB group names before using them as paths or native configuration
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.keys() | sort == ['layout', 'variant']
+      - item.layout is string
+      - item.variant is string
+      - item.layout is regex('[A-Za-z0-9_+-]+', match_type='fullmatch')
+      - item.variant is regex('[A-Za-z0-9_+-]*', match_type='fullmatch')
+  loop: "{{ keyboard_layouts }}"
+
+- name: Read the selected platform's actual XKB symbol definitions
+  ansible.builtin.slurp:
+    src: "/usr/share/X11/xkb/symbols/{{ item.layout }}"
+  loop: "{{ keyboard_layouts }}"
+  register: keyboard_symbols
+
+- name: Require declared variants to exist in their actual XKB layout
+  ansible.builtin.assert:
+    that:
+      - >-
+        item.item.variant == '' or
+        (item.content | b64decode | regex_search('xkb_symbols\s+"' ~ (item.item.variant | regex_escape) ~ '"')) is not none
+    fail_msg: A declared XKB variant is absent from the installed layout; correct the declaration or selected package provider.
+  loop: "{{ keyboard_symbols.results }}"
+  loop_control:
+    label: "{{ item.item.layout }}({{ item.item.variant }})"
+
+- name: Resolve declared XKB groups without guessing a Linux console keymap
+  ansible.builtin.set_fact:
+    keyboard_xkb_layout: "{{ keyboard_layouts | map(attribute='layout') | join(',') }}"
+    keyboard_xkb_variant: "{{ keyboard_layouts | map(attribute='variant') | join(',') }}"

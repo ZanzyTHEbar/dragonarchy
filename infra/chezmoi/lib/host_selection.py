@@ -9,7 +9,7 @@ import sys
 
 SNAPSHOT = 'infra/chezmoi/host-selection.json'
 INVENTORY = 'infra/ansible/inventory/hosts.yml'
-CONFIG_OPT_INS = ('opencode', 'opencode-v2', 'typora', 'xournalpp', 'zed', 'zed-ai')
+CONFIG_OPT_INS = ('opencode', 'opencode-v2', 'quiet-orbit', 'typora', 'xournalpp', 'zed', 'zed-ai')
 PACKAGE_CONFIGS = ('cargo-gc', 'fastfetch', 'lazygit', 'yazi')
 
 
@@ -122,13 +122,18 @@ def selection_from_data(data, host, *, frozen=False):
     selection = {'inventory_hostname': host, 'host_desktop_stack': stack,
                  'host_capabilities': capabilities, 'host_zoom_external': zoom}
     configs = names('host_config_opt_ins', CONFIG_OPT_INS)
-    if 'opencode-v2' in configs:
+    if configs & {'opencode-v2', 'quiet-orbit'}:
         platform, role = data.get('host_platform_family'), data.get('host_role')
         if (host, stack, platform, role) != ('dev-vm', 'none', 'debian', 'server'):
-            raise ValueError('OpenCode V2 requires the headless Debian dev-vm server profile')
-        if 'opencode' in configs:
-            raise ValueError('OpenCode V1 and V2 selections are mutually exclusive')
+            name = 'Quiet Orbit' if 'quiet-orbit' in configs else 'OpenCode V2'
+            raise ValueError(f'{name} requires the headless Debian dev-vm server profile')
         selection.update(host_platform_family=platform, host_role=role)
+    if 'quiet-orbit' in configs:
+        if data.get('display_manager') != 'none':
+            raise ValueError('Quiet Orbit requires display_manager: none')
+        selection['display_manager'] = 'none'
+    if {'opencode', 'opencode-v2'} <= configs:
+        raise ValueError('OpenCode V1 and V2 selections are mutually exclusive')
     if host == 'dev-vm' and 'opencode' in configs:
         raise ValueError('The dev-vm profile selects OpenCode only through the opencode-v2 opt-in')
     if frozen:
@@ -158,7 +163,7 @@ def selection_from_data(data, host, *, frozen=False):
                 package_configs.add('fastfetch')
     if 'zed-ai' in configs and 'zed' not in configs:
         raise ValueError('zed-ai requires a separate explicit zed opt-in')
-    if stack != 'hyprland' and configs - {'opencode', 'opencode-v2'}:
+    if stack != 'hyprland' and configs - {'opencode', 'opencode-v2', 'quiet-orbit'}:
         raise ValueError('Zed, Typora and Xournal++ configuration requires Hyprland')
     selection['host_config_opt_ins'] = sorted(configs)
     selection['package_config_selection'] = sorted(package_configs)
@@ -191,18 +196,24 @@ def manifest_paths(repo, selection):
     names.extend(f'app-{name}' for name in ('typora', 'xournalpp') if name in configs)
     if 'zed' in configs:
         names.append('app-zed-ai' if 'zed-ai' in configs else 'app-zed')
-    if selection['host_desktop_stack'] == 'hyprland':
+    hyprland = selection['host_desktop_stack'] == 'hyprland'
+    quiet_orbit = 'quiet-orbit' in configs
+    if hyprland or quiet_orbit:
         platform = selection['host_platform_family']
         names.extend(['devtools-desktop', 'session-core', 'session-shell', 'session-notifications-hokum',
                       f'session-polkit-{platform}',
-                      'session-hyprlock-fingerprint' if selection['hyprlock_fingerprint']
+                      'session-hyprlock-fingerprint' if hyprland and selection['hyprlock_fingerprint']
                       else 'session-hyprlock-password'])
         if platform == 'debian':
             names.append('session-autostart-debian')
+    if hyprland:
+        names.append('session-notifications-hokum-dbus')
         if 'battery' in selection['host_capabilities']:
             names.append('session-battery')
         if selection['host_zoom_external']:
             names.append('session-zoom')
+    if quiet_orbit:
+        names.append('session-quiet-orbit')
     return [repo / 'infra/chezmoi/manifests' / (name + '.manifest') for name in sorted(names)]
 
 

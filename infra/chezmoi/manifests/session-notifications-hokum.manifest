@@ -2,5 +2,4 @@ required|packages/hokum/.config/dragon/hokum.defaults.kdl|dot_config/dragon/hoku
 required|packages/hokum/.config/systemd/user/dragon-hokum.service|dot_config/systemd/user/dragon-hokum.service
 required|packages/hokum/.local/bin/dragon-notifications|dot_local/bin/dragon-notifications
 required|packages/hokum/.local/libexec/dragon/hokum-prepare|dot_local/libexec/dragon/hokum-prepare
-required|packages/hokum/.local/share/dbus-1/services/org.freedesktop.Notifications.service|dot_local/share/dbus-1/services/org.freedesktop.Notifications.service
 exclude||dot_config/hokum
