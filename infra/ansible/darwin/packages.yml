@@ -16,7 +16,7 @@
           - not (ansible_become | bool)
           - darwin_arch == 'arm64'
           - darwin_services == []
-          - darwin_package_sets.keys() | sort == ['cargo-gc', 'git-twig', 'opencode', 'zsh']
+          - darwin_package_sets.keys() | sort == ['cargo-gc', 'git-twig', 'neovim', 'opencode', 'zsh']
 
     - name: Publish verified release files without replacing existing commands
       ansible.builtin.command:

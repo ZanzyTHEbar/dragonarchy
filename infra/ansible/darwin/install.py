@@ -37,6 +37,12 @@ HOST_FILES = REPO / f"hosts/{HOST}/dotfiles"
 NATIVE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 COMPLETION = ".config/zsh/completions/_opencode"
 CLI_CONFIG = ".config/opencode/cli.json"
+NVIM_CONFIG = ".config/nvim"
+NVIM_SOURCE = f"packages/nvim/{NVIM_CONFIG}"
+OPENCODE_EDITOR = {
+    f"packages/opencode/dragon-integration/nvim/{name}": f".config/dragon/opencode/nvim/{name}"
+    for name in ("codecompanion.lua", "opencode.lua")
+}
 ZSH_FILES = frozenset({
     "aliases.zsh", "fzf.zsh", "init.zsh", "profile.zsh", "functions/app-launchers.zsh",
     "functions/file-utils.zsh", "functions/git-utils.zsh", "functions/misc-utils.zsh",
@@ -55,13 +61,16 @@ def load_profile():
                           "darwin_services", "darwin_manifests", "darwin_package_sets"} and
             host["ansible_connection"] == "local" and host["ansible_become"] is False and
             host["darwin_arch"] == "arm64" and host["darwin_services"] == [] and
-            host["darwin_manifests"] == ["session-zsh.manifest", "app-opencode.manifest"],
+            host["darwin_manifests"] == [
+                "session-zsh.manifest", "app-opencode.manifest", "darwin-neovim.manifest",
+            ],
             "Invalid babygirl inventory selection")
     packages = host["darwin_package_sets"]
-    require(set(packages) == {"zsh", "opencode", *RELEASE_TARGETS} and
+    require(set(packages) == {"zsh", "opencode", "neovim", *RELEASE_TARGETS} and
             packages["zsh"] == {"fzf": "fzf", "fd": "fd", "zoxide": "zoxide", "direnv": "direnv",
-                                 "ripgrep": "rg", "lsd": "lsd"} and
-            packages["opencode"] == {"path": ".opencode/bin/opencode", "version": "2.4.3"},
+                                  "ripgrep": "rg", "lsd": "lsd"} and
+            packages["opencode"] == {"path": ".opencode/bin/opencode", "version": "2.4.3"} and
+            packages["neovim"] == {"neovim": "nvim", "tree-sitter-cli": "tree-sitter"},
             "Unreviewed Darwin package selection")
     for package, target in RELEASE_TARGETS.items():
         pin = packages[package]
@@ -117,6 +126,7 @@ def local_account(user):
 def check_environment(home, check_user):
     homes = {"CARGO_HOME": ".cargo", "RUSTUP_HOME": ".rustup"}
     if check_user:
+        require(os.environ.get("NVIM_APPNAME", "nvim") == "nvim", "Use the default Neovim app name")
         homes.update(ZDOTDIR=".", XDG_CONFIG_HOME=".config", XDG_DATA_HOME=".local/share",
                      XDG_CACHE_HOME=".cache", XDG_STATE_HOME=".local/state")
     for key, suffix in homes.items():
@@ -127,7 +137,7 @@ def check_environment(home, check_user):
                  "DOTFILES_CHEZMOI_SYNC"}
     if check_user:
         forbidden.update({"OPENCODE_CLI_CONFIG_CONTENT", "OPENCODE_TEST_HOME",
-                          "OPENCODE_SYSTEM_CONFIG_DIR", "OPENCODE_DISABLE_PLUGINS"})
+                           "OPENCODE_SYSTEM_CONFIG_DIR", "OPENCODE_DISABLE_PLUGINS", "VIMINIT"})
         forbidden.update(key for key in os.environ if
                          key.startswith(("CHEZMOI_", "OPENCODE_CONFIG", "OPENCODE_EXPERIMENTAL")))
     for key in sorted(forbidden & os.environ.keys()):
@@ -228,7 +238,7 @@ def user_providers(home, selection):
     version = re.match(rb"zsh (\d+)\.(\d+)", zsh_version)
     require(version is not None and tuple(map(int, version.groups())) >= (5, 9),
             "Apple Zsh 5.9 or later is required")
-    for formula, tool in packages["zsh"].items():
+    for formula, tool in (packages["zsh"] | packages["neovim"]).items():
         binary = native_binary(brew_file(formula, tool), home.path)
         for directory in (".opencode/bin", ".cargo/bin", ".local/bin"):
             candidate = home.path / directory / tool
@@ -236,6 +246,11 @@ def user_providers(home, selection):
                     f"Foreign {tool} command would shadow the selected provider: {candidate}")
         if tool == "fzf":
             require(b"fzf" in run([binary, "--zsh"], home.path), "fzf must support native Zsh integration")
+        elif tool == "tree-sitter":
+            version = re.match(rb"tree-sitter (\d+)\.(\d+)\.(\d+)(?:\s|$)",
+                               run([binary, "--version"], home.path))
+            require(version is not None and tuple(map(int, version.groups())) >= (0, 26, 1),
+                    "Tree-sitter CLI 0.26.1 or later is required by nvim-treesitter")
     opencode = packages["opencode"]
     require(home.info(opencode["path"]) is not None,
             "Existing native OpenCode V2.4.3 is required at ~/.opencode/bin/opencode")
@@ -254,6 +269,8 @@ def user_payload(home, selection, completion):
     selected, _ = plan(REPO, manifests, HOST, home.path / SOURCE)
     require(all(kind != "symlink" for _, kind in selected.values()), "Darwin payload links are unsupported")
     payload = darwin_payload(selected)
+    packages = selection["darwin_package_sets"]
+    editor_specs = OPENCODE_EDITOR if {"neovim", "opencode"} <= packages.keys() else {}
     for mapping, (path, kind) in selected.items():
         if kind != "regular":
             continue
@@ -265,6 +282,10 @@ def user_payload(home, selection, completion):
             if suffix not in ZSH_FILES:
                 continue
             target = ".config/zsh/" + suffix
+        elif rel.startswith(NVIM_SOURCE + "/"):
+            target = NVIM_CONFIG + rel.removeprefix(NVIM_SOURCE)
+        elif rel in editor_specs:
+            target = editor_specs[rel]
         else:
             continue
         data = path.read_bytes()
@@ -273,6 +294,9 @@ def user_payload(home, selection, completion):
         payload[target] = (0o600, data)
     require({".zshrc", ".zshenv", MARKER, *(".config/zsh/" + name for name in ZSH_FILES)} <= payload.keys(),
             "Missing a required shared Zsh module or OpenCode marker")
+    require({f"{NVIM_CONFIG}/init.lua", f"{NVIM_CONFIG}/lua/dragon_plugins.lua",
+             f"{NVIM_CONFIG}/doc/kickstart.txt", *editor_specs.values()} <= payload.keys(),
+            "Missing a required Neovim file or editor spec")
     for name in MAC_FILES:
         path = HOST_FILES / name
         directory_chain(path, "babygirl source")
@@ -303,7 +327,7 @@ def user_admission(home, user, payload):
         require(not os.path.lexists(name), f"Conflicting system input: {name}")
     for name in (".zlogin.zwc", ".zlogout.zwc", ".config/zsh.zwc", ".zshenv.zwc", ".zprofile.zwc", ".zshrc.zwc"):
         home.absent(name)
-    for root in (".config/zsh", ".config/opencode"):
+    for root in (".config/zsh", ".config/opencode", NVIM_CONFIG):
         allow = {name.removeprefix(root + "/") for name in payload if name.startswith(root + "/")}
         if root == ".config/opencode":
             allow.update({"cli.json", "themes", "tui.json", "service.json"})
@@ -315,6 +339,11 @@ def user_admission(home, user, payload):
                         require(theme is not None and isinstance(unique_json(theme), dict),
                                 f"Invalid OpenCode theme: {name}")
                         allow.add("themes/" + name)
+        elif root == NVIM_CONFIG:
+            # Lazy and :helptags manage these files outside the static receipt.
+            for name in ("lazy-lock.json", "doc/tags"):
+                home.read(f"{root}/{name}")
+                allow.add(name)
         verify_tree(home, root, allow)
     _, cli = home.read(CLI_CONFIG)
     if cli is not None:
@@ -451,7 +480,7 @@ def converge(args, home, selection):
 
     if args.dry_run:
         print("babygirl: local Darwin/arm64, APFS Data volume; services: none")
-        print("Selected: Zsh, OpenCode V2, cargo-gc v0.1, git-twig v0.6.0")
+        print("Selected: Zsh, OpenCode V2, Neovim, cargo-gc v0.1, git-twig v0.6.0")
         if not args.user_only:
             print("Packages:", "verify installed receipts" if pending_packages == {} else
                   "publish the pinned cargo-gc and git-twig binaries as needed")

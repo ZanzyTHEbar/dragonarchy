@@ -6,7 +6,7 @@
         "ansible_become": false,
         "darwin_arch": "arm64",
         "darwin_services": [],
-        "darwin_manifests": ["session-zsh.manifest", "app-opencode.manifest"],
+        "darwin_manifests": ["session-zsh.manifest", "app-opencode.manifest", "darwin-neovim.manifest"],
         "darwin_package_sets": {
           "zsh": {
             "fzf": "fzf",
@@ -19,6 +19,10 @@
           "opencode": {
             "path": ".opencode/bin/opencode",
             "version": "2.4.3"
+          },
+          "neovim": {
+            "neovim": "nvim",
+            "tree-sitter-cli": "tree-sitter"
           },
           "cargo-gc": {
             "version": "0.1",

@@ -1,0 +1,4 @@
+# mode|source|dest
+required|packages/nvim/.config/nvim/init.lua|dot_config/nvim/init.lua
+required|packages/nvim/.config/nvim/lua|dot_config/nvim/lua
+required|packages/nvim/.config/nvim/doc/kickstart.txt|dot_config/nvim/doc/kickstart.txt

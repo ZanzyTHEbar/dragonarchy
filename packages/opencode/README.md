@@ -13,6 +13,7 @@ is the portable part of the workstation's native V2 configuration and definition
 | `.config/opencode/{agents,commands,skills}/` | Same plural paths under `~/.config/opencode/`, subject to the app manifest and `omit_skills` in the Darwin profile |
 | `.config/opencode/cli.json` | `~/.config/dragon/opencode/defaults/cli.json`, the packaged CLI defaults |
 | Existing `opencode-enabled` manifest record | `~/.config/dragon/activation/opencode`, published after the home payload |
+| `dragon-integration/nvim/{codecompanion,opencode}.lua` | `~/.config/dragon/opencode/nvim/` when the Darwin profile also selects Neovim |
 | Installed OpenCode V2.4.3 `--completions zsh` | `~/.config/zsh/completions/_opencode`, used by `opencode` and the existing `opencode2` shim |
 
 The renderer replaces only the top-level `shell` and `update` values: Darwin
@@ -111,9 +112,10 @@ Linux opt-in, remote bundles, and the existing Zsh/Neovim integration paths
 still use `app-opencode.manifest`. The manifest excludes the Darwin renderer
 and overlay. Linux Zsh uses the native V2 completion when available and
 retains the V1 completion for a V1 binary. The existing `oca` HTTP attach
-helper and Neovim integrations are selected only on Linux opt-in; Darwin
-does not source or ship them. The old V1 `lsp` flag had no V2 runtime
-equivalent; use the project's own checks for diagnostics.
+helper is selected only on Linux opt-in. The Darwin host installer selects the
+two Neovim specs alongside the editor, gated at runtime by the same marker.
+The old V1 `lsp` flag had no V2 runtime equivalent; use the project's own checks
+for diagnostics.
 
 ## Payload exclusions
 

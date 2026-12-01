@@ -1,7 +1,7 @@
 # `babygirl`: local Apple Silicon profile
 
-This profile selects Zsh, OpenCode V2, cargo-gc and git-twig, with an empty
-services list. It uses its own [inventory](../../infra/ansible/darwin/inventory.json)
+This profile selects Zsh, OpenCode V2, Neovim, cargo-gc and git-twig, with no
+services. It uses its own [inventory](../../infra/ansible/darwin/inventory.json)
 and [package play](../../infra/ansible/darwin/packages.yml). Run it in a native
 terminal in `babygirl`'s local graphical login as the intended nonroot account.
 The Mac's `LocalHostName`, UID, explicit user and account-database home must agree.
@@ -29,6 +29,8 @@ accepts local targeting, the standard account paths, and its own inventory.
 | Homebrew `fzf`, `fd`, `zoxide`, `direnv`, `ripgrep` (`rg`), `lsd` | Native fuzzy completion and file discovery, jumping to directories, approved `.envrc` hooks, search, and enhanced listing. BSD `sed` provides preview without `bat`; macOS provides `open` and `pbcopy`. |
 | Homebrew `ansible` ≥9 and `chezmoi` | Existing native executors for the local package play and static user state. Ansible is needed when package publication is pending; chezmoi is needed for user convergence. |
 | Native OpenCode V2.4.3 at `~/.opencode/bin/opencode` | Reuse the installed runtime and its `--completions zsh` output. The existing `opencode2` shim stays in place. |
+| Native Homebrew `neovim` (`nvim`) at `/opt/homebrew/bin/nvim` | Reuse the installed arm64 editor. Kickstart uses the existing Git, ripgrep and Command Line Tools; system clipboard registers use macOS `pbcopy` and `pbpaste`. |
+| Homebrew `tree-sitter-cli` (`tree-sitter`) ≥0.26.1 | Builds the additional parsers requested by Kickstart. |
 | Existing native Rust ≥1.89 | Cargo and rustc are prerequisites for `cargo gc`. The installer recognizes standard native Rustup, user-local native Cargo/rustc, or Homebrew `rust`. |
 | Upstream [cargo-gc v0.1](https://github.com/leostera/cargo-gc/releases/tag/v0.1) and [git-twig v0.6.0](https://github.com/leostera/git-twig/releases/tag/v0.6.0) | Selected prebuilt arm64 releases with pinned archive SHA-256 and exact regular members. Publish to `~/.cargo/bin/cargo-gc` and `~/.local/bin/git-twig`. |
 
@@ -78,7 +80,7 @@ documents the Darwin overlay, pinned render, and occupied-host OpenCode
 cutover. The package's MCP connections and the `oca` helper remain dormant
 on the Mac.
 
-The actual Mac is occupied; this profile has source-only validation. For a
+The actual Mac is occupied; the full profile has source-only validation. For a
 separately approved cutover, first make a verified private backup and close
 processes that could rewrite the affected files. Inspect the dry-run
 conflicts as the target user. Account for startup files and compiled `.zwc`
@@ -90,6 +92,27 @@ V2 settings after enrollment. Keep the original OpenCode binary, auth,
 sessions, database, and package state in their own locations. Review unknown
 paths and competing command providers separately. Rerun the dry-run before
 apply; an occupied path is never adopted based on matching bytes.
+
+### Neovim
+
+The [Darwin manifest](../../infra/chezmoi/manifests/darwin-neovim.manifest)
+selects Kickstart's `init.lua`, `lua/` and `doc/kickstart.txt` for `~/.config/nvim`.
+When OpenCode and Neovim are selected together, the profile also publishes the
+two editor specs under `~/.config/dragon/opencode/nvim/`. Neovim loads them only
+when the OpenCode activation marker is enabled and `opencode` is on `PATH`.
+
+The first normal `nvim` launch bootstraps the configured Lazy plugins and Lua
+tools. Building the additional Tree-sitter parsers also needs the `tree-sitter`
+CLI on `PATH`. Lazy's lockfile and Neovim's data, cache and state directories
+are runtime-owned.
+
+The occupied Mac received the editor-only payload from `389a98ce677c` with
+receipt `~/.local/state/dragonarchy/babygirl-neovim-389a98ce677c74bc.json`.
+Neovim 0.12.6 loaded `~/.config/nvim/init.lua`; Lazy and both Lua tools
+bootstrapped. After the arm64 Homebrew `tree-sitter-cli` 0.27.2 bottle was
+installed, one synchronous repair installed and loaded all 11 selected
+parsers from `~/.local/share/nvim/site/parser/`. The repair receipt is
+`~/.local/state/dragonarchy/babygirl-neovim-389a98ce677c74bc.parsers.json`.
 
 ## Verify the native Twig backend
 

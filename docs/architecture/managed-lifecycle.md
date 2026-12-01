@@ -163,6 +163,29 @@ existing external preferences. It does not establish target ownership or
 provide an existing-home migration. See the
 [operator contract](../../infra/chezmoi/README.md#optional-app-configuration).
 
+**2026-12-01 | Row 2 — `babygirl` Neovim.**
+`infra/ansible/darwin/{inventory.json,packages.yml,install.py}` selects the
+installed arm64 Homebrew editor and admits the files from
+`infra/chezmoi/manifests/darwin-neovim.manifest` through its static user receipt.
+The Darwin profile also selects the two exact OpenCode editor specs when both
+packages are selected. See the [runbook](../runbooks/babygirl.md#neovim) and
+`packages/opencode/README.md`.
+
+The separately authorized Neovim-only deployment verified 12 static files
+from commit `389a98ce677c74bc499147bf6e60ee49c7f1a7e7` and published them to the
+absent `~/.config/nvim` using an exclusive APFS directory rename. The present
+OpenCode marker and editor specs matched the pin. The private receipt at
+`~/.local/state/dragonarchy/babygirl-neovim-389a98ce677c74bc.json` records the
+file digests and identities. One native headless startup of `/opt/homebrew/bin/nvim`
+0.12.6 used the deployed init and default plugin data with private state and
+cache paths. It exited 0 after Lazy installed its plugins and Mason provisioned
+`lua-language-server` and `stylua`. After Homebrew `tree-sitter-cli` 0.27.2
+was installed, one synchronous repair installed and loaded all 11 selected
+parsers. The repair receipt is
+`~/.local/state/dragonarchy/babygirl-neovim-389a98ce677c74bc.parsers.json`.
+The local graphical `./install` path still needs separately authorized
+clean-home, repeat and interruption qualification.
+
 **2026-11-28 | Rows 1/2/6/13/15 — static app destination types.**
 Historical behavior before [Fastfetch isolation](#fastfetch-bulk-apply-isolation)
 and [Yazi keymap publication](#yazi-keymap-publication):
