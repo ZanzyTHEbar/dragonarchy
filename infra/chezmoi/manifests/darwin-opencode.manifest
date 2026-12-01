@@ -1,0 +1,12 @@
+# mode|source|dest
+required|infra/chezmoi/app-state/opencode-enabled|dot_config/dragon/activation/opencode
+required|packages/opencode-v2/darwin/.config/opencode|dot_config/opencode
+exclude||dot_config/opencode/node_modules
+exclude||dot_config/opencode/skills/dreamwork-qc/__pycache__
+exclude||dot_config/opencode/skills/unlazy/README.md
+exclude||dot_config/opencode/skills/cursor-team-kit/README.md
+exclude||dot_config/opencode/skills/kernel-calculus/README.md
+exclude||dot_config/opencode/skills/tldraw-offline/README.md
+exclude||dot_config/opencode/skills/caveman-compress/README.md
+required|packages/opencode/dragon-integration/nvim/codecompanion.lua|dot_config/dragon/opencode/nvim/codecompanion.lua
+required|packages/opencode/dragon-integration/nvim/opencode.lua|dot_config/dragon/opencode/nvim/opencode.lua

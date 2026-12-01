@@ -48,7 +48,11 @@ findreplace() {
     fi
     
     print -- "[INFO] Replacing '$1' with '$2' in all files recursively..."
-    find . -type f -not -path './.git/*' -exec sed -i "s/$1/$2/g" {} +
+    if [[ "$PLATFORM" == macos ]]; then
+        /usr/bin/find . -type f -not -path './.git/*' -exec /usr/bin/sed -i '' "s/$1/$2/g" {} + || return
+    else
+        find . -type f -not -path './.git/*' -exec sed -i "s/$1/$2/g" {} +
+    fi
     print -- "[SUCCESS] Replacement complete."
 }
 
@@ -118,6 +122,8 @@ backup() {
 findlarge() {
     local size=${1:-100M}
     print -- "[INFO] Finding files larger than $size..."
+    # BSD find spells the mebibyte and gibibyte suffixes in lowercase.
+    [[ "$PLATFORM" != macos ]] || size="${size:l}"
     find . -type f -size +$size -exec ls -lh {} \; | awk '{ print $9 ": " $5 }'
 }
 
@@ -129,6 +135,10 @@ findempty() {
 # Safe delete (move to trash)
 trash() {
     local trash_dir="$HOME/.local/share/Trash/files"
+    if [[ "$PLATFORM" == macos ]]; then
+        trash_dir="$HOME/.Trash"
+        [[ -d "$trash_dir" && ! -L "$trash_dir" ]] || return 1
+    fi
     
     if [[ ! -d "$trash_dir" ]]; then
         mkdir -p "$trash_dir"
@@ -138,7 +148,13 @@ trash() {
         if [[ -e "$item" ]]; then
             local timestamp=$(date +%Y%m%d_%H%M%S)
             local basename=$(basename "$item")
-            mv "$item" "$trash_dir/${basename}_${timestamp}"
+            if [[ "$PLATFORM" == macos ]]; then
+                local destination="$trash_dir/${basename}_${timestamp}"
+                [[ ! -e "$destination" && ! -L "$destination" ]] || return 1
+                /bin/mv -n "${item:a}" "$destination" && [[ ! -e "$item" ]] || return 1
+            else
+                mv "$item" "$trash_dir/${basename}_${timestamp}"
+            fi
             print -- "[SUCCESS] Moved '$item' to trash"
         else
             print -u2 -- "[ERROR] Error: '$item' does not exist"
@@ -149,6 +165,10 @@ trash() {
 # Restore from trash
 untrash() {
     local trash_dir="$HOME/.local/share/Trash/files"
+    if [[ "$PLATFORM" == macos ]]; then
+        trash_dir="$HOME/.Trash"
+        [[ ! -L "$trash_dir" && "${1:-}" != (.|..|*/*) ]] || return 1
+    fi
     
     if [[ ! -d "$trash_dir" ]]; then
         print -u2 -- "[ERROR] Trash directory does not exist"
@@ -239,7 +259,9 @@ function runfree() {
 
 # Copy file with a progress bar
 function cpp() {
-	if [[ -x "$(command -v rsync)" ]]; then
+	if [[ "$PLATFORM" == macos ]]; then
+		/usr/bin/rsync -ah --progress -- "$@"
+	elif [[ -x "$(command -v rsync)" ]]; then
 		# rsync -avh --progress "${1}" "${2}"
 		rsync -ah --info=progress2 "${1}" "${2}"
 	else

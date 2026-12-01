@@ -67,8 +67,15 @@ class Selection(unittest.TestCase):
         self.assertEqual(enabled['dot_config/dragon/activation/opencode'][0].read_text(),
                          'dragonarchy-opencode-enabled-v1\n')
         self.assertIn('dot_config/opencode/opencode.json', enabled)
+        self.assertIn('dot_config/opencode/tui.json', enabled)
+        self.assertIn('dot_config/opencode/agent/ask.md', enabled)
+        self.assertIn('dot_config/opencode/command/actions.md', enabled)
+        self.assertNotIn('dot_config/opencode/cli.json', enabled)
+        self.assertNotIn('dot_config/opencode/agents', enabled)
+        self.assertNotIn('dot_config/opencode/commands', enabled)
         self.assertIn('dot_config/dragon/opencode/nvim/codecompanion.lua', enabled)
         self.assertIn('dot_config/dragon/opencode/zsh/attach.zsh', enabled)
+        self.assertFalse(any(path.startswith('dot_config/dragon/opencode/darwin') for path in enabled))
         self.assertIn('dot_config/lazygit/empty_config.yml', set(enabled))
         self.assertNotIn('dot_config/yazi', enabled)
         self.assertNotIn('dot_config/fastfetch', enabled)
@@ -107,6 +114,32 @@ class Selection(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'mutually exclusive'):
                 selection_from_data({**data, 'host_config_opt_ins': ['opencode', 'opencode-v2']},
                                     'dev-vm', frozen=is_frozen)
+
+    def test_darwin_opencode_package_stages_only_managed_files(self):
+        package = ROOT / 'packages/opencode-v2/darwin'
+        base = package / '.config/opencode'
+        renderer = package / 'opencode_payload.py'
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / 'payload'
+            subprocess.run([sys.executable, '-IB', renderer, output], cwd=ROOT, check=True,
+                           capture_output=True, timeout=10)
+            config = output / '.config/opencode'
+            expected = json.loads((base / 'opencode.json').read_text())
+            expected.update(shell='/bin/zsh', update='disable')
+            self.assertEqual(json.loads((config / 'opencode.json').read_text()), expected)
+            self.assertEqual(set(p.name for p in config.iterdir()),
+                             {'opencode.json', 'AGENTS.md', 'agents', 'commands', 'skills'})
+            self.assertTrue((config / 'agents/coordinator.md').is_file())
+            self.assertTrue((config / 'commands/ponytail.md').is_file())
+            self.assertTrue((config / 'skills/impeccable/reference/adapt.native.md').is_file())
+            launcher = config / 'skills/impeccable/scripts/impeccable'
+            self.assertEqual(launcher.stat().st_mode & 0o777, 0o700)
+            self.assertFalse((config / 'skills/workmux').exists())
+            self.assertFalse((config / 'skills/kernel-calculus/README.md').exists())
+            self.assertEqual((output / '.config/dragon/opencode/defaults/cli.json').read_bytes(),
+                             (base / 'cli.json').read_bytes())
+            self.assertEqual((output / '.config/dragon/activation/opencode').read_bytes(),
+                             b'dragonarchy-opencode-enabled-v1\n')
 
 
 class Loader(unittest.TestCase):

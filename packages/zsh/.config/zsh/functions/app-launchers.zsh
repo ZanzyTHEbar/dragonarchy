@@ -89,7 +89,9 @@ web() {
 edit() {
     local file="${1:-}"
     
-    if command -v code >/dev/null 2>&1; then
+    if [[ "$PLATFORM" == macos ]]; then
+        "${=EDITOR}" "${file:a}"
+    elif command -v code >/dev/null 2>&1; then
         runfree code "$file"
         elif command -v code-insiders >/dev/null 2>&1; then
         runfree code-insiders "$file"

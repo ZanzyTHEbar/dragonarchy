@@ -1,0 +1,38 @@
+---
+# This inventory is selected only by ./install on babygirl.
+- name: Publish babygirl's pinned native packages
+  hosts: babygirl
+  connection: local
+  become: false
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  tasks:
+    - name: Require the dedicated local profile
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'babygirl'
+          - ansible_connection == 'local'
+          - not (ansible_become | bool)
+          - darwin_arch == 'arm64'
+          - darwin_services == []
+          - darwin_package_sets.keys() | sort == ['cargo-gc', 'git-twig', 'neovim', 'opencode', 'zsh']
+
+    - name: Publish verified release files without replacing existing commands
+      ansible.builtin.command:
+        argv:
+          - /Library/Developer/CommandLineTools/usr/bin/python3
+          - -IB
+          - "{{ playbook_dir }}/install.py"
+          - --user
+          - "{{ darwin_user }}"
+          - --publish-packages
+          - "{{ darwin_workspace }}"
+        expand_argument_vars: false
+      environment:
+        HOME: "{{ darwin_home }}"
+        USER: "{{ darwin_user }}"
+        LOGNAME: "{{ darwin_user }}"
+      register: darwin_publish
+      changed_when: "'Published native packages' in darwin_publish.stdout"
+      when: not ansible_check_mode

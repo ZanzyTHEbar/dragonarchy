@@ -12,8 +12,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${SCRIPT_DIR}"
-INVENTORY_FILE="${DOTFILES_INVENTORY:-${REPO_ROOT}/infra/ansible/inventory/hosts.yml}"
-CHEZMOI_SYNC_COMMAND="${DOTFILES_CHEZMOI_SYNC:-${REPO_ROOT}/infra/chezmoi/bin/chezmoi-sync}"
 
 # Source logging library if available
 if [[ -f "${REPO_ROOT}/scripts/lib/logging.sh" ]]; then
@@ -26,10 +24,6 @@ else
     log_fatal() { echo "[FATAL] $*"; exit 1; }
     log_success() { echo "[OK]    $*"; }
 fi
-
-# Package plan parsing requires controller-provided mikefarah yq v4 on PATH.
-# shellcheck disable=SC1091
-source "${REPO_ROOT}/scripts/lib/manifest-toml.sh"
 
 # ---------------------------------------------------------------------------
 # Defaults
@@ -60,7 +54,7 @@ Apply the complete desired state for this machine.
 Options:
     --update           Upgrade target packages, then converge declared user state
     --host <name>      Target host (required)
-    --user <name>      Explicit user from the host's managed_users list
+    --user <name>      Explicit managed user (current local account on babygirl)
     --target <kind>    Target profile: local-profile, remote-host, or container
     --home <path>      Expected target home; must match inventory
     --source-dir <path>
@@ -80,6 +74,7 @@ Examples:
     $0 --host firedragon --user <name> --system-only --dry-run
                                                                # Preview system changes
     $0 --host firedragon --user <name> --user-only              # Update dotfiles only
+    $0 --host babygirl --user <name> --dry-run                 # Local Apple Silicon Mac
 EOF
 }
 
@@ -175,6 +170,38 @@ done
 if [[ "${SYSTEM_ONLY}" == "true" && "${USER_ONLY}" == "true" ]]; then
     log_fatal "--system-only and --user-only are mutually exclusive."
 fi
+
+# The Mac is an explicit local selection, never an Ansible controller or a
+# target in the Linux inventory. Bind it before loading Linux prerequisites.
+kernel="$(/usr/bin/uname -s)"
+if [[ "${HOST_NAME}" == babygirl ]]; then
+    [[ "${kernel}" == Darwin && "$(/usr/bin/uname -m)" == arm64 ]] || \
+        log_fatal "babygirl requires local native Darwin/arm64 execution."
+    [[ -n "${TARGET_USER}" ]] || log_fatal "An explicit --user selection is required."
+    [[ "${EUID}" != 0 && -z "${SUDO_USER-}${SUDO_UID-}${SSH_CONNECTION-}${SSH_CLIENT-}${SSH_TTY-}" ]] || \
+        log_fatal "Run babygirl locally as the current nonroot user, without SSH or sudo."
+    [[ "${TARGET_PROFILE:-local-profile}" == local-profile && "${TARGET_CONNECTION:-local}" == local ]] || \
+        log_fatal "babygirl supports only --target local-profile and --connection local."
+    [[ "${UPDATE}" == false && "${RECOVER_USER_SOURCE}" == false &&
+       -z "${TARGET_HOME}${TARGET_SOURCE}${DOTFILES_INVENTORY+x}${DOTFILES_CHEZMOI_SYNC+x}" ]] || \
+        log_fatal "babygirl does not accept updates, recovery, home/source overrides, or Linux inventory/sync overrides."
+    [[ -x /Library/Developer/CommandLineTools/usr/bin/python3 ]] || \
+        log_fatal "babygirl requires preinstalled Apple Command Line Tools (including Python 3)."
+    args=(--user "${TARGET_USER}")
+    [[ "${SYSTEM_ONLY}" == false ]] || args+=(--system-only)
+    [[ "${USER_ONLY}" == false ]] || args+=(--user-only)
+    [[ "${DRY_RUN}" == false ]] || args+=(--dry-run)
+    exec /Library/Developer/CommandLineTools/usr/bin/python3 -IB \
+        "${REPO_ROOT}/infra/ansible/darwin/install.py" "${args[@]}"
+fi
+[[ "${kernel}" != Darwin ]] || log_fatal "The only supported Darwin host selection is --host babygirl."
+
+INVENTORY_FILE="${DOTFILES_INVENTORY:-${REPO_ROOT}/infra/ansible/inventory/hosts.yml}"
+CHEZMOI_SYNC_COMMAND="${DOTFILES_CHEZMOI_SYNC:-${REPO_ROOT}/infra/chezmoi/bin/chezmoi-sync}"
+# Linux package plan parsing requires controller-provided mikefarah yq v4.
+# shellcheck disable=SC1091
+source "${REPO_ROOT}/scripts/lib/manifest-toml.sh"
+
 if [[ "${RECOVER_USER_SOURCE}" == true ]]; then
     if [[ "${SYSTEM_ONLY}" == true || "${UPDATE}" == true || "${DRY_RUN}" == true ]]; then
         log_fatal "--recover-user-source cannot be combined with --system-only, --update, or --dry-run."

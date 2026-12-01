@@ -28,18 +28,11 @@ fi
 # Load platform-specific configurations
 case "$PLATFORM" in
 "macos")
-    # macOS specific exports
-    export HOMEBREW_PREFIX="/opt$HOMEbrew"
-    export PATH="$HOMEBREW_PREFIX/bin:$HOMEBREW_PREFIX/sbin:$PATH"
-
-    # Load Homebrew environment if available
-    if [[ -f "$HOMEBREW_PREFIX/bin/brew" ]]; then
-        eval "$($HOMEBREW_PREFIX/bin/brew shellenv)"
-    fi
-
-    # macOS specific aliases
-    alias airport='/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport'
-    alias flushdns='sudo dscacheutil -flushcache && sudo killall -HUP mDNSResponder'
+    (( $+functions[dragon_darwin_path] )) && dragon_darwin_path
+    export EDITOR="${EDITOR-/usr/bin/vi}"
+    export VISUAL="${VISUAL-$EDITOR}"
+    export FCEDIT="${FCEDIT-$EDITOR}"
+    return 0
     ;;
 
 "linux")

@@ -1,0 +1,43 @@
+{
+  "all": {
+    "hosts": {
+      "babygirl": {
+        "ansible_connection": "local",
+        "ansible_become": false,
+        "darwin_arch": "arm64",
+        "darwin_services": [],
+        "darwin_manifests": ["session-zsh.manifest", "darwin-opencode.manifest", "darwin-neovim.manifest"],
+        "darwin_package_sets": {
+          "zsh": {
+            "fzf": "fzf",
+            "fd": "fd",
+            "zoxide": "zoxide",
+            "direnv": "direnv",
+            "ripgrep": "rg",
+            "lsd": "lsd"
+          },
+          "opencode": {
+            "path": ".opencode/bin/opencode",
+            "version": "2.4.3"
+          },
+          "neovim": {
+            "neovim": "nvim",
+            "tree-sitter-cli": "tree-sitter"
+          },
+          "cargo-gc": {
+            "version": "0.1",
+            "sha256": "af96596951d1bb49a0c140caf29be11f61b1f2d89c75faf77d9556e9b74a4594",
+            "member": "./cargo-gc",
+            "target": ".cargo/bin/cargo-gc"
+          },
+          "git-twig": {
+            "version": "0.6.0",
+            "sha256": "3bc6ea5e9d5c2b3ec1f414e043c54f64bada292dfd1a1ada271375496803637e",
+            "member": "./git-twig",
+            "target": ".local/bin/git-twig"
+          }
+        }
+      }
+    }
+  }
+}

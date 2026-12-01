@@ -1,0 +1,14 @@
+{
+  "opencode": {
+    "shell": "/bin/zsh",
+    "update": "disable"
+  },
+  "omit_skills": [
+    "control-cli",
+    "control-ui",
+    "dreamwork-qc",
+    "grok-build-delegate",
+    "tldraw-offline",
+    "workmux"
+  ]
+}

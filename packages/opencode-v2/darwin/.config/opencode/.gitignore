@@ -1,0 +1,13 @@
+node_modules/
+/package.json
+/package-lock.json
+/bun.lock
+/bun.lockb
+/service.json
+/auth.json
+/.env*
+__pycache__/
+/skills/impeccable/scripts/bin/
+/skills/impeccable/scripts/data/
+/skills/impeccable/scripts/live-browser.js
+/skills/impeccable/scripts/modern-screenshot.umd.js
