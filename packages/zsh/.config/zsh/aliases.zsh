@@ -13,7 +13,7 @@ alias mkdir='mkdir -pv'
 alias cp='cp -iv'
 alias mv='mv -iv'
 alias rm='rm -iv'
-alias rmdir='rmdir -v'
+[[ "$PLATFORM" == macos ]] || alias rmdir='rmdir -v'
 alias grep='grep --color=auto'
 alias fgrep='fgrep --color=auto'
 alias egrep='egrep --color=auto'
@@ -26,7 +26,9 @@ alias findnew='findFcn'
 export EDITOR="${EDITOR-nvim}"
 
 # Neovim/Vim aliases
-if [[ -x "$(command -v nvim)" ]]; then
+if [[ "$PLATFORM" == macos ]]; then
+    :  # Keep the native vi and the editor selected in profile.zsh.
+elif [[ -x "$(command -v nvim)" ]]; then
     alias vi='nvim'
     alias vim='nvim'
     alias svi='sudo nvim'
@@ -84,10 +86,18 @@ if [[ -x "$(command -v fzf)" ]]; then
         alias fzf='fzf --preview "bat --style=numbers --color=always --line-range :500 {}"'
     elif whence -p batcat >/dev/null 2>&1; then
         alias fzf='fzf --preview "batcat --style=numbers --color=always --line-range :500 {}"'
+    elif [[ "$PLATFORM" == macos ]]; then
+        alias fzf='fzf --preview '\''/usr/bin/sed -n "1,500p" -- {}'\'
     fi
     
     # Fuzzy find and preview files
-    if [[ -x "$(command -v xdg-open)" ]]; then
+    if [[ "$PLATFORM" == macos ]]; then
+        preview() {
+            local file
+            file=$(fzf --info=inline --query="$*") && [[ -n "$file" ]] || return 1
+            /usr/bin/open "${file:a}"
+        }
+    elif [[ -x "$(command -v xdg-open)" ]]; then
         alias preview='open $(fzf --info=inline --query="${@}")'
     else
         alias preview='edit $(fzf --info=inline --query="${@}")'
@@ -95,11 +105,11 @@ if [[ -x "$(command -v fzf)" ]]; then
 fi
 
 # File launchers
-if [[ -x "$(command -v xdg-open)" ]]; then
+if [[ "$PLATFORM" != macos && -x "$(command -v xdg-open)" ]]; then
     alias open='runfree xdg-open'
 fi
 
-if [[ -x "$(command -v evince)" ]]; then
+if [[ "$PLATFORM" != macos && -x "$(command -v evince)" ]]; then
     alias pdf='runfree evince'
 fi
 
@@ -125,11 +135,12 @@ fi
 # System Administration
 #######################################################
 
-alias pacman-update='sudo pacman-mirrors --geoip'
-
-# VPN management
-alias gds-start='sudo systemctl start openvpn-client@gds'
-alias gds-stop='sudo systemctl stop openvpn-client@gds'
+if [[ "$PLATFORM" != macos ]]; then
+    alias pacman-update='sudo pacman-mirrors --geoip'
+    alias gds-start='sudo systemctl start openvpn-client@gds'
+    alias gds-stop='sudo systemctl stop openvpn-client@gds'
+    alias update-grub='sudo grub-mkconfig -o /boot/grub/grub.cfg'
+fi
 
 #######################################################
 # Development Tools
@@ -139,9 +150,7 @@ alias gds-stop='sudo systemctl stop openvpn-client@gds'
 alias prisma-go="go run github.com/steebchen/prisma-client-go"
 
 # LBRY
-alias lbrynet='/opt/LBRY/resources/static/daemon/lbrynet'
-
-alias update-grub='sudo grub-mkconfig -o /boot/grub/grub.cfg'
+[[ "$PLATFORM" == macos ]] || alias lbrynet='/opt/LBRY/resources/static/daemon/lbrynet'
 alias gh-work='GH_CONFIG_DIR=~/.config/gh-work gh'
 alias gh-personal='GH_CONFIG_DIR=~/.config/gh-personal gh'
 
@@ -155,7 +164,11 @@ alias -g G='| grep'
 alias -g L="| less"
 alias -g M="| most"
 alias -g LL="2>&1 | less"
-alias -g CA="2>&1 | cat -A"
+if [[ "$PLATFORM" == macos ]]; then
+    alias -g CA="2>&1 | /bin/cat -vet"
+else
+    alias -g CA="2>&1 | cat -A"
+fi
 alias -g NE="2> /dev/null"
 alias -g NUL="> /dev/null 2>&1"
 alias -g P="2>&1| pygmentize -l pytb"

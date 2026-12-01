@@ -28,6 +28,9 @@ Once you have reviewed the declaration and are authorized to apply to the target
 
 The incumbent acceptance hosts are `firedragon`, `microdragon`, and `ubuntu-mobile-dev`. [`dev-vm`](docs/runbooks/dev-vm.md) is a separate SSH developer guest profile. [Local container targeting](docs/architecture/host-model.md#local-container-opt-in) is opt-in with no enrolled host. `dragon` and `goldendragon` are archived, not install targets.
 
+[`babygirl`](docs/runbooks/babygirl.md) is a separate local Apple Silicon profile
+for Zsh, OpenCode, cargo-gc and git-twig.
+
 ## Architecture
 
 This repository uses a **declarative control-plane architecture**:

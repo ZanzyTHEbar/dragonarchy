@@ -47,17 +47,31 @@ if [[ "${ZSH_TTY_UI:-false}" == "true" ]]; then
     bindkey -v  # Enable vi mode
     bindkey "^[[A" history-beginning-search-backward  # search history with up key
     bindkey "^[[B" history-beginning-search-forward   # search history with down key
-    bindkey '^ ' autosuggest-accept
+    if [[ "$PLATFORM" == macos ]]; then
+        bindkey '^R' history-incremental-pattern-search-backward
+    else
+        bindkey '^ ' autosuggest-accept
+    fi
     # bindkey '^p' history-search-backward
     # bindkey '^n' history-search-forward
     # bindkey '^[w' kill-region
     # bindkey ' ' magic-space                         # do history expansion on space
 
-    fpath=(~/.local/share/gh/extensions/gh-branch $fpath)
-
-    autoload -Uz compinit bashcompinit
-    bashcompinit
-    compinit -i
+    autoload -Uz compinit
+    if [[ "$PLATFORM" == macos ]]; then
+        if (( $+functions[dragon_opencode_enabled] )) && dragon_opencode_enabled; then
+            fpath=("$HOME/.config/zsh/completions" "${fpath[@]}")
+        fi
+        compinit -d /dev/null -i -D
+        if (( $+commands[opencode2] )) && [[ -n "${_comps[opencode]:-}" ]]; then
+            compdef _opencode opencode2
+        fi
+    else
+        fpath=(~/.local/share/gh/extensions/gh-branch $fpath)
+        autoload -Uz bashcompinit
+        bashcompinit
+        compinit -i
+    fi
 
     # Completion configuration
     zstyle ':completion:*' menu select
@@ -156,6 +170,9 @@ if [[ "${ZSH_TTY_UI:-false}" == "true" && -z "${POWERLEVEL9K_MODE:-}" ]]; then
     autoload -U colors && colors
     PS1="%{$fg[cyan]%}%n@%m%{$reset_color%}:%{$fg[blue]%}%~%{$reset_color%}$ "
 fi
+
+# Only the explicitly selected providers are initialized on the Mac.
+[[ "$PLATFORM" != macos ]] || return 0
 
 # Initialize completion for various tools
 if [[ "${ZSH_TTY_UI:-false}" == "true" ]] && command -v kubectl &> /dev/null; then

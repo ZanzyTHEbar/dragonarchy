@@ -1,6 +1,11 @@
 # ZSH Configuration - Modular Setup
 # ===================================
 
+if [[ "$OSTYPE" == darwin* ]]; then
+    source "$HOME/.config/zsh/babygirl.zsh"
+    return $?
+fi
+
 # Startup config intentionally avoids nounset because several third-party Zsh
 # plugins and prompt helpers are not nounset-safe during initialization.
 unsetopt nounset 2>/dev/null

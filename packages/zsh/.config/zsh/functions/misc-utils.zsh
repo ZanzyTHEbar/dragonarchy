@@ -35,6 +35,10 @@ function random_bars() {
 
 showcalendarjd() {
     local YEAR=$(date +%Y)
+    if [[ "$PLATFORM" == macos ]]; then
+        /usr/bin/cal "$YEAR"
+        return
+    fi
     for monthly in "Jul" "Aug" "Sep" "Oct"; do
         gcal -j -s Mon -K --iso-week-number=yes ${monthly} ${YEAR}
         echo
@@ -43,6 +47,10 @@ showcalendarjd() {
 
 showcalendarjdb() {
     local YEAR=$(date +%Y)
+    if [[ "$PLATFORM" == macos ]]; then
+        /usr/bin/cal "$YEAR"
+        return
+    fi
     for monthly in "Jul" "Aug" "Sep" "Oct"; do
         gcal -jb -s Mon -K --iso-week-number=yes ${monthly} ${YEAR}
         echo
@@ -51,6 +59,10 @@ showcalendarjdb() {
 
 showcalendarcw() {
     local YEAR=$(date +%Y)
+    if [[ "$PLATFORM" == macos ]]; then
+        /usr/bin/cal "$YEAR"
+        return
+    fi
     for monthly in "Jul" "Aug" "Sep" "Oct"; do
         gcal -s Mon -K --iso-week-number=yes ${monthly} ${YEAR}
         echo
@@ -65,9 +77,25 @@ ops() {
     print -u2 $'\e[31m✗ Error: opencode command not found\e[0m'
     return 1
   fi
-  if ! command -v jq &> /dev/null; then
+  local -a model_args parser
+  if [[ "$PLATFORM" == macos ]]; then
+    # V2 emits incremental JSON text parts; use the user's native provider.
+    parser=(/Library/Developer/CommandLineTools/usr/bin/python3 -IB -c '
+import json
+import sys
+for line in sys.stdin:
+    event = json.loads(line)
+    if event["type"] == "error":
+        sys.exit("OpenCode reported an error")
+    if event["type"] == "text":
+        sys.stdout.write(event["part"]["text"])
+')
+  elif ! command -v jq &> /dev/null; then
     print -u2 $'\e[31m✗ Error: jq is required (for JSON parsing)\e[0m'
     return 1
+  else
+    model_args=(--model openrouter/cohere/north-mini-code:free)
+    parser=(jq -j 'if .type == "text" then if (.part.text | type) == "string" then .part.text else "invalid opencode text event" | halt_error(1) end elif .type == "error" then "opencode reported an error" | halt_error(1) else empty end')
   fi
 
   if [[ $# -eq 0 && -t 0 ]]; then
@@ -106,10 +134,10 @@ Request: $request"
   script=$(opencode run "$prompt" \
     --log-level ERROR \
     --format json \
-    --model openrouter/cohere/north-mini-code:free \
+    "${model_args[@]}" \
     --agent ask \
     "${opencode_args[@]}" \
-    | jq -j 'if .type == "text" then if (.part.text | type) == "string" then .part.text else "invalid opencode text event" | halt_error(1) end elif .type == "error" then "opencode reported an error" | halt_error(1) else empty end'
+    | "${parser[@]}"
     pipeline_status=$?
     printf '.' || exit 1
     exit "$pipeline_status"
@@ -135,7 +163,9 @@ Request: $request"
   fi
 
   if [[ -t 1 ]]; then
-    if [[ -n "${WAYLAND_DISPLAY:-}" ]] && whence -p wl-copy >/dev/null 2>&1 \
+    if [[ "$PLATFORM" == macos ]] && printf '%s' "$script" | /usr/bin/pbcopy; then
+      print -u2 -- "ops: pbcopy accepted the script."
+    elif [[ "$PLATFORM" != macos && -n "${WAYLAND_DISPLAY:-}" ]] && whence -p wl-copy >/dev/null 2>&1 \
         && printf '%s' "$script" | command wl-copy; then
       print -u2 -- "ops: wl-copy accepted the script."
     else
@@ -158,7 +188,7 @@ dotview() {
   local input="$1"
   local format="${2:-png}"          # default PNG; pass svg/pdf/etc as 2nd arg
   local base="${input:t:r}"         # basename without extension
-  local tmpout="/tmp/${base}.${format}"
+  local tmpout="/tmp/${base}.${format}" preview_dir
 
   if [[ -z "$input" || ! -f "$input" ]]; then
     print -u2 "Usage: dotview <file.dot> [format]"
@@ -167,11 +197,19 @@ dotview() {
     return 1
   fi
 
-  # Render to /tmp (clean artifact location, never pollutes cwd)
+  if [[ "$PLATFORM" == macos ]]; then
+    [[ "$format" == [a-zA-Z0-9]## ]] || return 1
+    preview_dir=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/dragon-dotview.XXXXXXXX") || return
+    tmpout="$preview_dir/${base}.${format}"
+  fi
+
   dot -T"$format" "$input" -o "$tmpout" || return 1
 
-  # Open with whatever you registered (feh / imv / …)
-  xdg-open "$tmpout"
+  if [[ "$PLATFORM" == macos ]]; then
+    /usr/bin/open "$tmpout" || return
+  else
+    xdg-open "$tmpout"
+  fi
 
   # Optional: echo the temp path for scripting/debug
   print "Rendered → $tmpout"
