@@ -1,2 +1,4 @@
 # mode|source|dest
 required|packages/quiet-orbit/.local/bin/dragonarchy-desktop|dot_local/bin/dragonarchy-desktop
+required|packages/quiet-orbit/.config/quiet-orbit/orbit-core.plm|dot_config/quiet-orbit/orbit-core.plm
+required|packages/quiet-orbit/.config/quiet-orbit/orbit-core.luau|dot_config/quiet-orbit/orbit-core.luau

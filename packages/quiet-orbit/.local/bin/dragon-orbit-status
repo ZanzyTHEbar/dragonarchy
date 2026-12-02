@@ -98,14 +98,14 @@ def power():
         power_waiting_for_unlock = isinstance(error, subprocess.CalledProcessError) and error.returncode == 73
 
 
-def sample():
+def sample(*, vm_core=False):
     global previous_cpu
-    state["bluetooth_manager_available"] = shutil.which("blueman-manager") is not None
-    # These are actual telemetry, not polling another shell's projected state.
-    # Sensor visibility and profile control are independent: a machine can
-    # offer a real power profile even when no supported temperature is exposed.
-    update("thermals", [str(BIN / "thermals")], json_field="tooltip",
-           availability_field="profile_available")
+    if not vm_core:
+        state["bluetooth_manager_available"] = shutil.which("blueman-manager") is not None
+        # Sensor visibility and profile control are independent: a machine can
+        # offer a real power profile even when no supported temperature is exposed.
+        update("thermals", [str(BIN / "thermals")], json_field="tooltip",
+               availability_field="profile_available")
     update("disk", [str(BIN / "disk-usage")], json_field="tooltip")
     try:
         fields = [int(v) for v in Path("/proc/stat").read_text().splitlines()[0].split()[1:9]]
@@ -210,7 +210,7 @@ def retire_stream(kind):
     publish()
 
 
-def filesystem_events(runtime, signature):
+def filesystem_events(runtime, signature, *, vm_core=False):
     """Watch native socket paths and the existing power policy journal."""
     libc = ctypes.CDLL(None, use_errno=True)
     libc.inotify_init1.argtypes = [ctypes.c_int]
@@ -223,14 +223,17 @@ def filesystem_events(runtime, signature):
     # Watch ancestors too, so a missing/replaced directory can be watched when
     # it reappears. No timer polls for a compositor or a system bus.
     paths = {
-        runtime: (("hypr", "hypr"), ("power", "dragonarchy-power"),
-                  ("refresh", ".dragon-orbit-power-refresh-")),
+        runtime: (("hypr", "hypr"),),
         runtime / "hypr": (("hypr", signature),),
         runtime / "hypr" / signature: (("hypr", ".socket2.sock"),),
-        runtime / "dragonarchy-power": (("power", "effects.json"), ("power_lock", "lock")),
-        Path("/run"): (("system", "dbus"),),
-        Path("/run/dbus"): (("system", "system_bus_socket"),),
     }
+    if not vm_core:
+        paths[runtime] += (("power", "dragonarchy-power"), ("refresh", ".dragon-orbit-power-refresh-"))
+        paths.update({
+            runtime / "dragonarchy-power": (("power", "effects.json"), ("power_lock", "lock")),
+            Path("/run"): (("system", "dbus"),),
+            Path("/run/dbus"): (("system", "system_bus_socket"),),
+        })
     watches = {}
     mask = 0x00000FCC  # CLOSE_WRITE, ATTRIB, MOVED_FROM/TO, CREATE, DELETE, DELETE_SELF, MOVE_SELF
 
@@ -256,8 +259,9 @@ def main():
         idle()
         print(json.dumps({"idle": state["idle"], "idle_available": state.get("idle_available", False)}))
         return
-    if sys.argv[1:] != ["watch"]:
-        raise ValueError("usage: dragon-orbit-status watch|idle")
+    if sys.argv[1:] not in (["watch"], ["watch-core"]):
+        raise ValueError("usage: dragon-orbit-status watch|watch-core|idle")
+    vm_core = sys.argv[1:] == ["watch-core"]
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     signature = os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
     if not runtime.is_absolute() or "/" in signature or signature in ("", ".", ".."):
@@ -267,7 +271,7 @@ def main():
     # require a native socket-path event, so a dead backend cannot spin.
     retry = {"hypr": True, "system": True}
     try:
-        fs_fd, watches, arm = filesystem_events(runtime, signature)
+        fs_fd, watches, arm = filesystem_events(runtime, signature, vm_core=vm_core)
     except OSError as error:
         fs_fd, watches, arm = None, {}, lambda: None
         print(f"Quiet Orbit status: socket event watch unavailable: {error}", file=sys.stderr)
@@ -295,12 +299,13 @@ def main():
         return False
 
     connect("hypr")
-    connect("system")
+    if not vm_core:
+        connect("system")
     deadline = 0
     while True:
         now = time.monotonic()
         if now >= deadline:
-            sample()
+            sample(vm_core=vm_core)
             deadline = now + 5
             publish()
         for key, _ in selector.select(max(0, deadline - time.monotonic())):
@@ -320,7 +325,7 @@ def main():
                     name = data[offset + 16:offset + 16 + length].split(b"\0", 1)[0]
                     offset += 16 + length
                     if mask & 0x00004000:  # IN_Q_OVERFLOW: force fresh snapshots.
-                        changed.update(("hypr", "system", "power"))
+                        changed.update(("hypr",) if vm_core else ("hypr", "system", "power"))
                         overflow = True
                     elif wd in watches:
                         for source, expected in watches[wd]:

@@ -22,6 +22,9 @@ from typing import NamedTuple
 
 
 BIN = Path.home() / ".local/bin"
+VM_TOGGLE = BIN / "dragonarchy-desktop"
+VM_PROFILE = Path("/etc/dragonarchy/quiet-orbit-machine-id")
+VM_LAUNCH = r"[0-9a-f]{32}:[0-9a-f]{32}:[1-9][0-9]*:[0-9]+"
 SERVICE_PATH = f"{BIN}:/usr/local/sbin:/usr/local/bin:/usr/bin"
 WORKSPACE_BINARY = "/usr/local/bin/workspace-indicator"
 WORKSPACE_CONFIG = "/usr/local/share/dragon-workspace-indicator/config.toml"
@@ -53,6 +56,8 @@ APPLET_PREFIX = "dragon-output-applet-"
 LEGACY = {"monitors": "dynamic-monitors.service", "workspace": "workspace-indicator.service"}
 IDLE_LEGACY = "hypridle.service"
 IDLE_OPERATIONS = ("idle-start", "idle-toggle", "idle-status")
+VM_DISABLED = (*IDLE_OPERATIONS, "battery-start", "applets-start", "applet-admit",
+               "polkit-start", "polkit-admit", "wob-start", "wob-show")
 CLIPBOARD_PREFIX = "dragon-output-clipboard-"
 CLIPBOARD_OPERATIONS = ("clipboard-start", "clipboard-restart", "clipboard-check")
 START_OPERATIONS = ("verify", "start", "battery-start", "clipboard-start", "applets-start", "wob-start",
@@ -106,6 +111,25 @@ def private_runtime(runtime):
             or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
         raise ValueError("a private, unredirected user runtime directory is required")
     return root
+
+
+def vm_candidate():
+    return any(os.path.lexists(path) for path in (
+        VM_PROFILE, VM_TOGGLE, Path(f"/run/user/{os.getuid()}/dragonarchy-desktop"),
+        Path(os.environ.get("XDG_RUNTIME_DIR", "/run")) / "dragonarchy-desktop",
+    ))
+
+
+def verify_vm_claim(ticket, process):
+    if not re.fullmatch(VM_LAUNCH, ticket) or not ticket.endswith(":" + process):
+        raise ValueError("VM output ownership requires the bound UWSM startup admission")
+    info = VM_TOGGLE.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise ValueError("untrusted dev-vm desktop launcher")
+    reply = subprocess.run([VM_TOGGLE, "admit-startup", ticket], check=True,
+                           stdout=subprocess.PIPE, text=True, timeout=25).stdout.strip()
+    if reply != ticket:
+        raise RuntimeError("VM startup admission changed before the output claim")
 
 
 def identity():
@@ -826,11 +850,13 @@ def refuse_known_incumbent(role):
                 continue
 
 
-def submit_worker(role, anchor, expected=None):
+def submit_worker(role, anchor, expected=None, *, vm_core=False):
     name = f"dragon-output-{role}-{secrets.token_hex(16)}.service"
     properties = [f"BindsTo={anchor}", f"After={anchor}", "KillMode=control-group",
                   "TimeoutStopSec=10s", "UMask=0077"]
     command = [BIN / "dragon-session-outputs", "run", role]
+    if vm_core and role == "monitors":
+        command.append("vm-core")
     if role == "idle":
         transient(name, "notify", [*properties, "NotifyAccess=main", "TimeoutStartSec=8s", "Restart=no"],
                   [*command, expected], wait=False)
@@ -840,6 +866,8 @@ def submit_worker(role, anchor, expected=None):
 
 
 def run_idle(values, expected):
+    if vm_candidate():
+        raise RuntimeError("idle is unavailable in the dev-vm desktop")
     fd = compositor_fd(values)
     try:
         if pinned_identity(fd) != expected:
@@ -1061,7 +1089,7 @@ def stop_clipboard(name, anchor):
         raise RuntimeError("clipboard stop not confirmed")
 
 
-def orbit_scene():
+def orbit_scene(*, vm_core=False):
     config = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
     if not config.is_absolute() or ".." in config.parts:
         raise ValueError("XDG_CONFIG_HOME must be absolute without parent traversal")
@@ -1091,7 +1119,7 @@ def orbit_scene():
         colors = require_file(config / "hypr/colors-theme.lua").read_bytes()
         if require_file(current / ".published-palette").read_text() != hashlib.sha256(colors).hexdigest():
             raise ValueError("theme publication does not match the committed palette")
-        scene = require_file(config / "quiet-orbit/orbit.plm")
+        scene = require_file(config / "quiet-orbit" / ("orbit-core.plm" if vm_core else "orbit.plm"))
         require_file(scene.with_suffix(".luau"))
         palette = require_file(scene.with_name("palette.plm"))
         rendered = generation / "quiet-orbit-palette.plm"
@@ -1140,13 +1168,13 @@ def refuse_orbit_incumbents(runtime, own=None):
                 pass  # Leave stale sockets alone; the managed endpoint is private.
 
 
-def orbit_request(operation, values, anchor, owned, uncertain, fd):
+def orbit_request(operation, values, anchor, owned, uncertain, fd, *, vm_core=False):
     if "orbit" in uncertain:
         raise RuntimeError("previous Quiet Orbit operation unconfirmed; no replacement authorized")
     name = owned.get("orbit")
     if not name and operation == "orbit-start":
         refuse_orbit_incumbents(values[0])
-        orbit_scene()
+        orbit_scene(vm_core=vm_core)
         expected = pinned_identity(fd)
         name = f"{ORBIT_PREFIX}{secrets.token_hex(16)}.service"
         directory = name.removesuffix(".service")
@@ -1186,7 +1214,8 @@ def orbit_request(operation, values, anchor, owned, uncertain, fd):
             connection.sendall(b"emit peek\n")
     else:
         refuse_orbit_incumbents(values[0], name)
-        orbit_scene()  # Do not interrupt a running scene if its replacement inputs are missing.
+        # Do not interrupt a running scene if its replacement inputs are missing.
+        orbit_scene(vm_core=vm_core)
         live(fd)
         try:
             # Type=exec confirms the wrapper's exec before it requests
@@ -1203,17 +1232,23 @@ def run_orbit(values, name, expected):
     try:
         if pinned_identity(fd) != expected:
             raise RuntimeError("compositor process changed before Quiet Orbit startup")
-        owner_request("orbit-admit", values, name, expected)
+        vm_core = owner_request("orbit-admit", values, name, expected) == "vm-core"
+        if not vm_core and vm_candidate():
+            raise RuntimeError("the VM output owner did not admit the core Quiet Orbit scene")
         refuse_orbit_incumbents(values[0], name)
-        scene = orbit_scene()
+        scene = orbit_scene(vm_core=vm_core)
         sockets = Path(values[0]) / name.removesuffix(".service")
         info = sockets.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
             raise ValueError("private Quiet Orbit runtime directory is unavailable")
         os.environ.update(PLEAMAR_SOCKETS=str(sockets), PLEAMAR_NO_RELAUNCH="1")
         os.environ.pop("WAYLAND_SOCKET", None)
+        args = ["pleamar", str(scene)]
+        if vm_core:
+            os.environ["PLEAMAR_NO_PORTAL"] = "1"
+            args.extend(("--answer-as", "orbit"))
         live(fd)
-        os.execv(ORBIT_BINARY, ["pleamar", str(scene)])
+        os.execv(ORBIT_BINARY, args)
     finally:
         os.close(fd)
 
@@ -2083,16 +2118,18 @@ def battery_check(values, expected):
         os.close(fd)
 
 
-def run_worker(role, values):
+def run_worker(role, values, *, vm_core=False):
     # A queued start or automatic retry must not run a worker after the
     # compositor disappears, even if manager stop propagation is still pending.
     fd = compositor_fd(values)
     try:
         if role == "monitors":
-            policy = json.loads(Path("/etc/dragonarchy/thermal-control.json").read_bytes())
-            enabled = policy["battery"]["enabled"]
-            if type(enabled) is not bool:
-                raise ValueError("battery.enabled must be boolean")
+            enabled = False
+            if not vm_core and not vm_candidate():
+                policy = json.loads(POWER_POLICY.read_bytes())
+                enabled = policy["battery"]["enabled"]
+                if type(enabled) is not bool:
+                    raise ValueError("battery.enabled must be boolean")
             os.environ["MONITOR_BATTERY_POLICY"] = str(int(enabled))
             os.environ["MONITOR_LAYOUT_POLL_SECONDS"] = "5"
             command = [str(BIN / "dynamic-monitors"), "--watch"]
@@ -2152,7 +2189,7 @@ def peek_worker(name):
     raise RuntimeError("owned workspace indicator is not ready for peek")
 
 
-def serve(values, token, expected):
+def serve(values, token, expected, *, vm_core=False):
     anchor = f"dragon-output-owner-{token}.service"
     fd = compositor_fd(values)
     owned = {}
@@ -2191,6 +2228,8 @@ def serve(values, token, expected):
                             if claimant != values:
                                 raise ValueError("request belongs to another compositor")
                             live(fd)
+                            if vm_core and operation in VM_DISABLED:
+                                raise RuntimeError(f"{operation} is unavailable in the dev-vm desktop")
                             if operation == "wob-show":
                                 if len(binding) != 3 or binding[:2] != [token, pinned_identity(fd)]:
                                     raise ValueError("WOB feedback belongs to another output owner invocation")
@@ -2239,7 +2278,10 @@ def serve(values, token, expected):
                             if operation in IDLE_OPERATIONS:
                                 message = "idle:" + idle_request(operation, anchor, owned, uncertain, fd)
                             elif operation in ("orbit-start", *ORBIT_OPERATIONS):
-                                message = orbit_request(operation, values, anchor, owned, uncertain, fd)
+                                message = orbit_request(operation, values, anchor, owned, uncertain, fd,
+                                                        vm_core=vm_core)
+                            elif operation == "orbit-admit" and vm_core:
+                                message = "orbit:vm-core"
                             elif operation in HOKUM_OPERATIONS:
                                 hokum_owner_operation(operation, hokum, fd)
                                 message = "ok"
@@ -2263,7 +2305,7 @@ def serve(values, token, expected):
                                     wob.start()
                                 elif operation not in ("verify", "applet-admit", "polkit-admit", "orbit-admit",
                                                        *HOKUM_ADMISSION):
-                                    dispatch(operation, anchor, owned, uncertain)
+                                    dispatch(operation, anchor, owned, uncertain, vm_core=vm_core)
                         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                             message = str(error) or type(error).__name__
                         try:
@@ -2295,7 +2337,7 @@ def stop_worker(name):
             raise RuntimeError(result.stderr.strip() or f"{name} stop failed")
 
 
-def dispatch(operation, anchor, owned, uncertain):
+def dispatch(operation, anchor, owned, uncertain, *, vm_core=False):
     if operation == "hotplug":
         if "monitors" in owned:
             ctl("--no-block", "try-restart", owned["monitors"], check=True)
@@ -2319,7 +2361,8 @@ def dispatch(operation, anchor, owned, uncertain):
                 del owned[role]
             refuse_known_incumbent(role)
             try:
-                owned[role] = submit_worker(role, anchor)
+                owned[role] = (submit_worker(role, anchor, vm_core=True)
+                               if vm_core and role == "monitors" else submit_worker(role, anchor))
             except subprocess.SubprocessError as error:
                 # systemd-run may fail after the manager received its request.
                 # The anchor still owns cleanup; do not create a second worker.
@@ -2359,6 +2402,8 @@ def owner_request(operation, values, *binding, pin_peer=False):
             if result == "orbit:unrecorded" or re.fullmatch(
                     rf"orbit:{ORBIT_PREFIX}[0-9a-f]{{32}}\.service:(on|gone|stopped|pending)", result):
                 return result
+        elif operation == "orbit-admit" and result == "orbit:vm-core":
+            return "vm-core"
         elif result == "ok":
             if pin_peer:
                 fd, = struct.unpack("i", connection.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD, 4))
@@ -2393,6 +2438,8 @@ def main():
     if os.getuid() == 0:
         raise ValueError("run as the graphical-session user, not root")
     args = sys.argv[1:]
+    if args and args[0] in IDLE_OPERATIONS and vm_candidate():
+        raise RuntimeError("idle is unavailable in the dev-vm desktop")
     if len(args) == 2 and args[0] == "wob-show":
         wob_show(args[1])
         return
@@ -2402,9 +2449,15 @@ def main():
         print(identify(values, *args[1:]))
     elif len(args) == 2 and args[0] == "logout" and re.fullmatch(r"[1-9][0-9]*:[0-9]+", args[1]):
         logout(values, args[1])
-    elif (len(args) == 3 and args[0] in ("claim", "idle-start", *START_OPERATIONS)
+    elif ((len(args) == 3 and args[0] in ("claim", "idle-start", *START_OPERATIONS)
+           or len(args) == 4 and args[0] == "claim")
           and re.fullmatch(r"[0-9a-f]{32}", args[1])):
-        operation, token, expected = args
+        operation, token, expected, *ticket = args
+        vm_core = False
+        if operation == "claim":
+            vm_core = vm_candidate() or bool(ticket)
+            if vm_core:
+                verify_vm_claim(ticket[0] if ticket else "", expected)
         current = identify(values)
         if current != expected:
             raise RuntimeError("live compositor process does not match recorded startup")
@@ -2414,7 +2467,8 @@ def main():
                           ["NotifyAccess=main", "KillMode=control-group",
                            "TimeoutStartSec=8s", "TimeoutStopSec=25s",
                            "StartLimitIntervalSec=infinity", "StartLimitBurst=1"],
-                          [BIN / "dragon-session-outputs", "serve", token, expected], wait=True,
+                          [BIN / "dragon-session-outputs", "serve", token, expected,
+                           *(["vm-core"] if vm_core else [])], wait=True,
                           environment=(*APPLET_ENV, "PLEAMAR_SOCKETS"))
             except subprocess.SubprocessError as error:
                 # A lost manager reply does not authorize retrying the launch.
@@ -2454,9 +2508,18 @@ def main():
             run_worker(args[1], values)
         else:
             raise ValueError("invalid internal lifecycle command")
-    elif (len(args) == 3 and args[0] == "serve" and os.environ.get("INVOCATION_ID")
+    elif args == ["run", "monitors", "vm-core"] and os.environ.get("INVOCATION_ID"):
+        run_worker("monitors", values, vm_core=True)
+    elif (len(args) in (3, 4) and args[0] == "serve" and os.environ.get("INVOCATION_ID")
           and re.fullmatch(r"[0-9a-f]{32}", args[1])):
-        serve(values, args[1], args[2])
+        vm_core = args[3:] == ["vm-core"]
+        if vm_core:
+            anchor = f"dragon-output-owner-{args[1]}.service"
+            if not Path("/proc/self/cgroup").read_text().strip().endswith("/" + anchor):
+                raise RuntimeError("the VM output owner must run in its admitted transient service")
+        elif len(args) != 3 or vm_candidate():
+            raise RuntimeError("VM output ownership requires core startup admission")
+        serve(values, args[1], args[2], vm_core=vm_core)
     elif len(args) == 1 and args[0] in ("restart", "hotplug", "peek"):
         owner_request(args[0], values)
     elif len(args) == 1 and args[0] in IDLE_OPERATIONS:
@@ -2501,7 +2564,7 @@ if __name__ == "__main__":
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         message = f"dragon-session-outputs: {error}"
         print(message, file=sys.stderr)
-        if sys.argv[1:] in (["idle-status"], ["idle-toggle"]):
+        if sys.argv[1:] == ["idle-status"] or (sys.argv[1:] == ["idle-toggle"] and not vm_candidate()):
             try:
                 idle_feedback(sys.argv[1], "error", message)
             except (OSError, subprocess.SubprocessError) as notification:

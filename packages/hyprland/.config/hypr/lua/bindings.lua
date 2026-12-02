@@ -14,7 +14,9 @@ hl.bind("SUPER + Q", d.window.close(), { description = "Close active window" })
 hl.bind("SUPER + C", d.window.close(), { description = "Close window" })
 hl.bind("SUPER + W", d.window.kill(), { description = "Force kill active window" })
 hl.bind("SUPER + CTRL + ALT + M", d.exit(), { description = "Exit session" })
-hl.bind("CTRL + ALT + DELETE", d.exec_cmd('"$HOME/.local/bin/power-menu"'), { description = "Power menu" })
+if not dragon_vm_candidate then
+    hl.bind("CTRL + ALT + DELETE", d.exec_cmd('"$HOME/.local/bin/power-menu"'), { description = "Power menu" })
+end
 
 hl.bind("SUPER + V", d.exec_cmd('kitty --class clipse-enhanced "$HOME/.local/bin/clipse-wrapper"'), { description = "Quick clipboard" })
 hl.bind("ALT + V", d.exec_cmd('"$HOME/.local/bin/walker-clipboard"'), { description = "Advanced clipboard" })
@@ -32,18 +34,24 @@ hl.bind("SUPER + CTRL + Tab", d.group.next(), { description = "Next grouped wind
 hl.bind("SUPER + ALT + Tab", d.group.prev(), { description = "Previous grouped window" })
 hl.bind("SUPER + SHIFT + G", function() hl.config({ general = { gaps_out = 5, gaps_in = 3 } }) end, { description = "Restore gaps" })
 hl.bind("SUPER + G", function() hl.config({ general = { gaps_out = 0, gaps_in = 0 } }) end, { description = "Remove gaps" })
-hl.bind("XF86AudioRaiseVolume", d.exec_cmd("moonlight-media volume-up"), { repeating = true, locked = true })
-hl.bind("XF86AudioLowerVolume", d.exec_cmd("moonlight-media volume-down"), { repeating = true, locked = true })
-hl.bind("XF86AudioMute", d.exec_cmd("moonlight-media mute"), { repeating = true, locked = true })
-hl.bind("XF86AudioPlay", d.exec_cmd("moonlight-media play-pause"), { description = "Play/pause" })
-hl.bind("XF86AudioNext", d.exec_cmd("moonlight-media next"), { description = "Next track" })
-hl.bind("XF86AudioPrev", d.exec_cmd("moonlight-media previous"), { description = "Previous track" })
-hl.bind("SUPER + A", d.exec_cmd("uwsm app -- pavucontrol"), { description = "Audio configuration" })
+if not dragon_vm_candidate then
+    hl.bind("XF86AudioRaiseVolume", d.exec_cmd("moonlight-media volume-up"), { repeating = true, locked = true })
+    hl.bind("XF86AudioLowerVolume", d.exec_cmd("moonlight-media volume-down"), { repeating = true, locked = true })
+    hl.bind("XF86AudioMute", d.exec_cmd("moonlight-media mute"), { repeating = true, locked = true })
+    hl.bind("XF86AudioPlay", d.exec_cmd("moonlight-media play-pause"), { description = "Play/pause" })
+    hl.bind("XF86AudioNext", d.exec_cmd("moonlight-media next"), { description = "Next track" })
+    hl.bind("XF86AudioPrev", d.exec_cmd("moonlight-media previous"), { description = "Previous track" })
+    hl.bind("SUPER + A", d.exec_cmd("uwsm app -- pavucontrol"), { description = "Audio configuration" })
+end
 hl.bind("ALT + SPACE", d.exec_cmd('"$HOME/.local/bin/keyboard-layout" switch'), { description = "Switch keyboard layout" })
-hl.bind("XF86MonBrightnessUp", d.exec_cmd('"$HOME/.local/bin/dragon-orbit-action" brightness-up'), { repeating = true, locked = true })
-hl.bind("XF86MonBrightnessDown", d.exec_cmd('"$HOME/.local/bin/dragon-orbit-action" brightness-down'), { repeating = true, locked = true })
+if not dragon_vm_candidate then
+    hl.bind("XF86MonBrightnessUp", d.exec_cmd('"$HOME/.local/bin/dragon-orbit-action" brightness-up'), { repeating = true, locked = true })
+    hl.bind("XF86MonBrightnessDown", d.exec_cmd('"$HOME/.local/bin/dragon-orbit-action" brightness-down'), { repeating = true, locked = true })
+end
 hl.bind("SUPER + SHIFT + P", d.exec_cmd("gnome-calculator"), { description = "Calculator" })
-hl.bind("SUPER + L", d.exec_cmd('"$HOME/.local/bin/power-menu" --action lock'), { description = "Lock screen" })
+if not dragon_vm_candidate then
+    hl.bind("SUPER + L", d.exec_cmd('"$HOME/.local/bin/power-menu" --action lock'), { description = "Lock screen" })
+end
 hl.bind("SUPER + O", d.exec_cmd('"$HOME/.local/bin/dragon-orbit" peek'), { description = "Show or hide Quiet Orbit" })
 
 -- Approved native left-drag approximation; no duplicate directional mouse bind.

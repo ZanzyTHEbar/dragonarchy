@@ -129,6 +129,58 @@ The inventory and native package plan are unchanged. The
 the separately required providers, real Walker CSS and authenticated seat0
 qualification; this fixture does not establish native readiness.
 
+**Rows 7/8/10/12, VM103 core follow-up (2026-12-02, preparation only).**
+No inventory, role, package pin or #11 root enrollment changed.
+
+- Row 8: `packages/quiet-orbit/.local/bin/dragonarchy-desktop` guards the
+  effective UWSM 0.25.2 activation graph and only publishes the verified Wayland
+  identity that its wait service needs. `packages/hyprland/.local/bin/dragon-desktop-session`
+  waits outside the startup lock for that same boot/nonce, authenticated seat0
+  launch and invocation, then uses the existing pidfd-backed output claim
+  and startup journal. `packages/hyprland/.local/bin/dragon-session-outputs`
+  binds the mode to the claim and admits only the core scene. Direct/SSH,
+  stale and partial attempts do not fall back or recreate an owner.
+- Rows 7/10: managed `hyprland.lua` and `lua/{autostart,environment,bindings}.lua`
+  keep the exit chord and journal startup; the action and status wrappers,
+  output owner, and `scripts/theme-manager/power-menu` omit or refuse VM
+  workstation controls. `session-{core,quiet-orbit}.manifest` delivers the
+  shared layout and the opt-in `orbit-core.{plm,luau}` separately. The core
+  entrypoint has no permissions for audio, battery, network, Bluetooth or tray
+  services; `orbit.luau` skips the corresponding watches and the VM status
+  worker does not probe system power. Workstation controls retain their
+  existing predicates and owners.
+- Row 12: theme, owned monitor/workspace, clipboard, wallpaper, Hokum and
+  Elephant → Walker remain in the startup trace. The held Pleamar 0.7.31
+  artifact rejected the base `orbit.plm` (seven errors from three missing
+  hit-box origins and an unsupported image `anchor`); both entrypoints
+  pass `--check` with the shared `orbit-layout.plm` corrections and a generated
+  palette fixture. This is a parser check, not a render.
+- Row 8, Ubuntu vendor graph: the launcher admits only the pinned UWSM
+  Fumon link and graphical background slice, and the enabled `xdg-user-dirs`
+  0.19-1 pre-graphical oneshot with its inert desktop entry. It checks the
+  package bytes, effective loaded graph and each launch phase; the owned
+  monitor identity is rechecked for SSH teardown and must drain. The
+  launcher does not enable, mask or stop the vendor units by name. The stock
+  Elephant unit's repeatable `Environment=` directives stay intact; the
+  command guard still refuses duplicate executable directives and hooks.
+- `python3 -B tests/shell/session-auth-check.py -v` passed 15 cases including
+  pending → confirmed, refusal, lost display/activation replies and exact
+  scene selection, plus the stock vendor graph, phase and teardown checks
+  and refusal of altered links, units and the inline updater fallback.
+  Eight named startup/replay/pidfd/idle/scene cases from
+  `desktop-outputs-check.py`, all three `managed-desktop-source-check.py`
+  cases and all 11 `power-menu.bats` cases passed offline. Both passive
+  `dev-vm` manifest plans selected the expected files with and without the
+  Quiet Orbit opt-in. The changed Python, Lua 5.5 and Luau sources passed their
+  syntax checks and the diff passed its whitespace check. No live manager,
+  package operation, render, SSH or target action ran.
+
+Next: review the exact diff, then separately authorize the
+[VM103 read-only preflight](../runbooks/dev-vm.md#optional-manual-quiet-orbit-on-vm103).
+Confirm the effective graph, existing user-folder preferences and held
+executable before any seat0 trial. Runtime rollback evidence and native
+readiness remain open. This does not close any incumbent gate.
+
 ### Row 9: Headless Docker
 
 `infra/ansible/inventory/host_vars/dev-vm/00-defaults.yml` is the only checked-in
