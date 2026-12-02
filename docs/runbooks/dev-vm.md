@@ -108,10 +108,13 @@ recovery, or working tools on the guest.
 
 ## Optional manual Quiet Orbit on VM103
 
-Use the approved revision on clean `main` and obtain authorization for the VM
-before connecting or applying. Keep `host_desktop_stack: none`, `host_role: server`,
-`host_platform_family: debian`, and `display_manager: none`. Extend the same
-ignored `90-local.yml` used above:
+This is a manual console session, not a desktop role or a boot option. Use the
+separately approved revision on clean `main` and obtain authorization for each
+VM action before connecting, applying, or opening the console. Keep
+`host_desktop_stack: none`, `host_role: server`, `host_platform_family: debian`,
+and `display_manager: none`. Keep SSH and the existing user manager and
+OpenCode service in place. The VM-only source opt-in uses the same ignored
+`90-local.yml` as above:
 
 ```yaml
 host_config_opt_ins: [opencode-v2, quiet-orbit]
@@ -126,10 +129,13 @@ layout/variant pairs. Use an empty variant for a group's default. The role
 checks the target's `/usr/share/X11/xkb/symbols`; it never derives a group from
 the controller or the guest's console keymap.
 
-1. After verifying the guest's SSH identity and installed XKB symbols, run the
-   dedicated root stage on the controller. Check mode contacts the guest and
-   validates the same inputs. A clean stage plans a change; a matching protected
-   pair reports no change.
+1. For VM103's existing enrollment from #11, preserve the protected marker
+   and US keyboard pair. **Do not rerun enrollment for this follow-up.**
+   A separately authorized *initial enrollment* uses the commands below
+   after verifying the SSH identity and installed XKB symbols. Check mode
+   contacts the guest and validates the same inputs. A clean stage plans a
+   change; a matching protected pair reports no change. Any future user-source
+   update is separate and must be applied with the desktop inactive.
 
    ```bash
    infra/ansible/run-playbook.sh playbooks/quiet-orbit-enrollment.yml --limit dev-vm --check
@@ -166,23 +172,112 @@ the controller or the guest's console keymap.
    The no-argument command runs without a display or user bus; the headless
    user apply skips desktop post-hooks. On exit 1, keep any reported recovery
    state and resolve the input or ownership conflict before launching.
-3. Before console testing, verify the separately approved native providers
-   are ready: package-owned Hyprland (at least 0.57.2), Ubuntu UWSM
-   `0.25.2+ds-1`, and the selected desktop runtimes including
-   [Walker/Elephant, Hokum and Pleamar](../../infra/ansible/roles/packages/README.md).
-   The root and user stages above install no packages and keep the normal
-   headless boot. The existing provider tasks are tied to the desktop package
-   selection; missing providers require a separately reviewed step.
-4. Open VM103's Proxmox graphical console and authenticate manually as `ubuntu`
-   on the active `seat0` login VT. Run `~/.local/bin/dragonarchy-desktop status`
-   for the inactive baseline, then `~/.local/bin/dragonarchy-desktop enable`
-   in the foreground. Confirm `owned` and real display and input. For teardown,
-   use `~/.local/bin/dragonarchy-desktop disable` from a separately authorized,
-   authenticated `ubuntu` SSH login on the same VM, or exit the owned display
-   with **Super+Ctrl+Alt+M**. Verify the console returns, `status` reports
-   `inactive`, and SSH and unrelated services remain available. Record command
-   exits and observations. If ownership is ambiguous, preserve the runtime
-   record and stop; a source or fixture check cannot confirm the console.
+3. Before seat0, verify the already approved passive prerequisites: the
+   package-owned Hyprland 0.57.2 and Ubuntu UWSM `0.25.2+ds-1`, Linux
+   `SO_PEERPIDFD`, a logind user runtime and bus, the managed Workspace
+   Indicator binary/config, Clipse/`wl-paste`/`wl-clip-persist`, `swaybg`,
+   Kitty, and the fixed Hokum, Elephant 2.22.1 and Walker 2.17.2 providers
+   (including the approved 15 Elephant plugins and structural CSS). See the
+   [provider contracts](../../infra/ansible/roles/packages/README.md).
+   No substitute provider, package action or service enablement is part of
+   the manual launch. `nmtui` and Pavucontrol are UI actions, not core scene
+   dependencies. Wlogout and WOB may be present but are not requested.
+
+   Verify the held patched Pleamar 0.7.31 executable, its ABI libraries
+   against the approved build receipt, and both installed scene entrypoints
+   with the real generated `palette.plm` from step 2. Run only these read-only
+   commands as the authorized account; they do not open a display or use a
+   user bus. Use the reviewed executable path, not whichever `pleamar`
+   happens to be on `PATH`.
+
+   ```bash
+   (
+     set -eu
+     binary=/usr/local/bin/pleamar
+     test -x "$binary"
+     printf '%s  %s\n' b8cc7ad3b406c48f51f52f23344bd0f7927157fcbe520ddfc53d7ee2ba62acc7 "$binary" |
+       sha256sum --check
+     env -i HOME=/home/ubuntu PATH=/usr/bin:/bin LANG=C.UTF-8 "$binary" --version
+     env -i HOME=/home/ubuntu PATH=/usr/bin:/bin LANG=C.UTF-8 "$binary" --check \
+       /home/ubuntu/.config/quiet-orbit/orbit-core.plm
+     env -i HOME=/home/ubuntu PATH=/usr/bin:/bin LANG=C.UTF-8 "$binary" --check \
+       /home/ubuntu/.config/quiet-orbit/orbit.plm
+   )
+   ```
+
+   Require exit 0 for each command and `pleamar 0.7.31` from `--version`.
+   Preserve and report mismatches; do not rebuild or publish a substitute
+   during this check. `--check` compiles the scene and imports. It does not
+   run its Luau, open a layer surface, or qualify display, input, or graphics.
+4. Review the effective user activation graph without starting units:
+
+   ```bash
+   systemctl --user --no-pager show graphical-session-pre.target graphical-session.target \
+     xdg-desktop-autostart.target fumon.service background-graphical.slice xdg-user-dirs.service \
+     --property=Wants,Requires,Requisite,PartOf,Slice,FragmentPath,DropInPaths,NeedDaemonReload,ActiveState,Job,UnitFileState
+   ```
+
+   The two reviewed Ubuntu package defaults, if present, must have their
+   exact protected enablement links under `/etc/systemd/user` and unmodified
+   vendor definitions, executables and dependency graphs:
+
+   - UWSM `0.25.2+ds-1`: `graphical-session.target.wants/fumon.service`.
+     Fumon monitors the local user manager and sends failure notifications.
+     It must be idle before launch, queued behind the graphical target
+     before display publication, and running in its packaged
+     `background-graphical.slice` when ownership is confirmed. Review any
+     failed user units and notification activation providers before the
+     trial; the monitor starts before the owned Hokum request. The launcher
+     records the monitor invocation and will not take over a replacement.
+   - `xdg-user-dirs` `0.19-1`:
+     `graphical-session-pre.target.wants/xdg-user-dirs.service`. The existing
+     oneshot refreshes standard user-folder preferences before graphical
+     startup and must finish before the display is published. Review
+     `~/.config/user-dirs.dirs`, the effective update preferences and folder
+     paths read-only before authorizing a trial. UWSM can run the updater
+     inline when its unit is disabled; the launcher refuses that fallback
+     or an executable redirected on `PATH`. It never enables the oneshot.
+
+   UWSM's `-t` suppresses tweak drop-ins, **not XDG autostart**. The guard
+   refuses all other unreviewed activation edges, hooks, generators,
+   overrides and effective XDG autostarts. The vendor updater desktop
+   entry's `X-systemd-skip=true` prevents a separate generated start;
+   the managed Debian `Hidden=true` entries remain inert. Do not mask,
+   disable, reload, or adopt anything as a workaround; report the exact
+   edge or input. `uwsm start -U run` may reload its generated runtime
+   definitions. Dragonarchy adds no reload or bulk environment import;
+   only the two verified Wayland identity values are published to let
+   UWSM's wait service settle.
+5. Only after separately authorized preflight, open VM103's Proxmox console
+   and authenticate manually as `ubuntu` on the active local `seat0` login
+   VT. Run `~/.local/bin/dragonarchy-desktop status` for the inactive baseline,
+   then `~/.local/bin/dragonarchy-desktop enable` in the foreground. Do not
+   start a second compositor or run `dragon-desktop-session start` from SSH.
+   `owned` identifies the UWSM invocation, not the health of its workers.
+   Check `journalctl --user -b -t dragon-desktop-session` for startup refusal
+   or request completion. Verify real display/input, workspaces, theme and
+   wallpaper, clipboard, Hokum, Elephant → Walker, and the core Quiet Orbit
+   scene. Mixer/audio, network, Bluetooth, tray, idle/lock, brightness,
+   battery and power/thermal controls are unavailable in this mode. It starts
+   no audio session, keyring/GCR, polkit agent, idle worker, battery schedule
+   or applets (including automount and input-method applets).
+6. To roll back the **running** session, use **Super+Ctrl+Alt+M** on the owned
+   compositor or `~/.local/bin/dragonarchy-desktop disable` from an authorized,
+   authenticated `ubuntu` SSH login on VM103. SSH is for status and owned
+   stop, not launch. Verify the console returns, `status` reports `inactive`,
+   and SSH and unrelated services remain available. An admitted Fumon scope
+   drains with UWSM's graphical slice; Dragonarchy never stops it by name.
+   Record exact exits,
+   provider digests and observations. On ambiguous ownership or a lost
+   reply, preserve the journal, `/run/user/1000/dragonarchy-desktop/` and
+   `/run/user/1000/dragon-desktop-startup.json`; don't retry startup, stop
+   shared units, or fall back to the workstation startup. Any managed-source
+   rollback is a separate approved operation with the display drained; keep
+   the existing root enrollment and personal files.
+
+The follow-up has source, offline fixture and controller-parser evidence
+only. No VM source or service has been changed by that evidence, and no
+native render or console session is qualified.
 
 ## How install and update handle pinned tools
 

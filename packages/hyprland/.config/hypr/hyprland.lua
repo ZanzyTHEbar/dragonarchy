@@ -6,6 +6,15 @@ local release = tonumber(major) * 1000000 + tonumber(minor) * 1000 + tonumber(pa
 assert(release >= 57002, "Dragonarchy requires Hyprland >= 0.57.2; upgrade Hyprland before starting this session")
 
 local root = (os.getenv("XDG_CONFIG_HOME") or os.getenv("HOME") .. "/.config") .. "/hypr/"
+-- Presence only suppresses workstation bindings/exports. The startup owner
+-- separately authenticates the root enrollment and this exact UWSM invocation.
+dragon_vm_candidate = os.execute([[
+    for entry in /etc/dragonarchy/quiet-orbit-machine-id \
+        "$HOME/.local/bin/dragonarchy-desktop" "${XDG_RUNTIME_DIR:-/run}/dragonarchy-desktop"; do
+        if [ -e "$entry" ] || [ -L "$entry" ]; then exit 0; fi
+    done
+    exit 1
+]]) == true
 -- Missing modules and invalid/future APIs are errors, never fallback triggers.
 require(root .. "colors-theme.lua")
 for _, module in ipairs({"environment", "settings", "animations", "bindings", "rules", "workspace-indicator", "autostart"}) do

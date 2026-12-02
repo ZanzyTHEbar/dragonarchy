@@ -1,0 +1,15 @@
+language 0.4
+import "palette.plm"
+
+// Selected only by the VM's admitted scene worker. No workstation backends.
+scene QuietOrbit {
+    permissions {
+        services: "clock", "workspaces", "workspaces.focus", "window"
+        run: "dragon-orbit-action", "dragon-orbit-status watch-core", "dragon-notifications watch", "dragon-notifications toggle", "dragon-notifications dnd toggle"
+    }
+    service clock { time: text = "--:--"; date: text = "--"; day: number; month: number; year: number; weekday: number }
+    fact battery.present = false
+    fact battery.percent = -1
+    fact vm_core = true
+    include "orbit-layout.plm"
+}

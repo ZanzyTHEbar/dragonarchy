@@ -51,6 +51,10 @@ commands = {
 try:
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         raise ValueError("expected a declared action ID")
+    if sys.argv[1] in {"1", "2", "3", "5", "6", "8", "11", "12", "brightness-up", "brightness-down"} and any(
+            os.path.lexists(path) for path in (Path("/etc/dragonarchy/quiet-orbit-machine-id"),
+                bin / "dragonarchy-desktop", Path(f"/run/user/{os.getuid()}/dragonarchy-desktop"))):
+        raise ValueError("this control is unavailable in the dev-vm desktop")
     command = commands[sys.argv[1]]
     if sys.argv[1] == "3" and shutil.which(command[0]) is None:
         raise ValueError("Bluetooth manager unavailable")

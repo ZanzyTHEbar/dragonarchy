@@ -1,0 +1,247 @@
+language 0.4
+
+part OrbitLayout {
+    event action ->
+    event workspace_go ->
+    event audio_mute ->
+    event audio_step ->
+    event bell ->
+    event dnd_toggle ->
+    event notification_ack ->
+    event tray_activate ->
+    event tray_secondary ->
+    event tray_context ->
+    event tray_scroll ->
+    event tray_menu_pick ->
+    event peek ->
+    event peek_copy
+    event reset
+    fact panel_owner = 0
+    fact menu_generation = 0
+    fact next_tray_ticket = 0
+    fact selected_tray_ticket = 0
+    fact tray_overflow = 0
+    fact audio_available = false
+    fact workspace_available = false
+    fact notifications_available = false
+    fact notification_pending = false
+    fact notification_notice = false
+    fact unread = -1
+    fact dnd = false
+    fact keyboard_available = false
+    fact idle_available = false
+    fact power_available = false
+    fact thermals_available = false
+    fact bluetooth_manager_available = false
+    text volume = "VOL --"
+    text network = "NET --"
+    text bluetooth = "Bluetooth unavailable"
+    text keyboard = "Layout --"
+    text idle = "Idle --"
+    text thermals = "Thermals --"
+    text disk = "Disk --"
+    text cpu = "CPU --"
+    text power = "Power --"
+    text calendar = ""
+    text timezone = "Timezone --"
+    text notification_message = ""
+    text notification_label = "Notification center; right-click Do Not Disturb"
+    model mon max 8 { active: number; title: text }
+    model icons max 24 { key: text; title: text; icon: image 18, 18; ticket: number }
+    model menu max 128 { label: text; enabled: bool; generation: number }
+    model spaces max 128 { id: number; name: text; monitor: text; active: bool }
+
+    component Button(caption: text, command: number, enabled: bool) {
+        size: 126, 30
+        box hit { from: 0, 0; size: 126, 30; corner: 7; color: raised; active: enabled; cursor: pointer; label: caption }
+        text caption { at: 10, 15; anchor: left center; size: 12; color: if(enabled, ink, muted) }
+        on press hit { emit action(command) }
+    }
+    component Desk(i: number, selected: number, enabled: bool) {
+        size: 24, 26
+        box hit { from: 0, 0; size: 24, 26; corner: 8; color: if(selected == i, accent, raised); active: enabled and workspace_available; cursor: pointer; label: "Switch to workspace {i}" }
+        text "{i}" { at: 12, 13; anchor: center; size: 12; weight: 600; color: if(selected == i, ground, muted) }
+        on press hit { emit workspace_go(i) }
+    }
+    surface {
+        size: full, full
+        anchor: top
+        level: top
+        reserve: 0
+        rate: 60
+        screens: each max 8
+        // Only the one live panel owner is eligible for keyboard focus.
+        keyboard: exclusive while screen.generation > 0 and panel_owner == screen.generation * 8 + screen.index
+    }
+    component Orbit {
+        fact owner_generation = 0
+        fact open = false
+        fact pinned = false
+        fact over_edge = false
+        fact over_panel = false
+        fact over_tray = false
+        fact sheet = 0
+        prop reveal = 0 ~200ms
+        let token = screen.generation * 8 + screen.index
+        let current_owner = screen.generation > 0 and owner_generation == screen.generation
+        let showing = current_owner and open and reveal > 0.01
+        let panel_open = current_owner and panel_owner == token and sheet > 0
+        follow reveal = if(current_owner and open, 1, 0)
+
+        zone box edge { from: 0, 0; size: screen.width, 2 }
+        on enter edge { pinned = current_owner and pinned; sheet = if(current_owner, sheet, 0); over_panel = current_owner and over_panel; over_tray = current_owner and over_tray; owner_generation = screen.generation; over_edge = true; open = true }
+        on leave edge { over_edge = false }
+        zone box panel { from: 12, 8; size: screen.width - 24, 38; corner: 10; active: showing }
+        on enter panel { over_panel = true }
+        on leave panel { over_panel = false }
+        zone box tray_region { from: 20, 48; size: min(screen.width - 40, icons.count * 34 + 8), 40; active: showing and not panel_open and icons.count > 0 }
+        on enter tray_region { over_tray = true }
+        on leave tray_region { over_tray = false }
+        let waiting = current_owner and open and not pinned and not panel_open and not over_edge and not over_panel and not over_tray
+        on still waiting for 500ms while waiting { open = false }
+        on peek_copy(n) while n == token { pinned = if(notification_notice, true, not (current_owner and pinned)); sheet = if(notification_notice, 4, 0); panel_owner = if(notification_notice, token, if(panel_owner == token, 0, panel_owner)); owner_generation = screen.generation; open = pinned }
+        on reset { sheet = 0; pinned = false; open = false; over_edge = false; over_panel = false; over_tray = false }
+        on key Escape while panel_open { sheet = 0; panel_owner = 0; pinned = false; open = false }
+        on key a while panel_open and sheet == 4 and notification_notice { emit notification_ack; sheet = 0; panel_owner = 0 }
+        on blur while panel_open { sheet = 0; panel_owner = 0 }
+
+        // A dismissible layer panel, not Pleamar's last-pointer-parent popup.
+        // The native input region expands only while this copy owns a panel.
+        zone box outside { from: 0, 0; size: screen.width, screen.height; active: panel_open }
+        on press outside while panel_open { sheet = 0; panel_owner = 0 }
+        group {
+            show: showing
+            opacity: reveal
+            box { from: 12, 8; size: screen.width - 24, 38; corner: 10; color: ground }
+            box { from: 12, 8; size: screen.width - 24, 38; corner: 10; stroke: 1; color: border }
+            row {
+                at: 20, 14; gap: 4; align: center; show: screen.width >= 700
+                repeat i in 1..6 { Desk(i, mon.$screen.active, showing and screen.width >= 700) }
+            }
+            text mon.$screen.title { at: 168, 27; anchor: left center; width: max(0, screen.width / 2 - 235); lines: 1; size: 12; color: muted; show: screen.width >= 1000 }
+            box date_button { from: screen.width / 2 - 45, 12; size: 90, 30; corner: 8; color: raised; active: showing; cursor: pointer; label: "Calendar and clock" }
+            text clock.time { at: screen.width / 2, 27; anchor: center; size: 13; weight: 600; color: ink }
+            on press date_button { sheet = if(panel_open and sheet == 1, 0, 1); panel_owner = if(sheet > 0, token, 0) }
+            box sound { from: screen.width - 260, 12; size: 94, 30; corner: 7; color: raised; active: showing and not vm_core and audio_available and screen.width >= 540; cursor: pointer; label: if(vm_core, "Audio unavailable", "Open mixer; right-click mute; scroll volume"); show: screen.width >= 540 }
+            text volume { at: screen.width - 213, 27; anchor: center; size: 11; color: if(vm_core, muted, ink); show: screen.width >= 540 }
+            on press sound { emit action(1) }
+            on press right sound { emit audio_mute }
+            on scroll sound { emit audio_step(wheel) }
+            box notifications { from: screen.width - 158, 12; size: 56, 30; corner: 7; color: raised; active: showing and (notifications_available or notification_notice) and screen.width >= 420; cursor: pointer; label: notification_label; show: screen.width >= 420 }
+            text "Bell" { at: screen.width - 130, 22; anchor: center; size: 11; color: ink; show: screen.width >= 420 and notifications_available and not notification_notice and not notification_pending and not dnd }
+            text "DND" { at: screen.width - 130, 22; anchor: center; size: 11; color: muted; show: screen.width >= 420 and notifications_available and not notification_notice and not notification_pending and dnd }
+            text "--" { at: screen.width - 130, 22; anchor: center; size: 11; color: muted; show: screen.width >= 420 and not notifications_available and not notification_notice and not notification_pending }
+            text "Wait" { at: screen.width - 130, 22; anchor: center; size: 11; color: muted; show: screen.width >= 420 and notification_pending and not notification_notice }
+            text "Check" { at: screen.width - 130, 22; anchor: center; size: 11; color: ink; show: screen.width >= 420 and notification_notice }
+            text "{unread}" { at: screen.width - 130, 35; anchor: center; size: 10; color: accent; show: screen.width >= 420 and not notification_notice and notifications_available and unread >= 0 }
+            text "--" { at: screen.width - 130, 35; anchor: center; size: 10; color: muted; show: screen.width >= 420 and not notification_notice and notifications_available and unread < 0 }
+            on press notifications { sheet = if(notification_notice, 4, sheet); panel_owner = if(notification_notice, token, panel_owner); emit bell }
+            on press right notifications { sheet = if(notification_notice, 4, sheet); panel_owner = if(notification_notice, token, panel_owner); emit dnd_toggle }
+            box status { from: screen.width - 94, 12; size: 70, 30; corner: 7; color: raised; active: showing; cursor: pointer; label: "System controls or notification request details" }
+            text "System" { at: screen.width - 59, 27; anchor: center; size: 11; color: ink; show: screen.width >= 420 or (not notification_notice and not notification_pending) }
+            text "Wait" { at: screen.width - 59, 27; anchor: center; size: 11; color: muted; show: screen.width < 420 and notification_pending and not notification_notice }
+            text "Check" { at: screen.width - 59, 27; anchor: center; size: 11; color: ink; show: screen.width < 420 and notification_notice }
+            on press status { sheet = if(screen.width < 420 and notification_notice, 4, if(panel_open and sheet == 2, 0, 2)); panel_owner = if(sheet > 0, token, 0) }
+        }
+        group {
+            show: panel_open
+            let w = min(420, screen.width - 24)
+            let x = max(12, screen.width / 2 - w / 2)
+            box card { from: x, 56; size: w, min(620, screen.height - 68); corner: 10; color: ground; active: panel_open }
+            box { from: x, 56; size: w, min(620, screen.height - 68); corner: 10; stroke: 1; color: border }
+            box close { from: x + w - 66, 64; size: 56, 28; corner: 7; color: raised; active: panel_open; cursor: pointer; label: "Close panel" }
+            text "Close" { at: x + w - 38, 78; anchor: center; size: 11; color: ink }
+            on press close while panel_open { sheet = 0; panel_owner = 0 }
+            group {
+                show: sheet == 1
+                text clock.date { at: x + 18, 78; anchor: left center; size: 14; weight: 600; color: ink }
+                text calendar { at: x + 18, 110; size: 14; color: ink; family: "monospace" }
+                text timezone { at: x + 18, 300; size: 12; color: muted }
+            }
+            group {
+                show: sheet == 2
+                text "System" { at: x + 18, 78; anchor: left center; size: 14; weight: 600; color: ink }
+                column controls {
+                    at: x + 18, 104; view: w - 36, max(32, min(550, screen.height - 128)); gap: 8
+                    text "Audio and tray unavailable" { width: w - 36; lines: 2; size: 12; color: muted; show: vm_core }
+                    text network { width: w - 36; lines: 2; size: 12; color: ink }
+                    text bluetooth { width: w - 36; lines: 2; size: 12; color: ink }
+                    text keyboard { width: w - 36; lines: 2; size: 12; color: ink }
+                    text idle { width: w - 36; lines: 2; size: 12; color: ink }
+                    text thermals { width: w - 36; lines: 2; size: 12; color: ink }
+                    text cpu { width: w - 36; lines: 2; size: 12; color: ink }
+                    text disk { width: w - 36; lines: 2; size: 12; color: ink }
+                    text power { width: w - 36; lines: 2; size: 12; color: ink }
+                    text "Battery {battery.percent}%" { size: 12; color: ink; show: battery.present and battery.percent >= 0 }
+                    text "Battery unavailable" { size: 12; color: muted; show: not battery.present or battery.percent < 0 }
+                    row { gap: 8; Button("Network", 2, panel_open and sheet == 2 and not vm_core); Button(if(bluetooth_manager_available, "Bluetooth", "BT unavailable"), 3, panel_open and sheet == 2 and bluetooth_manager_available) }
+                    row { gap: 8; Button("Keyboard", 4, panel_open and sheet == 2 and keyboard_available); Button("Toggle idle", 5, panel_open and sheet == 2 and idle_available) }
+                    row { gap: 8; Button("Thermal profile", 6, panel_open and sheet == 2 and thermals_available); Button("Activity", 7, panel_open and sheet == 2) }
+                    row { gap: 8; Button("Power menu", 8, panel_open and sheet == 2 and not vm_core); Button("Settings", 9, panel_open and sheet == 2) }
+                    row { gap: 8; Button("Restart display helpers", 10, panel_open and sheet == 2); Button("Power status", 11, panel_open and sheet == 2 and power_available) }
+                    row { gap: 8; Button("Disable savings", 12, panel_open and sheet == 2 and power_available); Button("Windows", 13, panel_open and sheet == 2) }
+                    row { gap: 8; Button("Next workspace", 14, panel_open and sheet == 2 and workspace_available); Button("Previous", 16, panel_open and sheet == 2 and workspace_available) }
+                    for space in spaces {
+                        group {
+                            size: w - 36, 28
+                            box ws_hit { from: 0, 0; size: w - 36, 28; corner: 7; color: raised; active: panel_open and sheet == 2 and workspace_available; label: "Workspace {space.name} on {space.monitor}"; cursor: pointer }
+                            text "{space.name} · {space.monitor}" { at: 10, 14; anchor: left center; width: w - 56; lines: 1; size: 12; color: if(space.active, accent, ink) }
+                            on press ws_hit { emit workspace_go(space.id) }
+                        }
+                    }
+                    text "Application menu limit reached; restart bar" { width: w - 36; lines: 2; size: 12; color: muted; show: menu_generation >= 65535 }
+                    text "Tray lifetime limit reached; restart bar" { width: w - 36; lines: 2; size: 12; color: muted; show: next_tray_ticket >= 65535 }
+                    text "Tray: {tray_overflow} items not shown" { width: w - 36; lines: 2; size: 12; color: muted; show: tray_overflow > 0 }
+                }
+            }
+            group {
+                show: sheet == 3
+                text "Application menu" { at: x + 18, 78; anchor: left center; size: 14; weight: 600; color: ink }
+                column tray_choices {
+                    at: x + 18, 104; view: w - 36, max(32, min(550, screen.height - 128)); gap: 4
+                    for choice in menu {
+                        group {
+                            size: w - 36, 28
+                            box menu_hit { from: 0, 0; size: w - 36, 28; corner: 7; color: raised; active: panel_open and sheet == 3 and choice.enabled and choice.generation == menu_generation; label: choice.label; cursor: pointer }
+                            text choice.label { at: 10, 14; anchor: left center; width: w - 56; lines: 1; size: 12; color: if(choice.enabled, ink, muted); show: choice.generation == menu_generation }
+                            on press menu_hit { emit tray_menu_pick(choice.generation * 128 + choice.index); sheet = 0; panel_owner = 0 }
+                        }
+                    }
+                }
+            }
+            group {
+                show: sheet == 4
+                text "Notification request" { at: x + 18, 78; anchor: left center; size: 14; weight: 600; color: ink }
+                column notice_details {
+                    at: x + 18, 104; view: w - 36, max(32, min(550, screen.height - 128)); gap: 12
+                    text "Up/Down: scroll; A: acknowledge" { width: w - 36; size: 12; color: muted }
+                    text notification_message { width: w - 36; lines: 0; size: 12; color: ink }
+                    group {
+                        size: min(180, w - 36), 30
+                        box notice_ack { from: 0, 0; size: min(180, w - 36), 30; corner: 7; color: raised; active: panel_open and sheet == 4 and notification_notice; cursor: pointer; label: "Acknowledge notification request status" }
+                        text "Acknowledge (A)" { at: 10, 15; anchor: left center; size: 12; color: ink }
+                        on press notice_ack { emit notification_ack; sheet = 0; panel_owner = 0 }
+                    }
+                }
+                on key Down while panel_open and sheet == 4 { notice_details.scroll: min(max(0, notice_details.content - notice_details.height), notice_details.scroll + 60) }
+                on key Up while panel_open and sheet == 4 { notice_details.scroll: max(0, notice_details.scroll - 60) }
+            }
+        }
+        box { from: 20, 54; size: min(screen.width - 40, icons.count * 34 + 8), 34; corner: 8; color: ground; show: showing and not panel_open and icons.count > 0 }
+        row tray_strip {
+            at: 24, 58; view: screen.width - 48, 26; gap: 8; show: showing and not panel_open
+            for item in icons {
+                group {
+                    size: 26, 26
+                    image item.icon { at: 4, 4; size: 18, 18 }
+                    zone box icon_hit { from: 0, 0; size: 26, 26; active: showing and not panel_open; label: item.title; cursor: pointer }
+                    on press icon_hit { emit tray_activate(item.ticket) }
+                    on press middle icon_hit { emit tray_secondary(item.ticket) }
+                    on press right icon_hit while menu_generation < 65535 { menu_generation = menu_generation + 1; selected_tray_ticket = item.ticket; sheet = 3; panel_owner = token; emit tray_context(menu_generation) }
+                    on scroll icon_hit { emit tray_scroll(if(wheel > 0, item.ticket, -item.ticket)) }
+                }
+            }
+        }
+    }
+    Orbit
+}

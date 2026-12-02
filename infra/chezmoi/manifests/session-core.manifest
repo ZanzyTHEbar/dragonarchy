@@ -150,6 +150,7 @@ required|scripts/theme-manager/generate-clipse-themes|dot_local/libexec/dragon/t
 required|scripts/theme-manager/generate-walker-themes|dot_local/libexec/dragon/theme-manager/generate-walker-themes
 required|scripts/theme-manager/generate-pleamar-themes|dot_local/libexec/dragon/theme-manager/generate-pleamar-themes
 required|packages/quiet-orbit/.config/quiet-orbit/orbit.plm|dot_config/quiet-orbit/orbit.plm
+required|packages/quiet-orbit/.config/quiet-orbit/orbit-layout.plm|dot_config/quiet-orbit/orbit-layout.plm
 required|packages/quiet-orbit/.config/quiet-orbit/orbit.luau|dot_config/quiet-orbit/orbit.luau
 exclude||dot_config/quiet-orbit/palette.plm
 required|packages/quiet-orbit/.local/bin/dragon-orbit-action|dot_local/bin/dragon-orbit-action

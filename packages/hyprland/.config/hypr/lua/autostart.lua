@@ -6,5 +6,10 @@ for _, event in ipairs({"monitor.added", "monitor.removed"}) do
     end)
 end
 hl.on("hyprland.start", function()
-    hl.exec_cmd('"$HOME/.local/bin/dragon-desktop-session" start')
+    local start = '"$HOME/.local/bin/dragon-desktop-session" start'
+    if dragon_vm_candidate then
+        -- Hyprland's detached exec child discards its original stderr.
+        start = "/usr/bin/systemd-cat --identifier=dragon-desktop-session " .. start
+    end
+    hl.exec_cmd(start)
 end)

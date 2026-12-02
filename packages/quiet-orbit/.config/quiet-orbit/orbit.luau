@@ -1,4 +1,13 @@
 -- Native services own their watches. Hokum alone owns notification content.
+local vm_core = fact.vm_core == true
+local function workstation_watch(name, listener)
+    if not vm_core then sys.watch(name, listener) end
+end
+if vm_core then
+    text.volume = "No audio"
+    text.network = "Network unavailable"
+    text.idle = "Idle unavailable"
+end
 fact.panel_owner = 0
 emit("reset")
 local names, generations, desks = {}, {}, {}
@@ -48,7 +57,7 @@ end)
 on("workspace_go", function(id)
     if fact.workspace_available and id >= 1 and id <= 2147483647 and id == math.floor(id) then sys.call("workspaces.focus", id) end
 end)
-sys.watch("audio", function(v)
+workstation_watch("audio", function(v)
     fact.audio_available = v.available == true and type(v.volume) == "number" and v.volume >= 0
     text.volume = not fact.audio_available and "VOL --" or (v.muted and "VOL muted" or string.format("VOL %.0f%%", v.volume * 100))
 end)
@@ -56,16 +65,16 @@ on("audio_mute", function() if fact.audio_available then sys.call("audio.mute") 
 on("audio_step", function(n)
     if fact.audio_available and type(n) == "number" and n == n then sys.call("audio.step", math.clamp(n * 0.05, -0.15, 0.15)) end
 end)
-sys.watch("network", function(v)
+workstation_watch("network", function(v)
     text.network = v.available ~= true and "Network unavailable" or (v.online and ("Network · " .. (v.name or v.kind)) or "Network offline")
 end)
-sys.watch("bluetooth", function(v)
+workstation_watch("bluetooth", function(v)
     text.bluetooth = v.available ~= true and "Bluetooth unavailable" or (not v.present and "No Bluetooth adapter" or (not v.powered and "Bluetooth off" or string.format("Bluetooth · %d connected on primary adapter", v.connected_count or 0)))
 end)
 local menu_key, menu_rows, menu_generation = nil, {}, 0
 local ticket_counter = fact.next_tray_ticket
 local tickets, tray_items = {}, {}
-sys.watch("tray", function(v)
+workstation_watch("tray", function(v)
     local rows, next_tickets, next_items = {}, {}, {}
     for _, item in ipairs(v) do
         if #rows >= 24 then break end
@@ -321,7 +330,7 @@ local function retry_status()
 end
 start_status = function()
     local stable_timer
-    local ok = pcall(spawn, "dragon-orbit-status", {"watch"}, function(line)
+    local ok = pcall(spawn, "dragon-orbit-status", {if vm_core then "watch-core" else "watch"}, function(line)
         local parsed, v = pcall(json.decode, line)
         if not parsed or type(v) ~= "table" then status_unavailable(); return end
         for _, key in ipairs({"keyboard", "thermals", "disk", "cpu", "power"}) do
@@ -344,7 +353,7 @@ end
 -- Start only after the old logic has stopped its status watcher.
 after(1, start_status)
 local idle_revision = 0
-sys.watch("orbit.session", function(v)
+workstation_watch("orbit.session", function(v)
     idle_revision += 1
     local requested = idle_revision
     fact.idle_available = false
@@ -359,8 +368,11 @@ sys.watch("orbit.session", function(v)
         end
     end)
 end)
+local workstation_actions = {[1] = true, [2] = true, [3] = true, [5] = true, [6] = true,
+                             [8] = true, [11] = true, [12] = true}
 on("action", function(id)
     if type(id) == "number" and id >= 1 and id <= 16 and id ~= 15 and id == math.floor(id) then
+        if vm_core and workstation_actions[id] then return end
         if (id == 14 or id == 16) and not fact.workspace_available then return end
         if id == 3 and not fact.bluetooth_manager_available then return end
         fact.panel_owner = 0

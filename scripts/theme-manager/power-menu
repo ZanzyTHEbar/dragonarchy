@@ -70,6 +70,10 @@ def main():
     parser.add_argument('--tui', action='store_true', help='explicit optional gum menu (no GUI fallback)')
     parser.add_argument('--action', choices=ACTIONS, help='perform one selected action')
     args = parser.parse_args()
+    if any(os.path.lexists(path) for path in (Path("/etc/dragonarchy/quiet-orbit-machine-id"),
+            OUTPUTS.with_name("dragonarchy-desktop"), Path(f"/run/user/{os.getuid()}/dragonarchy-desktop"))):
+        raise LogoutError("Power and lock are unavailable on dev-vm. Exit with Super+Ctrl+Alt+M "
+                          "or use dragonarchy-desktop disable from an authenticated login.")
     if args.action:
         action(args.action, compositor=os.environ.get(LOGOUT_PROCESS, ''))
         return
